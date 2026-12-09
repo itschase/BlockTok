@@ -5,8 +5,8 @@ on:
     paths:
       - 'BlockTok.m'
       - 'BlockTok*.h'
-      - 'tools/*BlockTokPreflight.py'
-      - 'tools/test_blocktok_preflight.py'
+      - 'tools/Test-BlockTokPreflight.py'
+      - 'tools/test_blocktok_*.py'
       - 'VERSION'
       - '.github/workflows/build.yml'
   workflow_dispatch:
@@ -34,6 +34,8 @@ jobs:
           xcrun lipo dist/BlockTok.dylib -verify_arch arm64
           xcrun otool -L dist/BlockTok.dylib
           (cd dist && shasum -a 256 BlockTok.dylib > SHA256.txt)
+      - name: Verify account targeting and response checks offline
+        run: python3 -B tools/test_blocktok_decisions.py
       - name: Check packaging and preflight regressions
         run: |
           python3 -B tools/test_blocktok_preflight.py

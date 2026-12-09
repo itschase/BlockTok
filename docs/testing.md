@@ -14,6 +14,10 @@ This only reads local files. It checks the release hash, physical iPhone ARM64 p
 
 For a single device acceptance run, first verify the test author is absent from Blocked accounts. From their post on For You, confirm the exact handle once, then verify the account appears in Blocked accounts. A success haptic, disappearing post, native request starting, or a successful build is not enough. If the result is uncertain, check the list before any retry. No profile navigation is part of the expected flow.
 
+## What automated checks cover
+
+The macOS build runs the same identity and reply checks used by the tweak against synthetic inputs. They verify that conflicting or incomplete creator data cannot be used as a target, a different creator cannot match a confirmation, and malformed replies are not reported as successful. These checks never launch TikTok or make a real block request. A passing build is only a prerequisite for the following device check.
+
 ## Pass criteria
 
 - Button appears once on For You and does not cover an existing control.
