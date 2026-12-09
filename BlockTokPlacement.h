@@ -30,6 +30,11 @@ static inline CGPoint QBOriginForFraction(CGPoint fraction, CGRect movement) {
                        movement.origin.y + movement.size.height * QBClamp(fraction.y, 0, 1));
 }
 
+/* The plate is centered inside the full touch target. */
+static inline CGFloat QBVisibleAvatarGap(CGFloat gap, CGFloat targetSize, CGFloat faceSize) {
+    return fmax(0, gap - fmax(0, (targetSize - faceSize) / 2));
+}
+
 static inline CGPoint QBOriginAboveAvatar(CGRect avatar, CGFloat buttonSize, CGFloat gap, CGRect movement) {
     CGPoint centered = CGPointMake(CGRectGetMidX(avatar) - buttonSize / 2,
                                   CGRectGetMinY(avatar) - buttonSize - gap);

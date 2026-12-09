@@ -11,7 +11,8 @@
 #endif
 
 static NSString *const QBPlacementKey = @"com.itschase.blocktok.position.v1";
-static const CGFloat QBButtonSize = 36.0;
+static const CGFloat QBButtonSize = 36.0; // Keep touch and drag geometry unchanged.
+static const CGFloat QBButtonFaceSize = 26.0;
 
 // Experimental, English UI only. Uses native TikTok controls.
 static id QBGet(id o, NSString *name) {
@@ -212,13 +213,13 @@ static UIImage *QBBlockGlyph(void){
     static UIImage *glyph;
     static dispatch_once_t once;
     dispatch_once(&once,^{
-        UIGraphicsImageRenderer *renderer=[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(19,19)];
+        UIGraphicsImageRenderer *renderer=[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(16,16)];
         glyph=[renderer imageWithActions:^(__unused UIGraphicsImageRendererContext *context){
             [UIColor.whiteColor setStroke];
-            UIBezierPath *path=[UIBezierPath bezierPathWithOvalInRect:CGRectMake(2,2,15,15)];
-            [path moveToPoint:CGPointMake(4.2,4.2)];
-            [path addLineToPoint:CGPointMake(14.8,14.8)];
-            path.lineWidth=2.1;
+            UIBezierPath *path=[UIBezierPath bezierPathWithOvalInRect:CGRectMake(2,2,12,12)];
+            [path moveToPoint:CGPointMake(3.75736,3.75736)];
+            [path addLineToPoint:CGPointMake(12.24264,12.24264)];
+            path.lineWidth=1.6;
             path.lineCapStyle=kCGLineCapRound;
             [path stroke];
         }];
@@ -425,7 +426,7 @@ static BOOL QBSubmitBlock(id manager,SEL sel,NSDictionary *target,void(^callback
     CGPoint origin=CGRectIsNull(avatar)
         ? QBClampOrigin(CGPointMake(CGRectGetMaxX(safe)-QBButtonSize-12,
                                     fmax(CGRectGetMinY(safe)+78,CGRectGetHeight(root.bounds)*0.21)),movement)
-        : QBOriginAboveAvatar(avatar,QBButtonSize,6,movement);
+        : QBOriginAboveAvatar(avatar,QBButtonSize,QBVisibleAvatarGap(6,QBButtonSize,QBButtonFaceSize),movement);
     CGFloat y=origin.y-CGRectGetMinY(safe);
     CGFloat x=origin.x+QBButtonSize-CGRectGetMaxX(safe);
     if(fabs(self.buttonTop.constant-y)>0.25||fabs(self.buttonTrailing.constant-x)>0.25)[self applyOrigin:origin inView:root];
@@ -503,14 +504,28 @@ static void QBInstall(UIViewController *vc){
     if(existing){[vc.view bringSubviewToFront:existing.button];if(!existing.dragging)[existing restorePosition];[existing updatePlacement];return;}
     QBController *c=[QBController new];c.feed=vc;c.window=vc.view.window;[c restorePosition];
     UIButton *b=[UIButton buttonWithType:UIButtonTypeCustom];c.button=b;
-    b.translatesAutoresizingMaskIntoConstraints=NO;b.backgroundColor=[UIColor colorWithRed:0.92 green:0.025 blue:0.14 alpha:0.50];
+    b.translatesAutoresizingMaskIntoConstraints=NO;
+    UIView *face=[UIView new];
+    face.translatesAutoresizingMaskIntoConstraints=NO;
+    face.userInteractionEnabled=NO;
+    face.accessibilityElementsHidden=YES;
+    face.backgroundColor=[UIColor colorWithRed:0.92 green:0.025 blue:0.14 alpha:0.50];
+    face.layer.cornerRadius=QBButtonFaceSize/2.0;
+    face.layer.borderWidth=1.0;
+    face.layer.borderColor=[UIColor colorWithRed:1 green:0.62 blue:0.66 alpha:0.48].CGColor;
+    [b insertSubview:face atIndex:0];
+    [NSLayoutConstraint activateConstraints:@[
+        [face.centerXAnchor constraintEqualToAnchor:b.centerXAnchor],
+        [face.centerYAnchor constraintEqualToAnchor:b.centerYAnchor],
+        [face.widthAnchor constraintEqualToConstant:QBButtonFaceSize],
+        [face.heightAnchor constraintEqualToConstant:QBButtonFaceSize]
+    ]];
     [b setImage:QBBlockGlyph() forState:UIControlStateNormal];b.tintColor=UIColor.whiteColor;
+    [b sendSubviewToBack:face];
     b.contentHorizontalAlignment=UIControlContentHorizontalAlignmentCenter;
     b.contentVerticalAlignment=UIControlContentVerticalAlignmentCenter;
     b.adjustsImageWhenHighlighted=NO;
     b.adjustsImageWhenDisabled=NO;
-    b.layer.cornerRadius=QBButtonSize/2.0;b.layer.borderWidth=1.2;b.layer.borderColor=[UIColor colorWithRed:1 green:0.62 blue:0.66 alpha:0.72].CGColor;
-    b.layer.shadowColor=[UIColor colorWithRed:1 green:0.04 blue:0.15 alpha:1].CGColor;b.layer.shadowOpacity=0.32;b.layer.shadowRadius=5;b.layer.shadowOffset=CGSizeZero;b.layer.masksToBounds=NO;
     b.accessibilityLabel=@"BlockTok: Block account";
     b.accessibilityHint=@"Confirm a block. Touch and hold, then drag to move this button.";
     b.accessibilityCustomActions=@[[[UIAccessibilityCustomAction alloc] initWithName:@"Reset button position" target:c selector:@selector(resetPosition:)]];

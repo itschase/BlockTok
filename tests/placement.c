@@ -33,6 +33,12 @@ int main(void) {
     CGPoint rotatedDefault = QBOriginAboveAvatar(CGRectMake(712,200,42,42),36,6,rotated);
     near(rotatedDefault.x+18,733);
     near(rotatedDefault.y,158);
-    puts("20 BlockTok placement checks passed.");
+    CGFloat gap = QBVisibleAvatarGap(6,36,26);
+    near(gap,1);
+    near(QBVisibleAvatarGap(2,36,26),0);
+    CGPoint compact = QBOriginAboveAvatar(CGRectMake(274,310,45,45),36,gap,travel);
+    near(compact.x+18,296.5);
+    near(compact.y+18+13+6,310);
+    puts("24 BlockTok placement checks passed.");
     return 0;
 }
