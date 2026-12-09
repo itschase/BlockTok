@@ -1,94 +1,88 @@
 # BlockTok
 
-Block a creator right from TikTok’s **For You** feed. Tap the red button to confirm a block, or hold and drag it out of the way.
+Block accounts without leaving TikTok’s **For You** feed.
 
 **[Download BlockTok.dylib · 1.0.0](https://github.com/itschase/BlockTok/releases/download/v1.0.0/BlockTok.dylib)** · [Install](#install-with-sideloadly) · [Troubleshooting](#troubleshooting)
 
-<p align="center">
-  <img src="docs/blocktok-preview.webp" width="352" alt="For You mockup showing the red BlockTok button above the creator’s avatar" />
-  <br />
-  <sub>For You mockup with a fictional creator. The red button is BlockTok.</sub>
-</p>
+<img src="docs/blocktok-preview.webp" width="100%" alt="BlockTok in TikTok’s For You feed, with the red block button centered above the avatar" />
+
+## Why I built BlockTok
+
+My For You feed was getting flooded with TikTok Shop posts and accounts posting movie and TV clips. On some posts I’d hold down and there wasn’t even a ‘Not interested’ option. So I’d open the profile, block the account, and come back to a feed that had refreshed. I finally got tired of doing that over and over. I couldn’t find a block button for For You, so I made one.
 
 ## Install with Sideloadly
 
-### 1. Get the two files
+You need [Sideloadly](https://sideloadly.io/), your iPhone, an Apple Account, a compatible TikTok IPA, and the **BlockTok.dylib** linked above. BlockTok doesn’t include a TikTok IPA.
+
+### 1. Load the two files
+
+Connect and unlock your iPhone, then select it in Sideloadly.
 
 | File | Where it goes |
 | --- | --- |
-| **Your compatible TikTok IPA** | The main IPA box in Sideloadly |
-| **[BlockTok.dylib](https://github.com/itschase/BlockTok/releases/download/v1.0.0/BlockTok.dylib)** | The injection list under **Advanced Options** |
+| **TikTok IPA** | The main IPA box |
+| **BlockTok.dylib** | **Advanced Options → Inject dylibs/frameworks → +dylib/deb** |
 
-You’ll also need [Sideloadly](https://sideloadly.io/), an iPhone, and an Apple Account. BlockTok is an add-on, so it does not include a TikTok IPA. Keep your original IPA unchanged.
+Under **Advanced Options**, select **Apple ID Sideload** and leave **Cydia Substrate** enabled. There should be just one BlockTok dylib in the list.
 
-### 2. Set up Sideloadly
+### 2. Set the bundle ID
 
-1. Connect and unlock your iPhone. Select it in Sideloadly and load the **TikTok IPA**.
-2. Under **Advanced Options**, select **Apple ID Sideload** and turn on **Inject dylibs/frameworks**. Leave **Cydia Substrate** enabled. Click **+dylib/deb** and add **BlockTok.dylib** once.
-3. Choose the app’s bundle ID:
-   - **First install:** Turn off **Use automatic bundle ID** and enter `com.zhiliaoapp.musically.blocktok` to install BlockTok beside the official TikTok app.
-   - **Updating:** Keep the same Apple Account and bundle ID you used before. Remove the old dylib from the list before adding the new one.
+| If you’re… | What to do |
+| --- | --- |
+| **Installing for the first time** | Turn off **Use automatic bundle ID** and enter `com.zhiliaoapp.musically.blocktok` so BlockTok sits beside the App Store copy. |
+| **Updating an existing install** | Keep the same Apple Account and bundle ID. Remove the old BlockTok dylib from the list before adding the new one. |
 
 <details>
-<summary>View the Sideloadly example</summary>
+<summary>See where the files go in Sideloadly</summary>
 
-<img src="docs/sideload-preview.webp" alt="Sideloadly with the TikTok IPA in the main box and BlockTok.dylib in the injection list" width="602" />
+<img src="docs/sideload-preview.webp" width="602" alt="Sideloadly showing the IPA in the main field and BlockTok.dylib in the injection list" />
 
-The screenshot shows where the files go. Use your own file paths and the bundle ID described above.
+Use your own file paths and bundle ID.
 
 </details>
 
 ### 3. Install and open
 
-Click **Start** and follow the signing and device prompts. Open the sideloaded TikTok copy, not the App Store copy. **You don’t need to uninstall the official TikTok app.**
+Click **Start**, follow the device prompts, and open the sideloaded TikTok copy. **Keep the App Store copy installed.** You don’t need to delete it.
 
-## Use the red button
+## Use BlockTok
 
-| Action | What happens |
-| --- | --- |
-| **Tap** | BlockTok asks you to confirm the creator’s username before blocking. |
-| **Hold and drag** | The button moves without opening the confirmation. It stays where you left it after reopening TikTok. |
+- **Tap** the red button on a For You post, check the username, then confirm the block.
+- **Hold and drag** the button to move it. It stays where you put it after you reopen TikTok.
 
-To check or undo a block, open TikTok’s **Settings and privacy → Privacy → Blocked accounts**.
+To check or undo a block: **Settings and privacy → Privacy → Blocked accounts**.
 
 ## Troubleshooting
 
 <details>
-<summary>The red button is missing</summary>
+<summary>The button is missing</summary>
 
-Open the sideloaded copy and switch to **For You**. If the button is still missing, check that you added the dylib under **Inject dylibs/frameworks** and that only one BlockTok entry is listed. Use the [optional file check](docs/testing.md#before-using-an-app-id) before signing again.
-
-</details>
-
-<details>
-<summary>I can’t tell whether the block worked</summary>
-
-Check **Blocked accounts** before tapping again. BlockTok stops if it can’t identify the current creator. If there’s an error, note its exact wording and whether the creator appears in the list.
+Make sure you’re in the sideloaded copy on the **For You** tab. Check that Sideloadly’s injection list has exactly one BlockTok dylib. You can [check the files before signing again](docs/testing.md#before-using-an-app-id).
 
 </details>
 
 <details>
-<summary>Compatibility and support</summary>
+<summary>A block may not have worked</summary>
 
-Blocking and moving the button were confirmed on one iPhone running TikTok Plus 48.1.0. Other TikTok versions, IPA sources, modified builds, and post types may behave differently. Use only an IPA you trust and are authorized to modify.
-
-[Report a problem](https://github.com/itschase/BlockTok/issues) with your BlockTok, TikTok, and iOS versions, and what happened. Don’t upload your IPA, credentials, or signing files. See the [iPhone test checklist](docs/testing.md).
+Check **Blocked accounts** before trying again. If you saw an error, [report the wording](https://github.com/itschase/BlockTok/issues) along with your BlockTok, TikTok, and iOS versions. Don’t upload your IPA, credentials, or signing files.
 
 </details>
 
 <details>
-<summary>Developers</summary>
+<summary>Compatibility</summary>
 
-The tweak is implemented in [BlockTok.m](BlockTok.m). [Testing and verification](docs/testing.md) covers the offline checks and the iPhone test. The preview is a mockup based on the [TikTok iPhone app’s public listing](https://apps.apple.com/us/app/tiktok-videos-shop-live/id835599320), not a user screenshot.
+Blocking and moving the button were confirmed on one iPhone running TikTok Plus 48.1.0. Other versions, IPA sources, tweaks, and post types may behave differently. Use only an IPA you trust and are authorized to modify.
 
 </details>
 
 <details>
-<summary>Maintainers: build and release</summary>
+<summary>Developers and maintainers</summary>
 
-[GitHub Actions](https://github.com/itschase/BlockTok/actions/workflows/build.yml) builds the ARM64 iPhone dylib. The **BlockTok-iOS** artifact contains `BlockTok.dylib` and its `SHA256.txt` checksum.
+[Source](BlockTok.m) · [Device test checklist](docs/testing.md) · [Build workflow](https://github.com/itschase/BlockTok/actions/workflows/build.yml)
 
-Verify the exact build on an iPhone before making it the public download. Keep the tag, dylib, and checksum tied to the tested source. Never publish a TikTok IPA.
+The **BlockTok-iOS** build artifact contains the ARM64 dylib and `SHA256.txt`. Verify the exact build on an iPhone before publishing it. Keep the release tag, dylib, and checksum together. Never publish a TikTok IPA.
+
+The preview uses the [TikTok iPhone app listing](https://apps.apple.com/us/app/tiktok-videos-shop-live/id835599320) as a layout reference.
 
 </details>
 
