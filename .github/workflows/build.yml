@@ -25,7 +25,7 @@ jobs:
           SDK=$(xcrun --sdk iphoneos --show-sdk-path)
           xcrun --sdk iphoneos clang -arch arm64 -isysroot "$SDK" -miphoneos-version-min=15.0 -fobjc-arc -fblocks -Wall -Wextra -dynamiclib BlockTok.m -framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore -install_name @rpath/BlockTok.dylib -o dist/BlockTok.dylib
           file dist/BlockTok.dylib
-          xcrun lipo -verify_arch arm64 dist/BlockTok.dylib
+          xcrun lipo dist/BlockTok.dylib -verify_arch arm64
           xcrun otool -L dist/BlockTok.dylib
           (cd dist && shasum -a 256 BlockTok.dylib > SHA256.txt)
       - uses: actions/upload-artifact@v4
