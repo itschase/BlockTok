@@ -2,9 +2,7 @@
 <p align="center"><strong>One button to block the account behind a TikTok post.</strong></p>
 <p align="center"><a href="https://github.com/itschase/BlockTok/releases">Download</a> · <a href="#install">Install</a> · <a href="https://github.com/itschase/BlockTok/issues">Report a problem</a></p>
 
-![BlockTok interface concept](docs/preview.svg)
-
-> **Experimental:** The quick-block button is a prototype. No TikTok IPA has been verified on a physical iPhone yet. The image is an interface concept, not a device screenshot.
+> **Experimental:** The quick-block button is a prototype. No TikTok IPA has been verified on a physical iPhone yet.
 
 ## Install
 
