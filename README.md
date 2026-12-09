@@ -94,6 +94,10 @@ If account identity or the native request signature cannot be verified, BlockTok
 
 Keep the original IPA, replace only the old dylib in the injection list with the newest release, and reuse the same signing account and effective bundle ID. Do not inject two copies of BlockTok. If error `0xe8008021` says the device reached the maximum number of installed apps using a free developer profile, free one existing sideloaded-app slot before retrying; official App Store apps do not occupy those slots.
 
+## Move the button
+
+In 1.0.1, hold the BlockTok button briefly, then drag it to a clear spot and release. It remembers the spot when you reopen the app. A quick tap still opens the block confirmation; dragging never confirms a block.
+
 ## What it does
 
 BlockTok aims to use TikTok's own account-blocking functionality on the account behind the current feed item, whether it is a video, photo post, Shop promotion or other account-backed content. It does not hide ads, filter keywords or maintain a separate blocklist. Version 1.0.0 resolves the current creator, asks for explicit username confirmation, and attempts a direct native-network request without opening the creator's profile. If the content has no verifiable creator, it will not block an arbitrary account.

@@ -20,7 +20,10 @@ The macOS build runs the same identity and reply checks used by the tweak agains
 
 ## Pass criteria
 
-- Button appears once on For You and does not cover an existing control.
+- Button appears once on For You. A quick tap opens the existing confirmation.
+- Hold briefly and drag away from an overlapping control. Releasing the drag must never show a block confirmation or send a block. A stationary hold must not move the button.
+- Scroll to the next post, visit another tab and return, then close and reopen TikTok. The button stays in its chosen place. If the feed can rotate, the button stays inside the usable screen area.
+- With VoiceOver, the button's Reset button position action returns it to the default location.
 - Tap the button for a post from a known test author.
 - Verify the intended author is in TikTok's Blocked accounts list; the unrelated test account must not be blocked.
 - Verify the feed returns after successful blocking, and advances only if still on the original post and supported by the app.

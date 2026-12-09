@@ -1,0 +1,32 @@
+#pragma once
+#include <CoreGraphics/CoreGraphics.h>
+#include <math.h>
+
+static inline CGFloat QBClamp(CGFloat value, CGFloat lower, CGFloat upper) {
+    return fmin(upper, fmax(lower, value));
+}
+
+// Coordinates are based on the full tappable button, including its safe-area margin.
+static inline CGRect QBPlacementBounds(CGRect safe, CGSize buttonSize) {
+    CGFloat x = fmin(6.0, fmax(0.0, (safe.size.width - buttonSize.width) / 2.0));
+    CGFloat y = fmin(6.0, fmax(0.0, (safe.size.height - buttonSize.height) / 2.0));
+    return CGRectMake(CGRectGetMinX(safe) + x, CGRectGetMinY(safe) + y,
+                      fmax(0, safe.size.width - buttonSize.width - 2 * x),
+                      fmax(0, safe.size.height - buttonSize.height - 2 * y));
+}
+
+static inline CGPoint QBClampOrigin(CGPoint origin, CGRect movement) {
+    return CGPointMake(QBClamp(origin.x, CGRectGetMinX(movement), CGRectGetMaxX(movement)),
+                       QBClamp(origin.y, CGRectGetMinY(movement), CGRectGetMaxY(movement)));
+}
+
+static inline CGPoint QBPositionFraction(CGPoint origin, CGRect movement) {
+    return CGPointMake(movement.size.width > 0 ? QBClamp((origin.x - movement.origin.x) / movement.size.width, 0, 1) : 0,
+                       movement.size.height > 0 ? QBClamp((origin.y - movement.origin.y) / movement.size.height, 0, 1) : 0);
+}
+
+static inline CGPoint QBOriginForFraction(CGPoint fraction, CGRect movement) {
+    return CGPointMake(movement.origin.x + movement.size.width * QBClamp(fraction.x, 0, 1),
+                       movement.origin.y + movement.size.height * QBClamp(fraction.y, 0, 1));
+}
+

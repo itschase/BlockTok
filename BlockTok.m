@@ -4,6 +4,14 @@
 #import <QuartzCore/QuartzCore.h>
 #import <math.h>
 #import <string.h>
+#import "BlockTokPlacement.h"
+
+#ifndef BLOCKTOK_VERSION
+#define BLOCKTOK_VERSION "development"
+#endif
+
+static NSString *const QBPlacementKey = @"com.itschase.blocktok.position.v1";
+static const CGFloat QBButtonSize = 36.0;
 
 // Experimental, English UI only. Uses native TikTok controls.
 static id QBGet(id o, NSString *name) {
@@ -206,7 +214,7 @@ static NSString *QBDiagnostics(UIViewController *feed){
     }
     NSMutableArray *selectors=[NSMutableArray array];
     for(NSString *k in @[@"currentAweme",@"currentAwemeModel",@"currentModel",@"model",@"aweme",@"awemeModel",@"itemModel"])if([feed respondsToSelector:NSSelectorFromString(k)])[selectors addObject:k];
-    return [NSString stringWithFormat:@"BlockTok 1.0.0; TikTok %@; iOS %@; feed %@; getters %@; visible classes %@",[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"?",UIDevice.currentDevice.systemVersion,NSStringFromClass(feed.class),[selectors componentsJoinedByString:@", "],[[classes.allObjects sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@", "]];
+    return [NSString stringWithFormat:@"BlockTok %s; TikTok %@; iOS %@; feed %@; getters %@; visible classes %@",BLOCKTOK_VERSION,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"?",UIDevice.currentDevice.systemVersion,NSStringFromClass(feed.class),[selectors componentsJoinedByString:@", "],[[classes.allObjects sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@", "]];
 }
 // Native TTNet transport. Request schema is corroborated by HushFeed's Android BlockService;
 // iOS transport signature is documented in frida-ios-mcp. No credentials, cookies, or
@@ -277,6 +285,12 @@ static BOOL QBSubmitBlock(id manager,SEL sel,NSDictionary *target,void(^callback
 - (void)updatePlacement;
 @property(nonatomic) NSInteger generation;
 @property(nonatomic) BOOL busy;
+@property(nonatomic) BOOL dragging;
+@property(nonatomic) BOOL dragMoved;
+@property(nonatomic) BOOL hasSavedPosition;
+@property(nonatomic) CGPoint positionFraction;
+@property(nonatomic) CGPoint dragStartPoint;
+@property(nonatomic) CGPoint dragStartOrigin;
 @end
 @implementation QBController
 - (void)status:(NSString *)message{
@@ -305,8 +319,84 @@ static BOOL QBSubmitBlock(id manager,SEL sel,NSDictionary *target,void(^callback
     id user=QBProfileUser(self.profile);
     return self.profile&&QBVisible(self.profile.view)&&QBMatches(self.identity,user)&&self.confirmedHandle.length&&[QBNorm(QBHandle(user)) isEqual:QBNorm(self.confirmedHandle)];
 }
+- (CGRect)movementBoundsInView:(UIView *)root{
+    return QBPlacementBounds(root.safeAreaLayoutGuide.layoutFrame,CGSizeMake(QBButtonSize,QBButtonSize));
+}
+- (void)applyOrigin:(CGPoint)origin inView:(UIView *)root{
+    CGRect safe=root.safeAreaLayoutGuide.layoutFrame;
+    self.buttonTop.constant=origin.y-CGRectGetMinY(safe);
+    self.buttonTrailing.constant=origin.x+QBButtonSize-CGRectGetMaxX(safe);
+}
+- (void)restorePosition{
+    self.hasSavedPosition=NO;
+    NSDictionary *saved=[NSUserDefaults.standardUserDefaults dictionaryForKey:QBPlacementKey];
+    NSNumber *x=saved[@"x"], *y=saved[@"y"];
+    if(![x isKindOfClass:NSNumber.class]||![y isKindOfClass:NSNumber.class])return;
+    double horizontal=x.doubleValue, vertical=y.doubleValue;
+    if(!isfinite(horizontal)||!isfinite(vertical)||horizontal<0||vertical<0||horizontal>1||vertical>1)return;
+    self.positionFraction=CGPointMake(horizontal,vertical);
+    self.hasSavedPosition=YES;
+}
+- (BOOL)resetPosition:(__unused UIAccessibilityCustomAction *)action{
+    if(self.busy||self.dragging)return NO;
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:QBPlacementKey];
+    self.hasSavedPosition=NO;
+    [self updatePlacement];
+    return YES;
+}
+- (void)moveButton:(UILongPressGestureRecognizer *)gesture{
+    UIView *root=self.feed.viewIfLoaded;
+    if(!root)return;
+    if(gesture.state==UIGestureRecognizerStateBegan){
+        if(self.busy||!root.window||CGRectIsEmpty(root.safeAreaLayoutGuide.layoutFrame))return;
+        [root layoutIfNeeded];
+        self.dragging=YES;
+        self.dragMoved=NO;
+        self.button.highlighted=NO;
+        self.dragStartPoint=[gesture locationInView:root];
+        self.dragStartOrigin=self.button.frame.origin;
+        return;
+    }
+    if(!self.dragging)return;
+    if(gesture.state==UIGestureRecognizerStateChanged||gesture.state==UIGestureRecognizerStateEnded){
+        CGPoint point=[gesture locationInView:root];
+        CGFloat dx=point.x-self.dragStartPoint.x, dy=point.y-self.dragStartPoint.y;
+        if(hypot(dx,dy)>=4)self.dragMoved=YES;
+        CGRect movement=[self movementBoundsInView:root];
+        CGPoint origin=QBClampOrigin(CGPointMake(self.dragStartOrigin.x+dx,self.dragStartOrigin.y+dy),movement);
+        if(self.dragMoved){
+            [self applyOrigin:origin inView:root];
+            [root layoutIfNeeded];
+        }
+        if(gesture.state==UIGestureRecognizerStateEnded){
+            if(self.dragMoved&&root.window&&!CGRectIsEmpty(root.safeAreaLayoutGuide.layoutFrame)){
+                CGPoint fraction=QBPositionFraction(origin,movement);
+                if(movement.size.width<=0&&self.hasSavedPosition)fraction.x=self.positionFraction.x;
+                if(movement.size.height<=0&&self.hasSavedPosition)fraction.y=self.positionFraction.y;
+                self.positionFraction=fraction;
+                self.hasSavedPosition=YES;
+                [NSUserDefaults.standardUserDefaults setObject:@{@"x":@(fraction.x),@"y":@(fraction.y)} forKey:QBPlacementKey];
+            }
+            self.dragging=NO;
+            [self updatePlacement];
+        }
+    }else if(gesture.state==UIGestureRecognizerStateCancelled||gesture.state==UIGestureRecognizerStateFailed){
+        self.dragging=NO;
+        [self updatePlacement];
+    }
+}
 - (void)updatePlacement{
-    if(!self.feed.isViewLoaded||!self.buttonTop||self.busy)return;
+    if(!self.feed.isViewLoaded||!self.buttonTop||self.dragging)return;
+    if(self.hasSavedPosition){
+        UIView *root=self.feed.view;
+        if(CGRectIsEmpty(root.safeAreaLayoutGuide.layoutFrame))return;
+        CGPoint origin=QBOriginForFraction(self.positionFraction,[self movementBoundsInView:root]);
+        CGRect safe=root.safeAreaLayoutGuide.layoutFrame;
+        if(fabs(self.buttonTop.constant-(origin.y-CGRectGetMinY(safe)))>0.25||
+           fabs(self.buttonTrailing.constant-(origin.x+QBButtonSize-CGRectGetMaxX(safe)))>0.25)[self applyOrigin:origin inView:root];
+        return;
+    }
+    if(self.busy)return;
     UIView *root=self.feed.view;UIView *avatar=QBAuthorControl(root,nil,self.button);
     if(avatar){CGRect r=[avatar convertRect:avatar.bounds toView:root];if(CGRectGetMidX(r)<CGRectGetWidth(root.bounds)*0.68||CGRectGetWidth(r)>100)avatar=nil;}
     CGFloat top=MAX(78,CGRectGetHeight(root.bounds)*0.21-root.safeAreaInsets.top),right=-12;
@@ -334,7 +424,7 @@ static BOOL QBSubmitBlock(id manager,SEL sel,NSDictionary *target,void(^callback
 }
 
 - (void)tap:(UIButton *)sender{
-    if(self.busy)return;
+    if(self.busy||self.dragging)return;
     self.window=self.feed.view.window;
     if(!self.window||!QBVisible(self.feed.view))return;
     id post=QBCurrentPost(self.feed);
@@ -385,19 +475,26 @@ static char QBKey;
 static void QBInstall(UIViewController *vc){
     if(!vc.isViewLoaded || !vc.view.window)return;
     QBController *existing=objc_getAssociatedObject(vc,&QBKey);
-    if(existing){[vc.view bringSubviewToFront:existing.button];[existing updatePlacement];return;}
-    QBController *c=[QBController new];c.feed=vc;c.window=vc.view.window;
+    if(existing){[vc.view bringSubviewToFront:existing.button];if(!existing.dragging)[existing restorePosition];[existing updatePlacement];return;}
+    QBController *c=[QBController new];c.feed=vc;c.window=vc.view.window;[c restorePosition];
     UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];c.button=b;
     b.translatesAutoresizingMaskIntoConstraints=NO;b.backgroundColor=[UIColor colorWithRed:0.92 green:0.025 blue:0.14 alpha:1];
     [b setImage:[UIImage systemImageNamed:@"nosign" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:19 weight:UIImageSymbolWeightSemibold]] forState:UIControlStateNormal];b.tintColor=UIColor.whiteColor;
     b.layer.cornerRadius=18;b.layer.borderWidth=1.2;b.layer.borderColor=[UIColor colorWithRed:1 green:0.62 blue:0.66 alpha:1].CGColor;
     b.layer.shadowColor=[UIColor colorWithRed:1 green:0.04 blue:0.15 alpha:1].CGColor;b.layer.shadowOpacity=0.75;b.layer.shadowRadius=6;b.layer.shadowOffset=CGSizeZero;b.layer.masksToBounds=NO;
     b.accessibilityLabel=@"BlockTok: Block account";
+    b.accessibilityHint=@"Confirm a block. Touch and hold, then drag to move this button.";
+    b.accessibilityCustomActions=@[[[UIAccessibilityCustomAction alloc] initWithName:@"Reset button position" target:c selector:@selector(resetPosition:)]];
     [b addTarget:c action:@selector(tap:) forControlEvents:UIControlEventTouchUpInside];
+    UILongPressGestureRecognizer *drag=[[UILongPressGestureRecognizer alloc] initWithTarget:c action:@selector(moveButton:)];
+    drag.minimumPressDuration=0.30;
+    drag.allowableMovement=12;
+    drag.cancelsTouchesInView=YES;
+    [b addGestureRecognizer:drag];
     [vc.view addSubview:b];
     c.buttonTop=[b.topAnchor constraintEqualToAnchor:vc.view.safeAreaLayoutGuide.topAnchor constant:120];
     c.buttonTrailing=[b.trailingAnchor constraintEqualToAnchor:vc.view.safeAreaLayoutGuide.trailingAnchor constant:-12];
-    [NSLayoutConstraint activateConstraints:@[c.buttonTrailing,c.buttonTop,[b.widthAnchor constraintEqualToConstant:36],[b.heightAnchor constraintEqualToConstant:36]]];
+    [NSLayoutConstraint activateConstraints:@[c.buttonTrailing,c.buttonTop,[b.widthAnchor constraintEqualToConstant:QBButtonSize],[b.heightAnchor constraintEqualToConstant:QBButtonSize]]];
     [c updatePlacement];
     objc_setAssociatedObject(vc,&QBKey,c,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
@@ -432,7 +529,7 @@ static void QBHook(void){
     if(!class_addMethod(cls,sel,(IMP)QBViewDidAppear,method_getTypeEncoding(m)))method_setImplementation(m,(IMP)QBViewDidAppear);
     SEL layout=@selector(viewDidLayoutSubviews);Method lm=class_getInstanceMethod(cls,layout);
     if(lm){QBLayoutOrig=method_getImplementation(lm);if(!class_addMethod(cls,layout,(IMP)QBLayout,method_getTypeEncoding(lm)))method_setImplementation(lm,(IMP)QBLayout);}
-    NSLog(@"[BlockTok] 1.0.0 feed hook installed");
+    NSLog(@"[BlockTok] %s feed hook installed",BLOCKTOK_VERSION);
 }
 __attribute__((constructor)) static void QBLoad(void){
     @autoreleasepool{
