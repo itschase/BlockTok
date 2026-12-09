@@ -1,57 +1,95 @@
 # BlockTok
 
-Block accounts from TikTok’s **For You** feed without opening their profiles.
+Block a creator right from TikTok’s **For You** feed. Tap the red button to confirm a block, or hold and drag it out of the way.
 
-**[Download BlockTok.dylib for iPhone](https://github.com/itschase/BlockTok/releases/download/v1.0.0/BlockTok.dylib)** · [Release 1.0.0](https://github.com/itschase/BlockTok/releases/tag/v1.0.0)
+**[Download BlockTok.dylib · 1.0.0](https://github.com/itschase/BlockTok/releases/download/v1.0.0/BlockTok.dylib)** · [Install](#install-with-sideloadly) · [Troubleshooting](#troubleshooting)
 
 <p align="center">
-  <img src="docs/blocktok-preview.webp" alt="Illustration of the red BlockTok button in the For You feed" width="100%" />
+  <img src="docs/blocktok-preview.webp" width="352" alt="For You mockup showing the red BlockTok button above the creator’s avatar" />
+  <br />
+  <sub>For You mockup with a fictional creator. The red button is BlockTok.</sub>
 </p>
 
 ## Install with Sideloadly
 
-You’ll need [Sideloadly](https://sideloadly.io/), the dylib above, and your own compatible TikTok IPA. BlockTok does not include TikTok.
+### 1. Get the two files
 
-1. Connect and unlock your iPhone. In Sideloadly, select the phone and put the **TikTok IPA** in the main IPA box.
-2. Open **Advanced Options**. Select **Apple ID Sideload**, turn on **Inject dylibs/frameworks**, and add **BlockTok.dylib** with **+dylib/deb**. Leave **Cydia Substrate** on.
-3. On a first install, turn off **Use automatic bundle ID** and enter `com.zhiliaoapp.musically.blocktok` to keep BlockTok separate from the App Store version. If you’re updating, keep the same Apple Account and bundle ID and replace the old dylib in the list. Add only one copy.
-4. Click **Start** and follow the prompts. You don’t need to uninstall the official TikTok app.
+| File | Where it goes |
+| --- | --- |
+| **Your compatible TikTok IPA** | The main IPA box in Sideloadly |
+| **[BlockTok.dylib](https://github.com/itschase/BlockTok/releases/download/v1.0.0/BlockTok.dylib)** | The injection list under **Advanced Options** |
+
+You’ll also need [Sideloadly](https://sideloadly.io/), an iPhone, and an Apple Account. BlockTok is an add-on, so it does not include a TikTok IPA. Keep your original IPA unchanged.
+
+### 2. Set up Sideloadly
+
+1. Connect and unlock your iPhone. Select it in Sideloadly and load the **TikTok IPA**.
+2. Under **Advanced Options**, select **Apple ID Sideload** and turn on **Inject dylibs/frameworks**. Leave **Cydia Substrate** enabled. Click **+dylib/deb** and add **BlockTok.dylib** once.
+3. Choose the app’s bundle ID:
+   - **First install:** Turn off **Use automatic bundle ID** and enter `com.zhiliaoapp.musically.blocktok` to install BlockTok beside the official TikTok app.
+   - **Updating:** Keep the same Apple Account and bundle ID you used before. Remove the old dylib from the list before adding the new one.
 
 <details>
-<summary>See the Sideloadly setup</summary>
+<summary>View the Sideloadly example</summary>
 
-<img src="docs/sideload-preview.webp" alt="Sideloadly with the TikTok IPA in its main box and BlockTok.dylib in the tweak injection list" width="602" />
+<img src="docs/sideload-preview.webp" alt="Sideloadly with the TikTok IPA in the main box and BlockTok.dylib in the injection list" width="602" />
 
-Use your own IPA path and the bundle ID above. You can also run the [optional file check](docs/testing.md#before-using-an-app-id) before signing.
+The screenshot shows where the files go. Use your own file paths and the bundle ID described above.
 
 </details>
 
-## Use the button
+### 3. Install and open
 
-- **Tap to block:** Tap the red button on a For You post. Check the username, then confirm. You can verify or undo the block under **Settings and privacy → Privacy → Blocked accounts**.
-- **Hold to move:** Press and hold the red button, drag it out of the way, then let go. BlockTok remembers the spot after you close and reopen TikTok. Dragging won’t open the block confirmation.
+Click **Start** and follow the signing and device prompts. Open the sideloaded TikTok copy, not the App Store copy. **You don’t need to uninstall the official TikTok app.**
+
+## Use the red button
+
+| Action | What happens |
+| --- | --- |
+| **Tap** | BlockTok asks you to confirm the creator’s username before blocking. |
+| **Hold and drag** | The button moves without opening the confirmation. It stays where you left it after reopening TikTok. |
+
+To check or undo a block, open TikTok’s **Settings and privacy → Privacy → Blocked accounts**.
+
+## Troubleshooting
+
+<details>
+<summary>The red button is missing</summary>
+
+Open the sideloaded copy and switch to **For You**. If the button is still missing, check that you added the dylib under **Inject dylibs/frameworks** and that only one BlockTok entry is listed. Use the [optional file check](docs/testing.md#before-using-an-app-id) before signing again.
+
+</details>
+
+<details>
+<summary>I can’t tell whether the block worked</summary>
+
+Check **Blocked accounts** before tapping again. BlockTok stops if it can’t identify the current creator. If there’s an error, note its exact wording and whether the creator appears in the list.
+
+</details>
 
 <details>
 <summary>Compatibility and support</summary>
 
-Direct blocking and button placement were confirmed on one iPhone running TikTok Plus 48.1.0. Other TikTok versions, IPA sources, tweaks, and post types may behave differently. BlockTok is unofficial and not affiliated with TikTok or Apple. Use only an IPA you’re authorized to modify and trust.
+Blocking and moving the button were confirmed on one iPhone running TikTok Plus 48.1.0. Other TikTok versions, IPA sources, modified builds, and post types may behave differently. Use only an IPA you trust and are authorized to modify.
 
-If the result is unclear, check **Blocked accounts** before retrying. For a missing button, failed block, or overlap, [report the issue](https://github.com/itschase/BlockTok/issues) with the TikTok, iOS, and BlockTok versions and the exact error if shown. See the [device test checklist](docs/testing.md). Don’t share your IPA, Apple Account, or signing files.
+[Report a problem](https://github.com/itschase/BlockTok/issues) with your BlockTok, TikTok, and iOS versions, and what happened. Don’t upload your IPA, credentials, or signing files. See the [iPhone test checklist](docs/testing.md).
 
 </details>
 
 <details>
 <summary>Developers</summary>
 
-The tweak lives in [BlockTok.m](BlockTok.m). It uses the current post’s creator and asks for username confirmation before trying to block. It stops if it cannot identify the account confidently. See [testing and verification](docs/testing.md) for the offline checks and the separate iPhone acceptance test.
+The tweak is implemented in [BlockTok.m](BlockTok.m). [Testing and verification](docs/testing.md) covers the offline checks and the iPhone test. The preview is a mockup based on the [TikTok iPhone app’s public listing](https://apps.apple.com/us/app/tiktok-videos-shop-live/id835599320), not a user screenshot.
 
 </details>
 
 <details>
 <summary>Maintainers: build and release</summary>
 
-[GitHub Actions](https://github.com/itschase/BlockTok/actions/workflows/build.yml) builds the ARM64 iPhone dylib. A successful build’s **BlockTok-iOS** artifact contains `BlockTok.dylib` and `SHA256.txt`.
+[GitHub Actions](https://github.com/itschase/BlockTok/actions/workflows/build.yml) builds the ARM64 iPhone dylib. The **BlockTok-iOS** artifact contains `BlockTok.dylib` and its `SHA256.txt` checksum.
 
-Verify the exact build on a physical iPhone before making it the public download. Keep the release tag, dylib, and matching checksum tied to the tested source. Never attach a TikTok IPA.
+Verify the exact build on an iPhone before making it the public download. Keep the tag, dylib, and checksum tied to the tested source. Never publish a TikTok IPA.
 
 </details>
+
+<sub>BlockTok is unofficial and not affiliated with TikTok or Apple.</sub>
