@@ -80,12 +80,13 @@ Third-party IPA providers are not endorsed by BlockTok. We have not inspected or
 
 ### Try it
 
-1. Open **For You** and find a normal post from an account you control.
-2. Tap the smaller red BlockTok button, positioned above the creator avatar when detectable.
-3. Confirm **Block @username?** or cancel. The fallback may open the creator profile before showing confirmation.
-4. Verify the correct account appears in TikTok’s **Settings and privacy → Privacy → Blocked accounts**. A disappearing post does not prove an account was blocked.
+1. Open **For You** and find a post from an account you control.
+2. Tap the red block button and confirm **Block @username?**
+3. BlockTok attempts the native in-app request without opening the creator's profile.
+4. Verify the correct account is listed in TikTok's **Settings and privacy → Privacy → Blocked accounts**.
 
-If BlockTok cannot resolve a creator or safely access the native controls, it stops. Tap **Copy diagnostics** in the error alert and include the copied version and class information in an issue. Do not include credentials or private screenshots. Drama, Shop, sponsored and photo layouts need separate verification.
+If account identity or the native request signature cannot be verified, BlockTok stops without sending the request. A timeout or unknown response is not success. Do not repeatedly retry an uncertain result; inspect Blocked accounts first. Use Copy diagnostics if the layout is unsupported.
+
 
 ### Update an existing BlockTok installation
 
@@ -107,9 +108,9 @@ If the app fails to launch, test your original IPA without BlockTok. If the butt
 
 ## Developers
 
-### Direct-block compatibility investigation
+### Direct-block implementation
 
-The 48.1.0 device test resolved the creator but could not activate the native profile menu. Profile navigation is not the intended final behavior. Direct account blocking must use an identified iOS-native service with verified parameters and completion semantics. Do not reinstall an experimental build merely to discover private method names. The [offline IPA inspector](tools/Inspect-TikTok.ps1) reads candidate native symbols from the original IPA on Windows, without installing or signing anything. It writes a local text report and does not send network requests or read runtime account data. Static symbol matches are not proof of a callable service; they are evidence for identifying the implementation.
+Version 1.0.0 replaces profile/menu automation with TikTok's in-process network transport. The transport selector is based on [frida-ios-mcp](https://github.com/YPYT1/frida-ios-mcp); the block request fields are based on [HushFeed](https://github.com/SysAdminDoc/HushFeed)'s Android implementation. The combination is not yet verified on iOS. No authentication headers are extracted or manufactured. The [offline inspector](tools/Inspect-TikTok.ps1) remains available for read-only compatibility investigation.
 
 
 [Build status](https://github.com/itschase/BlockTok/actions) · [Source](BlockTok.m) · [Build workflow](.github/workflows/build.yml)
@@ -124,10 +125,12 @@ Ordinary users do not need these steps. Only the repository maintainer publishes
 
 ### Automatic publishing (recommended)
 
+Increment the patch number in `VERSION` for each new release (1.0.0, 1.0.1, 1.0.2, etc.). Existing release binaries are not overwritten.
+
 1. Open [Actions → Build BlockTok iOS dylib](https://github.com/itschase/BlockTok/actions/workflows/build.yml).
 2. Open the newest run for `main`. If a run is queued or in progress, do not start another one. If no run exists, select **Run workflow**, choose **main**, then **Run workflow**.
 3. The **build** job compiles BlockTok and uploads `BlockTok-iOS` (a ZIP containing `BlockTok.dylib` and `SHA256.txt`).
-4. The **publish-preview** job automatically creates a versioned prerelease and attaches both files.
+4. The **publish-preview** job automatically creates a versioned 1.0.x prerelease and attaches both files.
 5. Open [Releases](https://github.com/itschase/BlockTok/releases) and confirm the two assets are present.
 
 If the build fails, open the failed job and inspect its first error. A failed build does not produce an installable release. If only publishing fails, use the build artifact to publish manually as described below.
@@ -136,8 +139,8 @@ If the build fails, open the failed job and inspect its first error. A failed bu
 
 1. Open a successful **build** job's workflow run. Under **Artifacts**, download **BlockTok-iOS** and extract it.
 2. Open [Draft a new release](https://github.com/itschase/BlockTok/releases/new).
-3. Under **Choose a tag**, enter `v0.1.0-preview.1` (use a new version if it already exists) and create the tag. Set the target to the exact commit used for the successful build, not an unrelated newer commit.
-4. Set the title to **BlockTok v0.1.0 — Development Preview**.
+3. Under **Choose a tag**, enter `v1.0.0` (use a new version if it already exists) and create the tag. Set the target to the exact commit used for the successful build, not an unrelated newer commit.
+4. Set the title to **BlockTok 1.0.0**.
 5. Use release notes explaining that this is a compiled experimental modification, not a verified working TikTok app. Attach **BlockTok.dylib** and **SHA256.txt** from the same build. Never upload a TikTok IPA.
 6. Select **Set as a pre-release**, then **Publish release**.
 7. Verify the downloadable files appear under Assets on the published release.

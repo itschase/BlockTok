@@ -3,6 +3,7 @@
 #import <objc/message.h>
 #import <QuartzCore/QuartzCore.h>
 #import <math.h>
+#import <string.h>
 
 // Experimental, English UI only. Uses native TikTok controls.
 static id QBGet(id o, NSString *name) {
@@ -205,7 +206,62 @@ static NSString *QBDiagnostics(UIViewController *feed){
     }
     NSMutableArray *selectors=[NSMutableArray array];
     for(NSString *k in @[@"currentAweme",@"currentAwemeModel",@"currentModel",@"model",@"aweme",@"awemeModel",@"itemModel"])if([feed respondsToSelector:NSSelectorFromString(k)])[selectors addObject:k];
-    return [NSString stringWithFormat:@"BlockTok preview 2.1; TikTok %@; iOS %@; feed %@; getters %@; visible classes %@",[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"?",UIDevice.currentDevice.systemVersion,NSStringFromClass(feed.class),[selectors componentsJoinedByString:@", "],[[classes.allObjects sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@", "]];
+    return [NSString stringWithFormat:@"BlockTok 1.0.0; TikTok %@; iOS %@; feed %@; getters %@; visible classes %@",[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"?",UIDevice.currentDevice.systemVersion,NSStringFromClass(feed.class),[selectors componentsJoinedByString:@", "],[[classes.allObjects sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@", "]];
+}
+// Native TTNet transport. Request schema is corroborated by HushFeed's Android BlockService;
+// iOS transport signature is documented in frida-ios-mcp. No credentials, cookies, or
+// security headers are extracted or manufactured. This combination is experimental on 48.1.0.
+static NSString *QBConsistentID(id user,NSArray<NSString *> *keys){
+    NSString *value=nil;for(NSString *k in keys){NSString *v=QBString(user,k);if(!v.length)continue;if(value&&![value isEqual:v])return nil;value=v;}return value;
+}
+static NSDictionary *QBDirectTarget(id user){
+    NSString *uid=QBConsistentID(user,@[@"userID",@"userId",@"uid",@"user_id"]);
+    NSString *sec=QBConsistentID(user,@[@"secUid",@"secUID",@"secUserID",@"sec_uid"]);
+    NSString *handle=QBHandle(user);
+    NSCharacterSet *digits=NSCharacterSet.decimalDigitCharacterSet;
+    NSCharacterSet *safe=[NSCharacterSet characterSetWithCharactersInString:@"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-=."];
+    if(!uid.length||uid.length>32||[uid isEqual:@"0"]||[uid rangeOfCharacterFromSet:digits.invertedSet].location!=NSNotFound)return nil;
+    if(!sec.length||sec.length>256||[sec rangeOfCharacterFromSet:safe.invertedSet].location!=NSNotFound||!handle.length)return nil;
+    return @{@"user_id":uid,@"sec_user_id":sec,@"handle":handle};
+}
+static const char *QBType(const char *type){while(type&&*type&&strchr("rnNoORV",*type))type++;return type;}
+static id QBDirectManager(void){
+    for(NSString *name in @[@"TTNetworkManagerChromium",@"TTNetworkManager"]){
+        Class cls=NSClassFromString(name);id manager=QBGet(cls,@"shareInstance");if(manager)return manager;
+    }return nil;
+}
+static SEL QBDirectSelector(id manager){
+    // Prefer the documented two-object callback variant; avoid the response variant,
+    // whose block ABI may differ. Refuse incompatible Objective-C signatures.
+    SEL sel=NSSelectorFromString(@"requestForJSONWithURL:params:method:needCommonParams:callback:");
+    NSMethodSignature *sig=[manager methodSignatureForSelector:sel];
+    if(!sig||sig.numberOfArguments!=7)return NULL;
+    const char *ret=QBType(sig.methodReturnType);
+    if(*ret!='@'&&*ret!='v')return NULL;
+    for(NSUInteger i=2;i<=4;i++)if(*QBType([sig getArgumentTypeAtIndex:i])!='@')return NULL;
+    const char *flag=QBType([sig getArgumentTypeAtIndex:5]);if(*flag!='B'&&*flag!='c')return NULL;
+    const char *block=QBType([sig getArgumentTypeAtIndex:6]);if(strcmp(block,"@?")!=0)return NULL;
+    return sel;
+}
+static BOOL QBExplicitStatus(id response,NSInteger *status){
+    if(![response isKindOfClass:NSDictionary.class])return NO;
+    id value=response[@"status_code"];
+    if([value isKindOfClass:NSNumber.class]||[value isKindOfClass:NSString.class]){
+        if([value isKindOfClass:NSNumber.class]&&CFGetTypeID((__bridge CFTypeRef)value)==CFBooleanGetTypeID())return NO;
+        NSString *str=[value description];NSScanner *scan=[NSScanner scannerWithString:str];NSInteger n=0;
+        if([scan scanInteger:&n]&&scan.isAtEnd){*status=n;return YES;}
+    }return NO;
+}
+static BOOL QBSubmitBlock(id manager,SEL sel,NSDictionary *target,void(^callback)(NSError *,id)){
+    NSDictionary *params=@{@"user_id":target[@"user_id"],@"sec_user_id":target[@"sec_user_id"],@"block_type":@1,@"source":@0};
+    NSString *url=@"https://api.tiktokv.com/aweme/v1/user/block/";
+    NSMethodSignature *sig=[manager methodSignatureForSelector:sel];
+    if(!sig)return NO;
+    @try {
+        if(*QBType(sig.methodReturnType)=='v')((void(*)(id,SEL,id,id,id,BOOL,id))objc_msgSend)(manager,sel,url,params,@"GET",YES,[callback copy]);
+        else (void)((id(*)(id,SEL,id,id,id,BOOL,id))objc_msgSend)(manager,sel,url,params,@"GET",YES,[callback copy]);
+        return YES;
+    } @catch(__unused NSException *e){return NO;}
 }
 @interface QBController:NSObject
 @property(nonatomic,weak) UIViewController *feed;
@@ -234,7 +290,7 @@ static NSString *QBDiagnostics(UIViewController *feed){
 }
 - (void)finish:(NSString *)message{
     self.generation++;self.busy=NO;self.button.enabled=YES;self.confirmedHandle=nil;
-    [self.button setImage:[UIImage systemImageNamed:@"nosign"] forState:UIControlStateNormal];
+    [self.button setImage:[UIImage systemImageNamed:@"nosign" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:19 weight:UIImageSymbolWeightSemibold]] forState:UIControlStateNormal];
     self.button.accessibilityLabel=@"BlockTok: Block account";
     if(message)[self status:message];
 }
@@ -277,75 +333,51 @@ static NSString *QBDiagnostics(UIViewController *feed){
     [p presentViewController:a animated:YES completion:nil];
 }
 
-- (void)verifiedBlock{
-    UIViewController *p=self.profile;UINavigationController *nav=p.navigationController;
-    if(nav && nav.topViewController==p && [nav.viewControllers containsObject:self.feed])[nav popToViewController:self.feed animated:YES];
-    else if(nav && nav.topViewController==p && nav.viewControllers.count>1)[nav popViewControllerAnimated:YES];
-    else if(p.presentingViewController && !p.presentedViewController)[p dismissViewControllerAnimated:YES completion:nil];
-    else{[self finish:@"TikTok displays Unblock. Return to the feed manually."];return;}
-    [self waitFor:^BOOL{return self.feed.isViewLoaded && QBVisible(self.feed.view) && !QBVisible(p.view);} then:^{
-        id current=QBCurrentPost(self.feed);
-        NSString *post=QBPostID(current);
-        SEL next=NSSelectorFromString(@"scrollToNextVideo");NSMethodSignature *sig=[self.feed methodSignatureForSelector:next];
-        if(self.postID && [self.postID isEqual:post] && sig.numberOfArguments==2 && sig.methodReturnType[0]=='v')((void(*)(id,SEL))objc_msgSend)(self.feed,next);
-        [self finish:nil];
-    } failure:@"TikTok displays Unblock, but automatic return to feed could not be verified."];
-}
-- (void)confirmBlock{
-    [self waitFor:^BOOL{
-        if(![self verifiedProfile])return NO;
-        return QBFind(QBWindowViews(self.window),@[@"Block"],self.menuBlock)!=nil || QBFind(QBWindowViews(self.window),@[@"Unblock"],nil)!=nil;
-    } then:^{
-        if(QBFind(QBWindowViews(self.window),@[@"Unblock"],nil)){[self verifiedBlock];return;}
-        UIView *confirm=QBFind(QBWindowViews(self.window),@[@"Block"],self.menuBlock);
-        if(![self verifiedProfile] || !confirm || QBVisible(self.menuBlock) || !QBActivate(confirm)){[self finish:@"Could not safely activate TikTok's confirmation. No further action taken."];return;}
-        [self waitFor:^BOOL{return [self verifiedProfile] && QBFind(QBWindowViews(self.window),@[@"Unblock"],nil)!=nil;} then:^{[self verifiedBlock];} failure:@"TikTok did not expose a verified blocked state. Check the profile before retrying."];
-    } failure:@"Could not identify the native block confirmation."];
-}
-- (void)openMenu{
-    if(![self verifiedProfile]){[self finish:@"Profile identity changed. Stopped."];return;}
-    if(QBFind(QBWindowViews(self.window),@[@"Unblock"],nil)){[self verifiedBlock];return;}
-    NSMutableArray *views=[NSMutableArray array];QBViews(self.profile.view,views);
-    UIView *share=QBFind(views,@[@"Share",@"Share profile",@"More options"],nil);
-    if(!QBActivate(share)){[self finish:@"Could not identify the native profile menu. No automatic block attempted."];return;}
-    [self waitFor:^BOOL{return [self verifiedProfile] && QBFind(QBWindowViews(self.window),@[@"Block"],nil)!=nil;} then:^{
-        self.menuBlock=QBFind(QBWindowViews(self.window),@[@"Block"],nil);
-        if(![self verifiedProfile] || !QBActivate(self.menuBlock)){[self finish:@"Could not activate native Block."];return;}
-        [self confirmBlock];
-    } failure:@"The profile menu did not expose a unique Block action."];
-}
 - (void)tap:(UIButton *)sender{
     if(self.busy)return;
     self.window=self.feed.view.window;
     if(!self.window||!QBVisible(self.feed.view))return;
-    id post=QBCurrentPost(self.feed),user=QBAuthor(post);
-    self.identity=QBIdentity(user);self.postID=QBPostID(post);self.confirmedHandle=nil;self.profile=nil;
-    NSString *handle=QBHandle(user);
-    UIView *author=QBAuthorControl(self.feed.view,handle,sender);
-    if(!author){[self status:@"No unique creator profile control was found for this item. No account was blocked. Use Copy diagnostics to report the layout."];return;}
-    NSArray *previousProfiles=QBProfiles(self.window);
+    id post=QBCurrentPost(self.feed);
+    NSDictionary *target=QBDirectTarget(QBAuthor(post));
+    NSString *postID=QBPostID(post);
+    if(!target||!postID.length){[self status:@"This post did not expose a verifiable account ID and username. No block was sent."];return;}
+    id manager=QBDirectManager();SEL sel=QBDirectSelector(manager);
+    if(!sel){[self status:@"Native iOS block transport is unavailable on this build. No block was sent."];return;}
     self.busy=YES;self.generation++;sender.enabled=NO;
-    [sender setImage:[UIImage systemImageNamed:@"hourglass"] forState:UIControlStateNormal];
-    sender.accessibilityLabel=@"BlockTok: Resolving account";
-    // Prefer a verified feed identity. If missing, open only an explicitly identified
-    // native creator control, then require confirmation of a newly opened profile handle.
-    if(handle.length&&self.identity.count){
-        self.confirmedHandle=handle;
-        [self requestConfirmation:handle completion:^{
-            if(!QBModelsMatch(post,QBCurrentPost(self.feed))||![QBHandle(QBAuthor(QBCurrentPost(self.feed))) isEqual:handle]){[self finish:@"Feed changed. No account was blocked."];return;}
-            UIView *target=QBAuthorControl(self.feed.view,handle,sender);
-            if(!target||!QBActivate(target)){[self finish:@"Could not open the creator profile."];return;}
-            [self waitFor:^BOOL{self.profile=QBProfile(self.window,self.identity,previousProfiles);return [self verifiedProfile];} then:^{[self openMenu];} failure:@"Could not verify the opened profile. No block attempted."];
-        }];
-    }else{
-        if(!QBActivate(author)){[self finish:@"Could not open the creator profile."];return;}
-        [self waitFor:^BOOL{self.profile=QBProfile(self.window,nil,previousProfiles);return self.profile!=nil;} then:^{
-            id resolved=QBProfileUser(self.profile);NSString *resolvedHandle=QBHandle(resolved);
-            if(!resolvedHandle.length||!QBIdentity(resolved).count){[self finish:@"Could not verify the opened account. No block attempted."];return;}
-            self.identity=QBIdentity(resolved);self.confirmedHandle=resolvedHandle;
-            [self requestConfirmation:resolvedHandle completion:^{if(![self verifiedProfile]){[self finish:@"Profile changed. No block attempted."];return;}[self openMenu];}];
-        } failure:@"This item did not open a verifiable creator profile. No account was blocked."];
-    }
+    self.confirmedHandle=target[@"handle"];self.profile=nil;
+    NSInteger generation=self.generation;
+    [self requestConfirmation:target[@"handle"] completion:^{
+        id current=QBCurrentPost(self.feed);
+        if(![postID isEqual:QBPostID(current)]||![target isEqual:QBDirectTarget(QBAuthor(current))]){
+            [self finish:@"The visible post changed. No block was sent."];return;
+        }
+        if(QBDirectSelector(manager)!=sel){[self finish:@"Native transport changed. No block was sent."];return;}
+        [sender setImage:[UIImage systemImageNamed:@"hourglass"] forState:UIControlStateNormal];
+        sender.accessibilityLabel=@"BlockTok: Blocking account";
+        BOOL started=QBSubmitBlock(manager,sel,target,^(NSError *error,id response){
+            NSInteger status=0;BOOL known=QBExplicitStatus(response,&status);
+            BOOL success=!error&&known&&status==0;
+            dispatch_async(dispatch_get_main_queue(),^{
+                if(!self.busy||self.generation!=generation)return;
+                if(!success){
+                    NSString *message=known&&status!=0?[NSString stringWithFormat:@"TikTok declined the block (status %ld). No automatic retry.",(long)status]:@"TikTok did not return a verifiable success response. Check Blocked accounts before retrying.";
+                    [self finish:message];return;
+                }
+                // Never advance a different post that appeared during the request.
+                id visible=QBCurrentPost(self.feed);
+                if([postID isEqual:QBPostID(visible)]&&[target isEqual:QBDirectTarget(QBAuthor(visible))]){
+                    SEL next=NSSelectorFromString(@"scrollToNextVideo");NSMethodSignature *sig=[self.feed methodSignatureForSelector:next];
+                    if(sig.numberOfArguments==2&&sig.methodReturnType[0]=='v')((void(*)(id,SEL))objc_msgSend)(self.feed,next);
+                }
+                [self finish:nil];
+                UINotificationFeedbackGenerator *feedback=[UINotificationFeedbackGenerator new];[feedback notificationOccurred:UINotificationFeedbackTypeSuccess];
+            });
+        });
+        if(!started){[self finish:@"Native request could not be started. Check Blocked accounts before retrying."];return;}
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,20*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+            if(self.busy&&self.generation==generation)[self finish:@"Block request timed out. Check Blocked accounts before retrying."];
+        });
+    }];
 }
 
 @end
@@ -400,7 +432,7 @@ static void QBHook(void){
     if(!class_addMethod(cls,sel,(IMP)QBViewDidAppear,method_getTypeEncoding(m)))method_setImplementation(m,(IMP)QBViewDidAppear);
     SEL layout=@selector(viewDidLayoutSubviews);Method lm=class_getInstanceMethod(cls,layout);
     if(lm){QBLayoutOrig=method_getImplementation(lm);if(!class_addMethod(cls,layout,(IMP)QBLayout,method_getTypeEncoding(lm)))method_setImplementation(lm,(IMP)QBLayout);}
-    NSLog(@"[BlockTok] Preview 2.1 feed hook installed");
+    NSLog(@"[BlockTok] 1.0.0 feed hook installed");
 }
 __attribute__((constructor)) static void QBLoad(void){
     @autoreleasepool{

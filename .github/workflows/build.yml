@@ -5,6 +5,7 @@ on:
     paths:
       - 'BlockTok.m'
       - 'BlockTok*.h'
+      - 'VERSION'
       - '.github/workflows/build.yml'
   workflow_dispatch:
 concurrency:
@@ -18,7 +19,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Compile for physical iPhone
+      - name: Validate release version
+        run: |
+          grep -Eq '^1\.0\.[0-9]+
         run: |
           set -euo pipefail
           mkdir -p dist
@@ -40,6 +43,7 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: BlockTok-iOS
@@ -53,8 +57,10 @@ jobs:
           set -euo pipefail
           cd dist
           sha256sum -c SHA256.txt
-          TAG="preview-${COMMIT:0:12}"
-          if ! gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
-            gh release create "$TAG" --target "$COMMIT" --title "BlockTok development preview ${COMMIT:0:12}" --prerelease --notes "Compiled ARM64 iOS modification only. No TikTok IPA included. Device compatibility and account blocking are unverified. Read the repository installation and testing instructions." --repo "$GH_REPO"
+          VERSION="$(tr -d '\r\n' < ../VERSION)"
+          TAG="v$VERSION"
+          if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; increment VERSION for a new release."
+            exit 0
           fi
-          gh release upload "$TAG" BlockTok.dylib SHA256.txt --clobber --repo "$GH_REPO"
+          gh release create "$TAG" BlockTok.dylib SHA256.txt --target "$COMMIT" --title "BlockTok $VERSION" --prerelease --notes "Experimental direct in-feed blocking for iOS. Compiled ARM64 dylib; actual TikTok device compatibility is not yet verified. No TikTok IPA included." --repo "$GH_REPO"
