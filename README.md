@@ -6,6 +6,10 @@ Block accounts without leaving TikTok’s **For You** feed.
 
 <img src="docs/blocktok-preview.webp" width="100%" alt="BlockTok in TikTok’s For You feed, with the red block button centered above the avatar" />
 
+## Why I built BlockTok
+
+My For You feed was getting flooded with TikTok Shop posts and accounts posting movie and TV clips. On some posts I’d hold down and there wasn’t even a ‘Not interested’ option. So I’d open the profile, block the account, and come back to a feed that had refreshed. I finally got tired of doing that over and over. I couldn’t find a block button for For You, so I made one.
+
 ## Install with Sideloadly
 
 You need [Sideloadly](https://sideloadly.io/), your iPhone, an Apple Account, a compatible TikTok IPA, and the **BlockTok.dylib** linked above. BlockTok doesn’t include a TikTok IPA.
