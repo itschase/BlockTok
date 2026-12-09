@@ -1,8 +1,8 @@
 <h1 align="center">BlockTok</h1>
 <p align="center"><strong>One button to block the account behind a TikTok post.</strong></p>
-<p align="center"><a href="https://github.com/itschase/BlockTok/releases">Download</a> · <a href="#install">Install</a> · <a href="https://github.com/itschase/BlockTok/issues">Report a problem</a></p>
+<p align="center"><a href="https://github.com/itschase/BlockTok/releases">Download</a> · <a href="#installation">Install</a> · <a href="https://github.com/itschase/BlockTok/issues">Report a problem</a></p>
 
-> **Experimental:** The quick-block button is a prototype. No TikTok IPA has been verified on a physical iPhone yet.
+> **Development preview:** No TikTok IPA has been verified on a physical iPhone yet. If Releases is empty, the compiled modification is not available. See [build and release instructions](#maintainer-build-and-release).
 
 ## Installation
 
@@ -76,3 +76,29 @@ If the app fails to launch, test your original IPA without BlockTok. If the butt
 GitHub Actions builds an ARM64 dylib and publishes a development prerelease only after compilation succeeds. Users do not need to run workflows or fork the repository. No proprietary TikTok app is included.
 
 BlockTok is unofficial and is not affiliated with TikTok or Apple. Modify only a copy you are authorized to use; modified apps may break, violate service terms or affect account access. Sideloading help: [Sideloadly FAQ](https://sideloadly.io/faq.html).
+
+## Maintainer: build and release
+
+Ordinary users do not need these steps. Only the repository maintainer publishes releases.
+
+### Automatic publishing (recommended)
+
+1. Open [Actions → Build BlockTok iOS dylib](https://github.com/itschase/BlockTok/actions/workflows/build.yml).
+2. Open the newest run for `main`. If a run is queued or in progress, do not start another one. If no run exists, select **Run workflow**, choose **main**, then **Run workflow**.
+3. The **build** job compiles BlockTok and uploads `BlockTok-iOS` (a ZIP containing `BlockTok.dylib` and `SHA256.txt`).
+4. The **publish-preview** job automatically creates a versioned prerelease and attaches both files.
+5. Open [Releases](https://github.com/itschase/BlockTok/releases) and confirm the two assets are present.
+
+If the build fails, open the failed job and inspect its first error. A failed build does not produce an installable release. If only publishing fails, use the build artifact to publish manually as described below.
+
+### Publish manually
+
+1. Open a successful **build** job's workflow run. Under **Artifacts**, download **BlockTok-iOS** and extract it.
+2. Open [Draft a new release](https://github.com/itschase/BlockTok/releases/new).
+3. Under **Choose a tag**, enter `v0.1.0-preview.1` (use a new version if it already exists) and create the tag. Set the target to the exact commit used for the successful build, not an unrelated newer commit.
+4. Set the title to **BlockTok v0.1.0 — Development Preview**.
+5. Use release notes explaining that this is a compiled experimental modification, not a verified working TikTok app. Attach **BlockTok.dylib** and **SHA256.txt** from the same build. Never upload a TikTok IPA.
+6. Select **Set as a pre-release**, then **Publish release**.
+7. Verify the downloadable files appear under Assets on the published release.
+
+Do not publish an empty release, attach a source-code ZIP as a replacement for the dylib, or mark this project stable before actual device testing.
