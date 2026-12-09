@@ -1,0 +1,26 @@
+name: Build BlockTok iOS dylib
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile for physical iPhone
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          xcrun --sdk iphoneos clang -arch arm64 -isysroot "$SDK" -miphoneos-version-min=15.0 -fobjc-arc -fblocks -Wall -Wextra -dynamiclib BlockTok.m -framework UIKit -framework Foundation -install_name @rpath/BlockTok.dylib -o dist/BlockTok.dylib
+          file dist/BlockTok.dylib
+          xcrun otool -L dist/BlockTok.dylib
+          shasum -a 256 dist/BlockTok.dylib > dist/SHA256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BlockTok-iOS
+          path: dist/
+          if-no-files-found: error
