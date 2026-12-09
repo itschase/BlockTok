@@ -1,12 +1,12 @@
 <h1 align="center">BlockTok</h1>
-<p align="center"><strong>One button to block the account behind a TikTok post.</strong></p>
-<p align="center"><a href="https://github.com/itschase/BlockTok/releases/download/preview-8f3717cd45fa/BlockTok.dylib">Download BlockTok.dylib</a> · <a href="#installation">Install</a> · <a href="https://github.com/itschase/BlockTok/issues">Report a problem</a></p>
+<p align="center"><strong>Quick account blocking from the For You feed.</strong></p>
+<p align="center"><a href="https://github.com/itschase/BlockTok/releases">Download BlockTok</a> · <a href="#installation">Install</a> · <a href="https://github.com/itschase/BlockTok/issues">Report a problem</a></p>
 
 <p align="center">
   <img src="docs/blocktok-preview.webp" alt="BlockTok for iOS — quick account blocking from the For You feed (interface concept)" width="100%" />
 </p>
 
-> **Development preview available:** Build #9 passed compilation and release publishing. [Download BlockTok.dylib](https://github.com/itschase/BlockTok/releases/download/preview-8f3717cd45fa/BlockTok.dylib) or [view the release](https://github.com/itschase/BlockTok/releases/tag/preview-8f3717cd45fa). The published file is a prerelease, not a draft. Actual account blocking on an iPhone is not yet verified.
+> **Development preview:** Build #9 installed and displayed the original button on a modified TikTok 48.1.0 app, but author resolution failed on tested video and drama posts. Preview 2 revises creator detection, button placement, and confirmation. Download a new prerelease only after its build succeeds; actual blocking remains unverified.
 
 ## Installation
 
@@ -17,14 +17,14 @@ No GitHub fork, coding, or Xcode is required. Sideloadly patches, signs and inst
 | Required | Download |
 | --- | --- |
 | Sideloadly | [Windows / macOS](https://sideloadly.io/) |
-| BlockTok.dylib | [Download compiled dylib](https://github.com/itschase/BlockTok/releases/download/preview-8f3717cd45fa/BlockTok.dylib) · [Release details](https://github.com/itschase/BlockTok/releases/tag/preview-8f3717cd45fa) |
+| BlockTok.dylib | [Download from the newest prerelease](https://github.com/itschase/BlockTok/releases) |
 | TikTok IPA | Your own compatible, authorized decrypted IPA |
 
 You also need your iPhone, USB cable and Apple Account. Download the dylib itself, not the source-code ZIP.
 
 ### Keep your existing TikTok app
 
-You do not need to uninstall the official App Store version for the first test. Keep **Use automatic bundle ID** enabled in Sideloadly so the signed copy can use a distinct app identifier. If necessary, choose a separate custom bundle ID (for example, `com.zhiliaoapp.musically.blocktok`) to install both copies. Do not attempt to overwrite the official app with a personally signed IPA. If installation reports a bundle ID or signing conflict, keep the original app and resolve the identifier conflict instead of deleting it.
+You do not need to uninstall the official App Store version. Use a distinct bundle ID for BlockTok. For a predictable side-by-side installation, disable **Use automatic bundle ID** and enter `com.zhiliaoapp.musically.blocktok`. If you already installed BlockTok, retain its existing effective bundle ID and signing account when updating. Do not attempt to overwrite the official app with a personally signed IPA. If installation reports a bundle ID or signing conflict, keep the original app and resolve the identifier conflict instead of deleting it.
 
 To make the two copies easier to distinguish, optionally enable **Change app name** and enter **BlockTok**. Changing the display name alone does not create a separate app. Keep the same Apple Account and effective bundle ID when updating a previously sideloaded copy. Deleting TikTok can erase locally stored drafts and app data. See the [Sideloadly FAQ](https://sideloadly.io/faq).
 
@@ -46,7 +46,7 @@ To make the two copies easier to distinguish, optionally enable **Change app nam
 | Setting | First-test configuration |
 | --- | --- |
 | Signing mode | Apple ID Sideload |
-| Use automatic bundle ID | On |
+| Bundle ID | Use a distinct ID; retain the existing BlockTok ID for updates |
 | Inject dylibs/frameworks | On |
 | Cydia Substrate | On (as shown in the first-test configuration) |
 | Substitute / Sideload Spoofer | Off for initial testing |
@@ -55,6 +55,12 @@ To make the two copies easier to distinguish, optionally enable **Change app nam
 | Other advanced options | Default |
 
 The original IPA goes in the main IPA box; BlockTok.dylib goes in the injection list. They are two separate files. Exact labels may differ between Sideloadly versions. Keep your original IPA unchanged.
+
+<p align="center">
+  <img src="docs/sideload-preview.webp" alt="Redacted Sideloadly v0.80 screenshot showing the TikTok IPA and BlockTok.dylib in the tweak injection list" width="602" />
+</p>
+
+*Actual Sideloadly configuration example. The screenshot uses automatic bundle ID; for a custom ID, uncheck that option and enter your chosen identifier. Do not copy the screenshot’s local file path.*
 
 ### 4. Install on your iPhone
 
@@ -70,11 +76,20 @@ Third-party IPA providers are not endorsed by BlockTok. We have not inspected or
 
 ### Try it
 
-Open For You and tap the red block button on a post from an account you control. Verify that the correct account appears in TikTok's **Settings and privacy → Privacy → Blocked accounts**. Do not assume a block succeeded merely because a post disappeared.
+1. Open **For You** and find a normal post from an account you control.
+2. Tap the smaller red BlockTok button, positioned above the creator avatar when detectable.
+3. Confirm **Block @username?** or cancel. The fallback may open the creator profile before showing confirmation.
+4. Verify the correct account appears in TikTok’s **Settings and privacy → Privacy → Blocked accounts**. A disappearing post does not prove an account was blocked.
+
+If BlockTok cannot resolve a creator or safely access the native controls, it stops. Tap **Copy diagnostics** in the error alert and include the copied version and class information in an issue. Do not include credentials or private screenshots. Drama, Shop, sponsored and photo layouts need separate verification.
+
+### Update an existing BlockTok installation
+
+Keep the original IPA, replace only the old dylib in the injection list with the newest release, and reuse the same signing account and effective bundle ID. Do not inject two copies of BlockTok. If error `0xe8008021` says the device reached the maximum number of installed apps using a free developer profile, free one existing sideloaded-app slot before retrying; official App Store apps do not occupy those slots.
 
 ## What it does
 
-BlockTok aims to use TikTok's own account-blocking functionality on the account behind the current feed item, whether it is a video, photo post, Shop promotion or other account-backed content. It does not hide ads, filter keywords or maintain a separate blocklist. The current implementation may briefly navigate to the native profile UI.
+BlockTok aims to use TikTok's own account-blocking functionality on the account behind the current feed item, whether it is a video, photo post, Shop promotion or other account-backed content. It does not hide ads, filter keywords or maintain a separate blocklist. Preview 2 resolves visible feed models and native creator controls, asks for explicit username confirmation, and attempts TikTok’s native block flow. It may briefly navigate to the profile UI. If the content has no verifiable creator, it will not block an arbitrary account.
 
 ## Compatibility and support
 

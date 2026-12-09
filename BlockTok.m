@@ -47,13 +47,14 @@ static void QBViews(UIView *root,NSMutableArray *out){
 static NSArray *QBWindowViews(UIWindow *w){NSMutableArray *a=[NSMutableArray array];QBViews(w,a);return a;}
 static NSString *QBPostID(id model){return QBString(model,@"awemeId")?:QBString(model,@"itemID")?:QBString(model,@"awemeID")?:QBString(model,@"itemId")?:QBString(model,@"aweme_id");}
 static id QBAuthor(id model){
-    for(NSString *k in @[@"author",@"authorModel",@"authorUser",@"authorInfo",@"user"]){
+    for(NSString *k in @[@"author",@"authorModel",@"authorUser",@"authorInfo"]){
         id u=QBGet(model,k);if(QBIdentity(u).count&&QBHandle(u))return u;
     }return nil;
 }
+static char QBCellModelKey;
 static id QBModel(id obj){
     for(NSString *k in @[@"currentAweme",@"currentAwemeModel",@"currentModel",@"awemeModel",@"aweme",@"model",@"itemModel",@"item"]){
-        id m=QBGet(obj,k);if(QBAuthor(m)&&QBPostID(m).length)return m;
+        id m=QBGet(obj,k);if(QBAuthor(m))return m;
     }return nil;
 }
 static BOOL QBModelsMatch(id a,id b){
@@ -72,8 +73,19 @@ static id QBCurrentPost(UIViewController *feed){
     for(UIView *v in views){
         NSString *name=NSStringFromClass(v.class);
         if(![name containsString:@"Feed"]||(![name containsString:@"Cell"]&&![name containsString:@"Template"])||!QBCenter(v,feed.view))continue;
-        id m=QBModel(QBGet(v,@"viewController"))?:QBModel(v);
+        id m=QBModel(QBGet(v,@"viewController"))?:QBModel(QBGet(v,@"yy_viewController"))?:QBModel(v);
+        id captured=objc_getAssociatedObject(v,&QBCellModelKey);
+        if(QBAuthor(captured)&&(!m||QBModelsMatch(m,captured)))m=captured;
         if(m&&![models containsObject:m])[models addObject:m];
+    }
+    // Resolve models on visible cell and interaction controllers, not preloaded cells.
+    NSMutableArray *pending=[NSMutableArray arrayWithArray:feed.childViewControllers];
+    for(NSUInteger idx=0;idx<pending.count&&idx<100;idx++){
+        UIViewController *vc=pending[idx];[pending addObjectsFromArray:vc.childViewControllers];
+        NSString *name=NSStringFromClass(vc.class);
+        if(!vc.isViewLoaded||!QBCenter(vc.view,feed.view))continue;
+        if(![name containsString:@"FeedCell"]&&![name containsString:@"PlayInteraction"]&&![name containsString:@"PhotoAlbumFeed"])continue;
+        id m=QBModel(vc);if(m&&![models containsObject:m])[models addObject:m];
     }
     id direct=QBModel(feed);
     if(models.count){id first=models.firstObject;for(id m in models)if(!QBModelsMatch(first,m))return nil;if(direct&&!QBModelsMatch(first,direct))return nil;return first;}
@@ -153,7 +165,8 @@ static UIView *QBAuthorControl(UIView *root,NSString *handle,UIView *exclude){
     for(UIView *v in views){
         if(v==exclude||(exclude&&[v isDescendantOfView:exclude]))continue;
         NSString *l=QBNorm(v.accessibilityLabel),*n=NSStringFromClass(v.class).lowercaseString,*i=QBNorm(v.accessibilityIdentifier);
-        BOOL semantic=[l hasPrefix:@"view profile"]||[l hasPrefix:@"view creator profile"]||[l isEqual:@"author profile"]||[l isEqual:@"creator profile"]||[n containsString:@"authoravatar"]||[n containsString:@"feedavatar"]||[i containsString:@"author_avatar"]||[i containsString:@"author_profile"];
+        if([l isEqual:@"follow"]||[l hasPrefix:@"follow "]||[l hasPrefix:@"unfollow"])continue;
+        BOOL semantic=[l hasPrefix:@"view profile"]||[l hasPrefix:@"view creator profile"]||[l isEqual:@"author profile"]||[l isEqual:@"creator profile"]||[n containsString:@"authoravatar"]||[n containsString:@"feedavatar"]||[n containsString:@"playinteractionavatar"]||[n containsString:@"authorhead"]||[i containsString:@"author_avatar"]||[i containsString:@"author_profile"];
         if(!semantic)continue;
         CGRect r=[v convertRect:v.bounds toView:root];if(CGRectGetMidX(r)<CGRectGetWidth(root.bounds)*0.68||CGRectGetWidth(r)>100||CGRectGetHeight(r)>100)continue;
         UIView *c=v;while(c&&c!=root&&![c isKindOfClass:UIControl.class]&&!(c.accessibilityTraits&UIAccessibilityTraitButton))c=c.superview;
@@ -333,7 +346,25 @@ static void QBLayout(UIViewController *self,SEL cmd){((void(*)(id,SEL))QBLayoutO
 static void QBViewDidAppear(UIViewController *self,SEL cmd,BOOL animated){
     ((void(*)(id,SEL,BOOL))QBOrig)(self,cmd,animated);QBInstall(self);
 }
+static IMP QBCellConfigOrig,QBCellConfigureOrig,QBCellReuseOrig;
+static void QBCellConfig(id self,SEL cmd,id model){((void(*)(id,SEL,id))QBCellConfigOrig)(self,cmd,model);objc_setAssociatedObject(self,&QBCellModelKey,QBAuthor(model)?model:nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);}
+static void QBCellConfigure(id self,SEL cmd,id model){((void(*)(id,SEL,id))QBCellConfigureOrig)(self,cmd,model);objc_setAssociatedObject(self,&QBCellModelKey,QBAuthor(model)?model:nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);}
+static void QBCellReuse(id self,SEL cmd){objc_setAssociatedObject(self,&QBCellModelKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);((void(*)(id,SEL))QBCellReuseOrig)(self,cmd);}
+static void QBHookCellMethod(Class cls,SEL sel,IMP hook,IMP *original,BOOL objectArg){
+    Method m=class_getInstanceMethod(cls,sel);if(!m)return;
+    NSMethodSignature *sig=[NSMethodSignature signatureWithObjCTypes:method_getTypeEncoding(m)];
+    if(sig.methodReturnType[0]!='v'||sig.numberOfArguments!=(objectArg?3:2))return;
+    if(objectArg&&[sig getArgumentTypeAtIndex:2][0]!='@')return;
+    *original=method_getImplementation(m);
+    if(!class_addMethod(cls,sel,hook,method_getTypeEncoding(m)))method_setImplementation(m,hook);
+}
 static void QBHook(void){
+    Class cell=NSClassFromString(@"AWEFeedViewTemplateCell");
+    if(cell){
+        QBHookCellMethod(cell,NSSelectorFromString(@"configWithModel:"),(IMP)QBCellConfig,&QBCellConfigOrig,YES);
+        QBHookCellMethod(cell,NSSelectorFromString(@"configureWithModel:"),(IMP)QBCellConfigure,&QBCellConfigureOrig,YES);
+        QBHookCellMethod(cell,@selector(prepareForReuse),(IMP)QBCellReuse,&QBCellReuseOrig,NO);
+    }
     Class cls=NSClassFromString(@"AWENewFeedTableViewController");
     if(!cls){NSLog(@"[BlockTok] Feed class missing; disabled");return;}
     SEL sel=@selector(viewDidAppear:);Method m=class_getInstanceMethod(cls,sel);if(!m)return;
