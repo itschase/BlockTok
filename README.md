@@ -16,40 +16,46 @@ The goal is to work with every account-backed feed item, including regular video
 
 BlockTok does not remove ads, filter content by keywords, or maintain a separate hidden-account list. It aims to use TikTok's own account-blocking mechanism. The current prototype may briefly open the author's profile; a future direct native action would eliminate that transition.
 
-## Installation
+## Installation — no fork, no coding
 
-### What you need
+**BlockTok is not an app by itself.** It is a small modification that Sideloadly adds to your own TikTok app file. You do not need to fork this repository, run GitHub Actions, install Xcode, or write code.
 
-- An iPhone running iOS 15 or later.
-- A Windows PC or Mac with [Sideloadly](https://sideloadly.io/).
-- A compatible decrypted TikTok IPA that you have lawfully obtained and are authorized to modify. An IPA is an iPhone app installation file. An ordinary encrypted App Store download is not sufficient.
-- The BlockTok dylib from this repository. A dylib is the small modification added to the app, not an app itself.
-- Your Apple Account and a USB cable.
+### Before you start
 
-### Step 1 — Download BlockTok
+| You need | Where to get it |
+| --- | --- |
+| BlockTok.dylib | [BlockTok Releases](https://github.com/itschase/BlockTok/releases). If there is no release, the compiled download is not ready. |
+| TikTok.ipa | Supply your own compatible, lawfully obtained decrypted TikTok app file. The ordinary App Store installation cannot be used directly. |
+| Sideloadly | [Official Windows/macOS download](https://sideloadly.io/). Follow its Windows prerequisites if needed. |
+| iPhone + Apple Account | Connect by USB and unlock your phone. |
 
-Open [Releases](https://github.com/itschase/BlockTok/releases). Download **BlockTok.dylib** from the newest development prerelease, if available. If no release is available, open [Actions](https://github.com/itschase/BlockTok/actions), select a successful build, download the BlockTok-iOS artifact at the bottom of its page, and extract the ZIP. GitHub may require you to sign in to download an Actions artifact. If neither exists, there is no usable compiled download yet.
+The IPA is the original app. The dylib is the BlockTok modification. Sideloadly combines them and signs the result for your iPhone.
 
-You do not need the source code ZIP, Xcode, Theos, Git, or Codex.
+**Important:** An encrypted App Store IPA cannot simply be renamed or modified to work. BlockTok does not distribute TikTok's app or obtain decrypted copies on your behalf. Obtaining a compatible authorized decrypted IPA is a prerequisite, and no particular TikTok version is yet device-tested. Do not download app files from sources you cannot trust.
 
-### Step 2 — Add the modification
+### Step 1 — Patch and install in Sideloadly
 
-1. Install and open [Sideloadly](https://sideloadly.io/). Follow its Windows prerequisite instructions if prompted.
-2. Connect your iPhone via USB, unlock it and accept Trust This Computer if shown.
-3. Drag your compatible TikTok IPA into Sideloadly's IPA box.
-4. Open **Advanced Options**, find the tweak injection section (the exact label may differ by Sideloadly version), and add the downloaded **BlockTok.dylib**.
-5. Select **Apple ID Sideload**, enter your Apple Account in Sideloadly and click **Start**. Complete any sign-in verification on your device.
-6. Follow iOS prompts for Developer Mode and developer trust, if required. See the [Sideloadly FAQ](https://sideloadly.io/faq.html).
+1. Open Sideloadly on your PC or Mac.
+2. Drag your original TikTok IPA into the large IPA box.
+3. Open **Advanced Options**.
+4. Enable **Inject dylibs/frameworks**, click **+dylib/deb/bundle**, and choose **BlockTok.dylib**. Labels may vary slightly by version.
+5. Connect your iPhone, select it in Sideloadly, and choose **Apple ID Sideload**.
+6. Enter your Apple Account directly in Sideloadly and click **Start**.
+7. Complete Apple's device verification, developer trust and Developer Mode prompts as applicable.
 
-Do not send your Apple credentials, signing certificates, or TikTok IPA to this repository or its maintainers. The patching and signing take place on your own computer. A free Apple Account generally requires re-signing every seven days; Sideloadly offers automatic refresh. Modified apps may have limitations or fail to sign or launch.
+That's it: Sideloadly modifies, signs and installs the app in one operation. You do not need to generate a separate IPA first.
 
-### Step 3 — Try the quick block
+### Optional — Save a modified IPA instead
 
-1. Launch the sideloaded TikTok app and open the For You feed.
-2. Find a post from a test account you control.
-3. Tap the red circle with the slash icon.
-4. Wait for the native block flow. Check Settings and privacy > Privacy > Blocked accounts to verify that the correct account is actually listed.
-5. If it is not listed, report the result instead of assuming the block worked. You can unblock the test account in TikTok.
+If you prefer to use another signing tool, choose the **Export tweaked IPA** signing option in Sideloadly after adding the dylib, then save the resulting IPA locally. Exporting does not by itself install or properly provision the app for your iPhone; sign it with your preferred compatible tool afterward.
+
+Reference: [Sideloadly official website](https://sideloadly.io/) · [FAQ](https://sideloadly.io/faq) · [OWASP injection walkthrough](https://mas.owasp.org/MASTG/techniques/ios/MASTG-TECH-0090/).
+
+### Step 2 — Test BlockTok
+
+Open the sideloaded app, go to For You, and try the red block button on a post from an account you control. Verify that the correct account appears in TikTok Settings and privacy > Privacy > Blocked accounts. If the button does not work, do not assume the account was blocked. Report the version and result.
+
+Free Apple Accounts generally require signature refresh every seven days. Modified apps may fail to sign, launch or authenticate. Never share your Apple credentials or TikTok IPA in a GitHub issue.
 
 ## Compatibility
 
