@@ -21,7 +21,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Validate release version
         run: |
-          grep -Eq '^1\.0\.[0-9]+
+          grep -Eq '^1\.0\.[0-9]+$' VERSION
+      - name: Compile for physical iPhone
         run: |
           set -euo pipefail
           mkdir -p dist
