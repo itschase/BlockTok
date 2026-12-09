@@ -2,6 +2,9 @@
 <p align="center"><strong>One button to block the account behind a TikTok post.</strong></p>
 <p align="center"><a href="https://github.com/itschase/BlockTok/releases">Download</a> · <a href="#installation">Install</a> · <a href="https://github.com/itschase/BlockTok/issues">Report a problem</a></p>
 
+<!-- Feature artwork: upload the approved blocktok-preview.webp into docs/ to activate the image below. -->
+![BlockTok feature preview — interface concept](docs/blocktok-preview.webp)
+
 > **Development preview:** No TikTok IPA has been verified on a physical iPhone yet. If Releases is empty, the compiled modification is not available. See [build and release instructions](#maintainer-build-and-release).
 
 ## Installation
