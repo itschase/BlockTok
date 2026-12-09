@@ -107,6 +107,11 @@ If the app fails to launch, test your original IPA without BlockTok. If the butt
 
 ## Developers
 
+### Direct-block compatibility investigation
+
+The 48.1.0 device test resolved the creator but could not activate the native profile menu. Profile navigation is not the intended final behavior. Direct account blocking must use an identified iOS-native service with verified parameters and completion semantics. Do not reinstall an experimental build merely to discover private method names. The [offline IPA inspector](tools/Inspect-TikTok.ps1) reads candidate native symbols from the original IPA on Windows, without installing or signing anything. It writes a local text report and does not send network requests or read runtime account data. Static symbol matches are not proof of a callable service; they are evidence for identifying the implementation.
+
+
 [Build status](https://github.com/itschase/BlockTok/actions) · [Source](BlockTok.m) · [Build workflow](.github/workflows/build.yml)
 
 GitHub Actions builds an ARM64 dylib and publishes a development prerelease only after compilation succeeds. Users do not need to run workflows or fork the repository. No proprietary TikTok app is included.
