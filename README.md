@@ -8,7 +8,7 @@
 
 *Illustrative interface concept. Compatibility and successful blocking on modified clients are not yet verified.*
 
-> **1.0.0 — experimental direct blocking.** The old profile-navigation builds are superseded. [Check the 1.0.0 build](https://github.com/itschase/BlockTok/actions/runs/48414492423) and [Releases](https://github.com/itschase/BlockTok/releases) for the versioned dylib. Actual account blocking remains unverified on TikTok 48.1.0.
+> **1.0.0 — experimental direct blocking.** [Download BlockTok.dylib](https://github.com/itschase/BlockTok/releases/download/v1.0.0/BlockTok.dylib) · [Release notes](https://github.com/itschase/BlockTok/releases/tag/v1.0.0). Compilation and release publishing passed. Actual account blocking remains unverified on TikTok 48.1.0.
 
 ## Installation
 
