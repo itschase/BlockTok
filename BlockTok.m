@@ -11,7 +11,8 @@
 #endif
 
 static NSString *const QBPlacementKey = @"com.itschase.blocktok.position.v1";
-static const CGFloat QBButtonSize = 36.0;
+static const CGFloat QBButtonSize = 36.0; // Keep touch and drag geometry unchanged.
+static const CGFloat QBButtonFaceSize = 26.0;
 
 // Experimental, English UI only. Uses native TikTok controls.
 static id QBGet(id o, NSString *name) {
@@ -180,30 +181,50 @@ static UIViewController *QBPresenter(UIWindow *w){
     while(p.presentedViewController)p=p.presentedViewController;
     return p;
 }
-// Only semantic profile controls are activated. Coordinates are used for placement, not account selection.
-static UIView *QBAuthorControl(UIView *root,NSString *handle,UIView *exclude){
-    NSMutableArray *views=[NSMutableArray array],*hits=[NSMutableArray array],*names=[NSMutableArray array];QBViews(root,views);
-    NSMutableArray *labels=[NSMutableArray array];if(handle.length){[labels addObject:handle];[labels addObject:[handle substringFromIndex:1]];}
-    UIView *exact=labels.count?QBFind(views,labels,exclude):nil;if(exact)return exact;
-    for(UIView *v in views){
-        if(v==exclude||(exclude&&[v isDescendantOfView:exclude]))continue;
-        NSString *l=QBNorm(v.accessibilityLabel),*n=NSStringFromClass(v.class).lowercaseString,*i=QBNorm(v.accessibilityIdentifier);
-        if([l isEqual:@"follow"]||[l hasPrefix:@"follow "]||[l hasPrefix:@"unfollow"])continue;
-        BOOL username=[n containsString:@"authorusernamebutton"];
-        BOOL semantic=username||[l hasPrefix:@"view profile"]||[l hasPrefix:@"view creator profile"]||[l isEqual:@"author profile"]||[l isEqual:@"creator profile"]||[n containsString:@"authoravatar"]||[n containsString:@"feedavatar"]||[n containsString:@"playinteractionavatar"]||[n containsString:@"playinteractionuseravatarelement"]||[n containsString:@"authorhead"]||[i containsString:@"author_avatar"]||[i containsString:@"author_profile"];
+// Match the visible avatar itself, not a follow button or its wider interaction wrapper.
+static CGRect QBFeedAvatarFrame(UIView *root){
+    NSMutableArray *views=[NSMutableArray array];QBViews(root,views);
+    CGRect best=CGRectNull;
+    NSInteger bestRank=0;
+    BOOL ambiguous=NO;
+    for(UIView *view in views){
+        NSString *kind=NSStringFromClass(view.class).lowercaseString;
+        NSString *identifier=QBNorm(view.accessibilityIdentifier), *label=QBNorm(view.accessibilityLabel);
+        BOOL semantic=[kind containsString:@"authoravatar"]||[kind containsString:@"useravatar"]||
+            [kind containsString:@"feedavatar"]||[kind containsString:@"playinteractionavatar"]||
+            [identifier containsString:@"author_avatar"]||[identifier containsString:@"author_profile"]||
+            [label hasPrefix:@"view creator profile"]||[label isEqual:@"creator profile"];
         if(!semantic)continue;
-        CGRect r=[v convertRect:v.bounds toView:root];if(!username&&(CGRectGetMidX(r)<CGRectGetWidth(root.bounds)*0.68||CGRectGetWidth(r)>100||CGRectGetHeight(r)>100))continue;
-        if(username&&(CGRectGetWidth(r)>CGRectGetWidth(root.bounds)*0.9||CGRectGetHeight(r)>80))continue;
-        UIView *c=v;while(c&&c!=root&&![c isKindOfClass:UIControl.class]&&!(c.accessibilityTraits&UIAccessibilityTraitButton))c=c.superview;
-        if(!c||c==root||!QBVisible(c)||!c.userInteractionEnabled)continue;
-        if([c isKindOfClass:UIControl.class]&&!((UIControl *)c).enabled)continue;
-        NSString *cl=QBNorm(c.accessibilityLabel);if([cl isEqual:@"follow"]||[cl hasPrefix:@"follow "]||[cl hasPrefix:@"unfollow"])continue;
-        NSMutableArray *bucket=username?names:hits;
-        if(c==exclude||[bucket containsObject:c])continue;[bucket addObject:c];
+        CGRect frame=[view convertRect:view.bounds toView:root];
+        CGFloat w=CGRectGetWidth(frame),h=CGRectGetHeight(frame);
+        if(w<24||w>82||h<24||h>82||fabs(w-h)>fmax(w,h)*0.23||
+           CGRectGetMidX(frame)<CGRectGetMinX(root.bounds)+CGRectGetWidth(root.bounds)*0.68)continue;
+        NSInteger rank=[view isKindOfClass:UIImageView.class]?3:[kind containsString:@"avatar"]?2:1;
+        if(rank>bestRank){best=frame;bestRank=rank;ambiguous=NO;}
+        else if(rank==bestRank){
+            if(fabs(CGRectGetMidX(frame)-CGRectGetMidX(best))>8||
+               fabs(CGRectGetMidY(frame)-CGRectGetMidY(best))>12){ambiguous=YES;}
+            else if(w<CGRectGetWidth(best)){best=frame;}
+        }
     }
-    if(handle.length&&names.count==1)return names.firstObject;
-    if(hits.count==1)return hits.firstObject;
-    return names.count==1?names.firstObject:nil;
+    return ambiguous?CGRectNull:best;
+}
+static UIImage *QBBlockGlyph(void){
+    static UIImage *glyph;
+    static dispatch_once_t once;
+    dispatch_once(&once,^{
+        UIGraphicsImageRenderer *renderer=[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(16,16)];
+        glyph=[renderer imageWithActions:^(__unused UIGraphicsImageRendererContext *context){
+            [UIColor.whiteColor setStroke];
+            UIBezierPath *path=[UIBezierPath bezierPathWithOvalInRect:CGRectMake(2,2,12,12)];
+            [path moveToPoint:CGPointMake(3.75736,3.75736)];
+            [path addLineToPoint:CGPointMake(12.24264,12.24264)];
+            path.lineWidth=1.6;
+            path.lineCapStyle=kCGLineCapRound;
+            [path stroke];
+        }];
+    });
+    return glyph;
 }
 static NSString *QBDiagnostics(UIViewController *feed){
     NSMutableSet *classes=[NSMutableSet set];NSMutableArray *views=[NSMutableArray array];QBViews(feed.view,views);
@@ -304,7 +325,7 @@ static BOOL QBSubmitBlock(id manager,SEL sel,NSDictionary *target,void(^callback
 }
 - (void)finish:(NSString *)message{
     self.generation++;self.busy=NO;self.button.enabled=YES;self.confirmedHandle=nil;
-    [self.button setImage:[UIImage systemImageNamed:@"nosign" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:19 weight:UIImageSymbolWeightSemibold]] forState:UIControlStateNormal];
+    [self.button setImage:QBBlockGlyph() forState:UIControlStateNormal];
     self.button.accessibilityLabel=@"BlockTok: Block account";
     if(message)[self status:message];
 }
@@ -397,13 +418,18 @@ static BOOL QBSubmitBlock(id manager,SEL sel,NSDictionary *target,void(^callback
         return;
     }
     if(self.busy)return;
-    UIView *root=self.feed.view;UIView *avatar=QBAuthorControl(root,nil,self.button);
-    if(avatar){CGRect r=[avatar convertRect:avatar.bounds toView:root];if(CGRectGetMidX(r)<CGRectGetWidth(root.bounds)*0.68||CGRectGetWidth(r)>100)avatar=nil;}
-    CGFloat top=MAX(78,CGRectGetHeight(root.bounds)*0.21-root.safeAreaInsets.top),right=-12;
-    if(avatar){CGRect r=[avatar convertRect:avatar.bounds toView:root];top=CGRectGetMinY(r)-42-root.safeAreaInsets.top;right=CGRectGetMidX(r)+18-(CGRectGetWidth(root.bounds)-root.safeAreaInsets.right);}
-    top=MAX(54,top);right=MIN(-5,MAX(-35,right));
-    if(fabs(self.buttonTop.constant-top)>1)self.buttonTop.constant=top;
-    if(fabs(self.buttonTrailing.constant-right)>1)self.buttonTrailing.constant=right;
+    UIView *root=self.feed.view;
+    CGRect safe=root.safeAreaLayoutGuide.layoutFrame;
+    if(CGRectIsEmpty(safe))return;
+    CGRect movement=[self movementBoundsInView:root];
+    CGRect avatar=QBFeedAvatarFrame(root);
+    CGPoint origin=CGRectIsNull(avatar)
+        ? QBClampOrigin(CGPointMake(CGRectGetMaxX(safe)-QBButtonSize-12,
+                                    fmax(CGRectGetMinY(safe)+78,CGRectGetHeight(root.bounds)*0.21)),movement)
+        : QBOriginAboveAvatar(avatar,QBButtonSize,QBVisibleAvatarGap(6,QBButtonSize,QBButtonFaceSize),movement);
+    CGFloat y=origin.y-CGRectGetMinY(safe);
+    CGFloat x=origin.x+QBButtonSize-CGRectGetMaxX(safe);
+    if(fabs(self.buttonTop.constant-y)>0.25||fabs(self.buttonTrailing.constant-x)>0.25)[self applyOrigin:origin inView:root];
 }
 - (void)requestConfirmation:(NSString *)handle completion:(void(^)(void))completion{
     UIViewController *p=QBPresenter(self.window);
@@ -477,11 +503,29 @@ static void QBInstall(UIViewController *vc){
     QBController *existing=objc_getAssociatedObject(vc,&QBKey);
     if(existing){[vc.view bringSubviewToFront:existing.button];if(!existing.dragging)[existing restorePosition];[existing updatePlacement];return;}
     QBController *c=[QBController new];c.feed=vc;c.window=vc.view.window;[c restorePosition];
-    UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];c.button=b;
-    b.translatesAutoresizingMaskIntoConstraints=NO;b.backgroundColor=[UIColor colorWithRed:0.92 green:0.025 blue:0.14 alpha:1];
-    [b setImage:[UIImage systemImageNamed:@"nosign" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:19 weight:UIImageSymbolWeightSemibold]] forState:UIControlStateNormal];b.tintColor=UIColor.whiteColor;
-    b.layer.cornerRadius=18;b.layer.borderWidth=1.2;b.layer.borderColor=[UIColor colorWithRed:1 green:0.62 blue:0.66 alpha:1].CGColor;
-    b.layer.shadowColor=[UIColor colorWithRed:1 green:0.04 blue:0.15 alpha:1].CGColor;b.layer.shadowOpacity=0.75;b.layer.shadowRadius=6;b.layer.shadowOffset=CGSizeZero;b.layer.masksToBounds=NO;
+    UIButton *b=[UIButton buttonWithType:UIButtonTypeCustom];c.button=b;
+    b.translatesAutoresizingMaskIntoConstraints=NO;
+    UIView *face=[UIView new];
+    face.translatesAutoresizingMaskIntoConstraints=NO;
+    face.userInteractionEnabled=NO;
+    face.accessibilityElementsHidden=YES;
+    face.backgroundColor=[UIColor colorWithRed:0.92 green:0.025 blue:0.14 alpha:0.50];
+    face.layer.cornerRadius=QBButtonFaceSize/2.0;
+    face.layer.borderWidth=1.0;
+    face.layer.borderColor=[UIColor colorWithRed:1 green:0.62 blue:0.66 alpha:0.48].CGColor;
+    [b insertSubview:face atIndex:0];
+    [NSLayoutConstraint activateConstraints:@[
+        [face.centerXAnchor constraintEqualToAnchor:b.centerXAnchor],
+        [face.centerYAnchor constraintEqualToAnchor:b.centerYAnchor],
+        [face.widthAnchor constraintEqualToConstant:QBButtonFaceSize],
+        [face.heightAnchor constraintEqualToConstant:QBButtonFaceSize]
+    ]];
+    [b setImage:QBBlockGlyph() forState:UIControlStateNormal];b.tintColor=UIColor.whiteColor;
+    [b sendSubviewToBack:face];
+    b.contentHorizontalAlignment=UIControlContentHorizontalAlignmentCenter;
+    b.contentVerticalAlignment=UIControlContentVerticalAlignmentCenter;
+    b.adjustsImageWhenHighlighted=NO;
+    b.adjustsImageWhenDisabled=NO;
     b.accessibilityLabel=@"BlockTok: Block account";
     b.accessibilityHint=@"Confirm a block. Touch and hold, then drag to move this button.";
     b.accessibilityCustomActions=@[[[UIAccessibilityCustomAction alloc] initWithName:@"Reset button position" target:c selector:@selector(resetPosition:)]];
