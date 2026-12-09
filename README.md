@@ -6,7 +6,7 @@
   <img src="docs/blocktok-preview.webp" alt="BlockTok for iOS — quick account blocking from the For You feed (interface concept)" width="100%" />
 </p>
 
-> **Development preview:** No TikTok IPA has been verified on a physical iPhone yet. If Releases is empty, the compiled modification is not available. See [build and release instructions](#maintainer-build-and-release).
+> **Development preview available:** Build #9 passed compilation and release publishing. [Download BlockTok.dylib](https://github.com/itschase/BlockTok/releases/download/preview-8f3717cd45fa/BlockTok.dylib) or [view the release](https://github.com/itschase/BlockTok/releases/tag/preview-8f3717cd45fa). Actual account blocking on an iPhone is not yet verified.
 
 ## Installation
 
@@ -17,10 +17,10 @@ No GitHub fork, coding, or Xcode is required. Sideloadly patches, signs and inst
 | Required | Download |
 | --- | --- |
 | Sideloadly | [Windows / macOS](https://sideloadly.io/) |
-| BlockTok.dylib | [BlockTok Releases](https://github.com/itschase/BlockTok/releases) |
+| BlockTok.dylib | [Download compiled dylib](https://github.com/itschase/BlockTok/releases/download/preview-8f3717cd45fa/BlockTok.dylib) · [Release details](https://github.com/itschase/BlockTok/releases/tag/preview-8f3717cd45fa) |
 | TikTok IPA | Your own compatible, authorized decrypted IPA |
 
-You also need your iPhone, USB cable and Apple Account. If there is no compiled dylib in Releases, BlockTok is not ready to install.
+You also need your iPhone, USB cable and Apple Account. Download the dylib itself, not the source-code ZIP.
 
 ### 2. Load your TikTok IPA
 
@@ -31,17 +31,21 @@ You also need your iPhone, USB cable and Apple Account. If there is no compiled 
 
 ### 3. Configure the patch
 
-Expand **Advanced Options** and configure the following:
+1. Expand **Advanced Options** in Sideloadly.
+2. Under signing mode, select **Apple ID Sideload**.
+3. Enable **Inject dylibs/frameworks**.
+4. Click **+dylib/deb/bundle** and select the downloaded `BlockTok.dylib`.
+5. Confirm BlockTok is listed among the files to inject before clicking Start.
 
-| Setting | Value |
+| Setting | First-test configuration |
 | --- | --- |
 | Signing mode | Apple ID Sideload |
-| Inject dylibs/frameworks | Enabled |
-| +dylib/deb/bundle | Select BlockTok.dylib |
-| Remove existing tweaks, if offered | Disabled for initial testing |
-| Other advanced options | Leave at defaults initially |
+| Inject dylibs/frameworks | On |
+| Added file | BlockTok.dylib (one copy) |
+| Remove existing tweaks, if offered | Off |
+| Other advanced options | Default |
 
-Exact option labels can vary with the Sideloadly version. Keep your original IPA unchanged.
+The original IPA goes in the main IPA box; BlockTok.dylib goes in the injection list. They are two separate files. Exact labels may differ between Sideloadly versions. Keep your original IPA unchanged.
 
 ### 4. Install on your iPhone
 
