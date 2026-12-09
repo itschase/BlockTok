@@ -1,14 +1,17 @@
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
+#import <QuartzCore/QuartzCore.h>
+#import <math.h>
 
 // Experimental, English UI only. Uses native TikTok controls.
 static id QBGet(id o, NSString *name) {
     SEL s=NSSelectorFromString(name);
+    if([o isKindOfClass:NSDictionary.class]){id v=[o objectForKey:name];return v==NSNull.null?nil:v;}
     if (!o || ![o respondsToSelector:s]) return nil;
     NSMethodSignature *sig=[o methodSignatureForSelector:s];
     if (!sig || sig.numberOfArguments!=2 || sig.methodReturnType[0]!='@') return nil;
-    return ((id(*)(id,SEL))objc_msgSend)(o,s);
+    @try{return ((id(*)(id,SEL))objc_msgSend)(o,s);}@catch(__unused NSException *e){return nil;}
 }
 static NSString *QBString(id o, NSString *key) {
     id x=QBGet(o,key);
@@ -16,7 +19,7 @@ static NSString *QBString(id o, NSString *key) {
     if ([x isKindOfClass:NSNumber.class]) return [x stringValue];
     return nil;
 }
-static NSArray<NSString *> *QBIdentityKeys(void) { return @[@"secUid",@"secUserID",@"userID",@"uid",@"uniqueID",@"uniqueId",@"userUniqueId"]; }
+static NSArray<NSString *> *QBIdentityKeys(void) { return @[@"secUid",@"secUserID",@"secUID",@"userID",@"userId",@"uid",@"uniqueID",@"uniqueId",@"userUniqueId",@"socialName",@"sec_uid",@"user_id",@"unique_id"]; }
 static NSDictionary *QBIdentity(id user) {
     NSMutableDictionary *d=[NSMutableDictionary dictionary];
     for(NSString *k in QBIdentityKeys()){NSString *v=QBString(user,k);if(v.length)d[k]=v;}
@@ -28,7 +31,7 @@ static BOOL QBMatches(NSDictionary *a,id user) {
     return common;
 }
 static NSString *QBHandle(id user) {
-    for(NSString *k in @[@"uniqueID",@"uniqueId",@"userUniqueId"]){NSString *v=QBString(user,k);if(v.length)return [v hasPrefix:@"@"]?v:[@"@" stringByAppendingString:v];}
+    for(NSString *k in @[@"uniqueID",@"uniqueId",@"userUniqueId",@"socialName",@"unique_id"]){NSString *v=QBString(user,k);if(v.length){NSString *h=[v hasPrefix:@"@"]?[v substringFromIndex:1]:v;if(h.length&&h.length<=64&&[h rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._"] invertedSet]].location==NSNotFound)return [@"@" stringByAppendingString:h];}}
     return nil;
 }
 static NSString *QBNorm(NSString *s){return [[(s?:@"") stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] lowercaseString];}
@@ -42,29 +45,39 @@ static void QBViews(UIView *root,NSMutableArray *out){
     [out addObject:root];for(UIView *v in root.subviews)QBViews(v,out);
 }
 static NSArray *QBWindowViews(UIWindow *w){NSMutableArray *a=[NSMutableArray array];QBViews(w,a);return a;}
-static NSString *QBPostID(id model){return QBString(model,@"awemeId")?:QBString(model,@"itemID")?:QBString(model,@"awemeID");}
-// Only select a model in the center of the visible feed, never preloaded neighbors.
+static NSString *QBPostID(id model){return QBString(model,@"awemeId")?:QBString(model,@"itemID")?:QBString(model,@"awemeID")?:QBString(model,@"itemId")?:QBString(model,@"aweme_id");}
+static id QBAuthor(id model){
+    for(NSString *k in @[@"author",@"authorModel",@"authorUser",@"authorInfo",@"user"]){
+        id u=QBGet(model,k);if(QBIdentity(u).count&&QBHandle(u))return u;
+    }return nil;
+}
+static id QBModel(id obj){
+    for(NSString *k in @[@"currentAweme",@"currentAwemeModel",@"currentModel",@"awemeModel",@"aweme",@"model",@"itemModel",@"item"]){
+        id m=QBGet(obj,k);if(QBAuthor(m)&&QBPostID(m).length)return m;
+    }return nil;
+}
+static BOOL QBModelsMatch(id a,id b){
+    if(!a||!b)return NO;if(a==b)return YES;
+    NSString *x=QBPostID(a),*y=QBPostID(b);
+    return x.length&&[x isEqual:y]&&QBMatches(QBIdentity(QBAuthor(a)),QBAuthor(b));
+}
+static BOOL QBCenter(UIView *v,UIView *root){
+    if(!QBVisible(v))return NO;
+    CGRect r=[v convertRect:v.bounds toView:root];
+    return CGRectContainsPoint(r,CGPointMake(CGRectGetMidX(root.bounds),CGRectGetMidY(root.bounds)))&&CGRectGetHeight(r)>=CGRectGetHeight(root.bounds)*0.4&&CGRectGetWidth(r)>=CGRectGetWidth(root.bounds)*0.55;
+}
 static id QBCurrentPost(UIViewController *feed){
-    if(!feed.isViewLoaded || !QBVisible(feed.view))return nil;
-    id direct=QBGet(feed,@"currentAweme");
-    NSMutableArray *views=[NSMutableArray array];QBViews(feed.view,views);
-    NSMutableDictionary *matches=[NSMutableDictionary dictionary];
-    CGPoint center=CGPointMake(CGRectGetMidX(feed.view.bounds),CGRectGetMidY(feed.view.bounds));
-    Class cls=NSClassFromString(@"AWEFeedViewTemplateCell");
+    if(!feed.isViewLoaded||!QBVisible(feed.view))return nil;
+    NSMutableArray *views=[NSMutableArray array],*models=[NSMutableArray array];QBViews(feed.view,views);
     for(UIView *v in views){
-        if(!cls || ![v isKindOfClass:cls])continue;
-        CGRect r=[v convertRect:v.bounds toView:feed.view];
-        if(!CGRectContainsPoint(r,center) || CGRectGetHeight(r)<CGRectGetHeight(feed.view.bounds)*0.45)continue;
-        id m=QBGet(QBGet(v,@"viewController"),@"model");NSString *key=QBPostID(m);
-        if(key.length && QBGet(m,@"author"))matches[key]=m;
+        NSString *name=NSStringFromClass(v.class);
+        if(![name containsString:@"Feed"]||(![name containsString:@"Cell"]&&![name containsString:@"Template"])||!QBCenter(v,feed.view))continue;
+        id m=QBModel(QBGet(v,@"viewController"))?:QBModel(v);
+        if(m&&![models containsObject:m])[models addObject:m];
     }
-    if(matches.count>1)return nil;
-    if(matches.count==1){
-        id m=matches.allValues.firstObject;
-        if(QBPostID(direct).length && ![QBPostID(direct) isEqual:QBPostID(m)])return nil;
-        return m;
-    }
-    return QBPostID(direct).length && QBGet(direct,@"author")?direct:nil;
+    id direct=QBModel(feed);
+    if(models.count){id first=models.firstObject;for(id m in models)if(!QBModelsMatch(first,m))return nil;if(direct&&!QBModelsMatch(first,direct))return nil;return first;}
+    return direct;
 }
 static BOOL QBLabelMatches(UIView *v,NSArray<NSString *> *labels){
     NSMutableArray *names=[NSMutableArray array];
@@ -102,19 +115,63 @@ static void QBControllers(UIViewController *vc,NSMutableArray *out){
     [out addObject:vc];for(UIViewController *child in vc.childViewControllers)QBControllers(child,out);
     QBControllers(vc.presentedViewController,out);
 }
-static UIViewController *QBProfile(UIWindow *window,NSDictionary *identity){
-    NSMutableArray *a=[NSMutableArray array];QBControllers(window.rootViewController,a);
-    NSMutableArray *matches=[NSMutableArray array];
+static id QBProfileUser(UIViewController *vc){
+    for(NSString *k in @[@"user",@"userModel",@"profileUser",@"targetUser",@"userInfo"]){
+        id u=QBGet(vc,k);if(QBIdentity(u).count&&QBHandle(u))return u;
+    }return nil;
+}
+static NSArray *QBProfiles(UIWindow *window){
+    NSMutableArray *a=[NSMutableArray array],*hits=[NSMutableArray array];QBControllers(window.rootViewController,a);
     for(UIViewController *vc in a){
-        if(![NSStringFromClass(vc.class) containsString:@"Profile"] || !vc.isViewLoaded || !QBVisible(vc.view))continue;
-        if(QBMatches(identity,QBGet(vc,@"user")))[matches addObject:vc];
-    }
-    return matches.count==1?matches.firstObject:nil;
+        if(![NSStringFromClass(vc.class) containsString:@"Profile"]||!vc.isViewLoaded||!QBVisible(vc.view)||!QBProfileUser(vc))continue;
+        UINavigationController *nav=vc.navigationController;
+        if(nav&&nav.topViewController!=vc&&![vc.view isDescendantOfView:nav.topViewController.view])continue;
+        [hits addObject:vc];
+    }return hits;
+}
+static UIViewController *QBProfile(UIWindow *window,NSDictionary *identity,NSArray *exclude){
+    UIViewController *best=nil;id bestUser=nil;
+    for(UIViewController *vc in QBProfiles(window)){
+        if([exclude containsObject:vc])continue;
+        id u=QBProfileUser(vc);
+        if(identity.count&&!QBMatches(identity,u))continue;
+        if(best&&!QBMatches(QBIdentity(bestUser),u))return nil;
+        if(!best||[vc.view isDescendantOfView:best.view]){best=vc;bestUser=u;}
+        else if(![best.view isDescendantOfView:vc.view])return nil;
+    }return best;
 }
 static UIViewController *QBPresenter(UIWindow *w){
     UIViewController *p=w.rootViewController;
     while(p.presentedViewController)p=p.presentedViewController;
     return p;
+}
+// Only semantic profile controls are activated. Coordinates are used for placement, not account selection.
+static UIView *QBAuthorControl(UIView *root,NSString *handle,UIView *exclude){
+    NSMutableArray *views=[NSMutableArray array],*hits=[NSMutableArray array];QBViews(root,views);
+    NSMutableArray *labels=[NSMutableArray array];if(handle.length){[labels addObject:handle];[labels addObject:[handle substringFromIndex:1]];}
+    UIView *exact=labels.count?QBFind(views,labels,exclude):nil;if(exact)return exact;
+    for(UIView *v in views){
+        if(v==exclude||(exclude&&[v isDescendantOfView:exclude]))continue;
+        NSString *l=QBNorm(v.accessibilityLabel),*n=NSStringFromClass(v.class).lowercaseString,*i=QBNorm(v.accessibilityIdentifier);
+        BOOL semantic=[l hasPrefix:@"view profile"]||[l hasPrefix:@"view creator profile"]||[l isEqual:@"author profile"]||[l isEqual:@"creator profile"]||[n containsString:@"authoravatar"]||[n containsString:@"feedavatar"]||[i containsString:@"author_avatar"]||[i containsString:@"author_profile"];
+        if(!semantic)continue;
+        CGRect r=[v convertRect:v.bounds toView:root];if(CGRectGetMidX(r)<CGRectGetWidth(root.bounds)*0.68||CGRectGetWidth(r)>100||CGRectGetHeight(r)>100)continue;
+        UIView *c=v;while(c&&c!=root&&![c isKindOfClass:UIControl.class]&&!(c.accessibilityTraits&UIAccessibilityTraitButton))c=c.superview;
+        if(!c||c==root||!QBVisible(c)||!c.userInteractionEnabled)continue;
+        if([c isKindOfClass:UIControl.class]&&!((UIControl *)c).enabled)continue;
+        if(c==exclude||[hits containsObject:c])continue;[hits addObject:c];
+    }return hits.count==1?hits.firstObject:nil;
+}
+static NSString *QBDiagnostics(UIViewController *feed){
+    NSMutableSet *classes=[NSMutableSet set];NSMutableArray *views=[NSMutableArray array];QBViews(feed.view,views);
+    for(UIView *v in views){
+        NSString *n=NSStringFromClass(v.class);
+        if([n containsString:@"Feed"]||[n containsString:@"Avatar"]||[n containsString:@"Author"]||[n containsString:@"Profile"]||[n containsString:@"Drama"]||[n containsString:@"Series"]||[n containsString:@"Shop"]) [classes addObject:n];
+        if(classes.count>=60)break;
+    }
+    NSMutableArray *selectors=[NSMutableArray array];
+    for(NSString *k in @[@"currentAweme",@"currentAwemeModel",@"currentModel",@"model",@"aweme",@"awemeModel",@"itemModel"])if([feed respondsToSelector:NSSelectorFromString(k)])[selectors addObject:k];
+    return [NSString stringWithFormat:@"BlockTok preview 2; TikTok %@; iOS %@; feed %@; getters %@; visible classes %@",[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"?",UIDevice.currentDevice.systemVersion,NSStringFromClass(feed.class),[selectors componentsJoinedByString:@", "],[[classes.allObjects sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@", "]];
 }
 @interface QBController:NSObject
 @property(nonatomic,weak) UIViewController *feed;
@@ -124,6 +181,10 @@ static UIViewController *QBPresenter(UIWindow *w){
 @property(nonatomic,copy) NSString *postID;
 @property(nonatomic,weak) UIView *menuBlock;
 @property(nonatomic,weak) UIViewController *profile;
+@property(nonatomic,copy) NSString *confirmedHandle;
+@property(nonatomic,strong) NSLayoutConstraint *buttonTop;
+@property(nonatomic,strong) NSLayoutConstraint *buttonTrailing;
+- (void)updatePlacement;
 @property(nonatomic) NSInteger generation;
 @property(nonatomic) BOOL busy;
 @end
@@ -133,11 +194,12 @@ static UIViewController *QBPresenter(UIWindow *w){
     UIViewController *p=QBPresenter(self.window);
     if(!p || [p isKindOfClass:UIAlertController.class])return;
     UIAlertController *a=[UIAlertController alertControllerWithTitle:@"BlockTok" message:message preferredStyle:UIAlertControllerStyleAlert];
-    [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Copy diagnostics" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){UIPasteboard.generalPasteboard.string=QBDiagnostics(self.feed);}]];
+    [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
     [p presentViewController:a animated:YES completion:nil];
 }
 - (void)finish:(NSString *)message{
-    self.generation++;self.busy=NO;self.button.enabled=YES;
+    self.generation++;self.busy=NO;self.button.enabled=YES;self.confirmedHandle=nil;
     [self.button setImage:[UIImage systemImageNamed:@"nosign"] forState:UIControlStateNormal];
     self.button.accessibilityLabel=@"BlockTok: Block account";
     if(message)[self status:message];
@@ -149,7 +211,31 @@ static UIViewController *QBPresenter(UIWindow *w){
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,200*NSEC_PER_MSEC),dispatch_get_main_queue(),^{[self waitFor:condition then:completion failure:failure remaining:remaining-1 generation:generation];});
 }
 - (void)waitFor:(BOOL(^)(void))condition then:(void(^)(void))completion failure:(NSString *)failure{[self waitFor:condition then:completion failure:failure remaining:35 generation:self.generation];}
-- (BOOL)verifiedProfile{return self.profile && QBVisible(self.profile.view) && QBMatches(self.identity,QBGet(self.profile,@"user"));}
+- (BOOL)verifiedProfile{
+    id user=QBProfileUser(self.profile);
+    return self.profile&&QBVisible(self.profile.view)&&QBMatches(self.identity,user)&&self.confirmedHandle.length&&[QBNorm(QBHandle(user)) isEqual:QBNorm(self.confirmedHandle)];
+}
+- (void)updatePlacement{
+    if(!self.feed.isViewLoaded||!self.buttonTop||self.busy)return;
+    UIView *root=self.feed.view;UIView *avatar=QBAuthorControl(root,nil,self.button);
+    CGFloat top=MAX(78,CGRectGetHeight(root.bounds)*0.21-root.safeAreaInsets.top),right=-12;
+    if(avatar){CGRect r=[avatar convertRect:avatar.bounds toView:root];top=CGRectGetMinY(r)-42-root.safeAreaInsets.top;right=CGRectGetMidX(r)+18-(CGRectGetWidth(root.bounds)-root.safeAreaInsets.right);}
+    top=MAX(54,top);right=MIN(-5,MAX(-35,right));
+    if(fabs(self.buttonTop.constant-top)>1)self.buttonTop.constant=top;
+    if(fabs(self.buttonTrailing.constant-right)>1)self.buttonTrailing.constant=right;
+}
+- (void)requestConfirmation:(NSString *)handle completion:(void(^)(void))completion{
+    UIViewController *p=QBPresenter(self.window);
+    if(!p||[p isKindOfClass:UIAlertController.class]){[self finish:@"Could not show confirmation."];return;}
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"Block %@?",handle] message:nil preferredStyle:UIAlertControllerStyleAlert];
+    NSInteger generation=self.generation;
+    [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(__unused UIAlertAction *action){[self finish:nil];}]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Block" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action){
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{if(self.busy&&self.generation==generation)completion();});
+    }]];
+    [p presentViewController:a animated:YES completion:nil];
+}
+
 - (void)verifiedBlock{
     UIViewController *p=self.profile;UINavigationController *nav=p.navigationController;
     if(nav && nav.topViewController==p && [nav.viewControllers containsObject:self.feed])[nav popToViewController:self.feed animated:YES];
@@ -180,7 +266,7 @@ static UIViewController *QBPresenter(UIWindow *w){
     if(QBFind(QBWindowViews(self.window),@[@"Unblock"],nil)){[self verifiedBlock];return;}
     NSMutableArray *views=[NSMutableArray array];QBViews(self.profile.view,views);
     UIView *share=QBFind(views,@[@"Share",@"Share profile",@"More options"],nil);
-    if(!QBActivate(share)){[self finish:@"Could not identify a unique native profile menu button."];return;}
+    if(!QBActivate(share)){[self finish:@"Could not identify the native profile menu. No automatic block attempted."];return;}
     [self waitFor:^BOOL{return [self verifiedProfile] && QBFind(QBWindowViews(self.window),@[@"Block"],nil)!=nil;} then:^{
         self.menuBlock=QBFind(QBWindowViews(self.window),@[@"Block"],nil);
         if(![self verifiedProfile] || !QBActivate(self.menuBlock)){[self finish:@"Could not activate native Block."];return;}
@@ -190,38 +276,60 @@ static UIViewController *QBPresenter(UIWindow *w){
 - (void)tap:(UIButton *)sender{
     if(self.busy)return;
     self.window=self.feed.view.window;
-    if(!self.window || !QBVisible(self.feed.view))return;
-    id post=QBCurrentPost(self.feed);id user=QBGet(post,@"author");
-    self.identity=QBIdentity(user);self.postID=QBPostID(post);
+    if(!self.window||!QBVisible(self.feed.view))return;
+    id post=QBCurrentPost(self.feed),user=QBAuthor(post);
+    self.identity=QBIdentity(user);self.postID=QBPostID(post);self.confirmedHandle=nil;self.profile=nil;
     NSString *handle=QBHandle(user);
-    if(!handle || !self.identity.count || !self.postID.length){[self status:@"This TikTok build did not expose the current author's identity."];return;}
-    NSMutableArray *views=[NSMutableArray array];QBViews(self.feed.view,views);
-    UIView *author=QBFind(views,@[handle],sender);
-    if(!author){[self status:@"Could not identify a unique native author button. No block attempted."];return;}
-    if(![self.postID isEqual:QBPostID(QBCurrentPost(self.feed))]){[self status:@"Feed changed. No block attempted."];return;}
+    UIView *author=QBAuthorControl(self.feed.view,handle,sender);
+    if(!author){[self status:@"No unique creator profile control was found for this item. No account was blocked. Use Copy diagnostics to report the layout."];return;}
+    NSArray *previousProfiles=QBProfiles(self.window);
     self.busy=YES;self.generation++;sender.enabled=NO;
-    [sender setImage:[UIImage systemImageNamed:@"hourglass"] forState:UIControlStateNormal];sender.accessibilityLabel=@"BlockTok: Blocking account";
-    if(!QBActivate(author)){[self finish:@"Could not open the author's native profile."];return;}
-    [self waitFor:^BOOL{self.profile=QBProfile(self.window,self.identity);return self.profile!=nil;} then:^{[self openMenu];} failure:@"Could not verify that the opened profile belongs to the current video author."];
+    [sender setImage:[UIImage systemImageNamed:@"hourglass"] forState:UIControlStateNormal];
+    sender.accessibilityLabel=@"BlockTok: Resolving account";
+    // Prefer a verified feed identity. If missing, open only an explicitly identified
+    // native creator control, then require confirmation of a newly opened profile handle.
+    if(handle.length&&self.identity.count){
+        self.confirmedHandle=handle;
+        [self requestConfirmation:handle completion:^{
+            if(!QBModelsMatch(post,QBCurrentPost(self.feed))){[self finish:@"Feed changed. No account was blocked."];return;}
+            UIView *target=QBAuthorControl(self.feed.view,handle,sender);
+            if(!target||!QBActivate(target)){[self finish:@"Could not open the creator profile."];return;}
+            [self waitFor:^BOOL{self.profile=QBProfile(self.window,self.identity,previousProfiles);return [self verifiedProfile];} then:^{[self openMenu];} failure:@"Could not verify the opened profile. No block attempted."];
+        }];
+    }else{
+        if(!QBActivate(author)){[self finish:@"Could not open the creator profile."];return;}
+        [self waitFor:^BOOL{self.profile=QBProfile(self.window,nil,previousProfiles);return self.profile!=nil;} then:^{
+            id resolved=QBProfileUser(self.profile);NSString *resolvedHandle=QBHandle(resolved);
+            if(!resolvedHandle.length||!QBIdentity(resolved).count){[self finish:@"Could not verify the opened account. No block attempted."];return;}
+            self.identity=QBIdentity(resolved);self.confirmedHandle=resolvedHandle;
+            [self requestConfirmation:resolvedHandle completion:^{if(![self verifiedProfile]){[self finish:@"Profile changed. No block attempted."];return;}[self openMenu];}];
+        } failure:@"This item did not open a verifiable creator profile. No account was blocked."];
+    }
 }
+
 @end
 static char QBKey;
 static void QBInstall(UIViewController *vc){
     if(!vc.isViewLoaded || !vc.view.window)return;
     QBController *existing=objc_getAssociatedObject(vc,&QBKey);
-    if(existing){[vc.view bringSubviewToFront:existing.button];return;}
+    if(existing){[vc.view bringSubviewToFront:existing.button];[existing updatePlacement];return;}
     QBController *c=[QBController new];c.feed=vc;c.window=vc.view.window;
     UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];c.button=b;
-    b.translatesAutoresizingMaskIntoConstraints=NO;b.backgroundColor=[UIColor colorWithRed:0.65 green:0.08 blue:0.13 alpha:0.92];
-    [b setImage:[UIImage systemImageNamed:@"nosign"] forState:UIControlStateNormal];b.tintColor=UIColor.whiteColor;
-    b.layer.cornerRadius=22;b.layer.borderWidth=1;b.layer.borderColor=[UIColor colorWithRed:1 green:0.55 blue:0.58 alpha:1].CGColor;
+    b.translatesAutoresizingMaskIntoConstraints=NO;b.backgroundColor=[UIColor colorWithRed:0.92 green:0.025 blue:0.14 alpha:1];
+    [b setImage:[UIImage systemImageNamed:@"nosign" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:19 weight:UIImageSymbolWeightSemibold]] forState:UIControlStateNormal];b.tintColor=UIColor.whiteColor;
+    b.layer.cornerRadius=18;b.layer.borderWidth=1.2;b.layer.borderColor=[UIColor colorWithRed:1 green:0.62 blue:0.66 alpha:1].CGColor;
+    b.layer.shadowColor=[UIColor colorWithRed:1 green:0.04 blue:0.15 alpha:1].CGColor;b.layer.shadowOpacity=0.75;b.layer.shadowRadius=6;b.layer.shadowOffset=CGSizeZero;b.layer.masksToBounds=NO;
     b.accessibilityLabel=@"BlockTok: Block account";
     [b addTarget:c action:@selector(tap:) forControlEvents:UIControlEventTouchUpInside];
     [vc.view addSubview:b];
-    [NSLayoutConstraint activateConstraints:@[[b.trailingAnchor constraintEqualToAnchor:vc.view.safeAreaLayoutGuide.trailingAnchor constant:-12],[b.bottomAnchor constraintEqualToAnchor:vc.view.safeAreaLayoutGuide.bottomAnchor constant:-96],[b.widthAnchor constraintEqualToConstant:44],[b.heightAnchor constraintEqualToConstant:44]]];
+    c.buttonTop=[b.topAnchor constraintEqualToAnchor:vc.view.safeAreaLayoutGuide.topAnchor constant:120];
+    c.buttonTrailing=[b.trailingAnchor constraintEqualToAnchor:vc.view.safeAreaLayoutGuide.trailingAnchor constant:-12];
+    [NSLayoutConstraint activateConstraints:@[c.buttonTrailing,c.buttonTop,[b.widthAnchor constraintEqualToConstant:36],[b.heightAnchor constraintEqualToConstant:36]]];
+    [c updatePlacement];
     objc_setAssociatedObject(vc,&QBKey,c,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
-static IMP QBOrig;
+static IMP QBOrig,QBLayoutOrig;
+static void QBLayout(UIViewController *self,SEL cmd){((void(*)(id,SEL))QBLayoutOrig)(self,cmd);QBController *c=objc_getAssociatedObject(self,&QBKey);if(c)[c updatePlacement];}
 static void QBViewDidAppear(UIViewController *self,SEL cmd,BOOL animated){
     ((void(*)(id,SEL,BOOL))QBOrig)(self,cmd,animated);QBInstall(self);
 }
@@ -231,7 +339,9 @@ static void QBHook(void){
     SEL sel=@selector(viewDidAppear:);Method m=class_getInstanceMethod(cls,sel);if(!m)return;
     QBOrig=method_getImplementation(m);
     if(!class_addMethod(cls,sel,(IMP)QBViewDidAppear,method_getTypeEncoding(m)))method_setImplementation(m,(IMP)QBViewDidAppear);
-    NSLog(@"[BlockTok] Feed hook installed");
+    SEL layout=@selector(viewDidLayoutSubviews);Method lm=class_getInstanceMethod(cls,layout);
+    if(lm){QBLayoutOrig=method_getImplementation(lm);if(!class_addMethod(cls,layout,(IMP)QBLayout,method_getTypeEncoding(lm)))method_setImplementation(lm,(IMP)QBLayout);}
+    NSLog(@"[BlockTok] Preview 2 feed hook installed");
 }
 __attribute__((constructor)) static void QBLoad(void){
     @autoreleasepool{
