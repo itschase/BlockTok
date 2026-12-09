@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""Exercise BlockTok's actual identity and reply checks, without UIKit or a network."""
+
+from pathlib import Path
+import subprocess
+import tempfile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = (ROOT / "BlockTok.m").read_text(encoding="utf-8")
+
+
+def between(start, stop):
+    first = SOURCE.index(start)
+    return SOURCE[first:SOURCE.index(stop, first)]
+
+
+# Compile the actual decision functions, rather than a rewritten model of them.
+# Deliberately exclude UIKit, method hooks and the request itself.
+FUNCTIONS = (
+    between("static id QBGet(", "static NSString *QBNorm(")
+    + between("static NSString *QBConsistentID(", "static const char *QBType(")
+    + between("static BOOL QBExplicitStatus(", "static BOOL QBSubmitBlock(")
+)
+
+CASES = r"""
+static unsigned checks;
+static void check(BOOL condition, const char *name) {
+    if (!condition) { fprintf(stderr, "Failure: %s\n", name); exit(1); }
+    ++checks;
+}
+
+int main(void) {
+    @autoreleasepool {
+        NSDictionary *a = @{@"userID":@"4321", @"secUid":@"creator-A", @"uniqueID":@"artist.a"};
+        NSDictionary *same = @{@"userID":@"4321", @"secUid":@"creator-A", @"uniqueID":@"artist.a"};
+        NSDictionary *different = @{@"userID":@"9876", @"secUid":@"creator-B", @"uniqueID":@"artist.b"};
+        check([QBDirectTarget(a)[@"handle"] isEqual:@"@artist.a"], "valid handle gets shown in confirmation");
+        check([QBDirectTarget(a) isEqual:QBDirectTarget(same)], "re-reading the same creator agrees");
+        check(![QBDirectTarget(a) isEqual:QBDirectTarget(different)], "a scrolled-to creator changes the target");
+        check(QBMatches(QBIdentity(a), same), "same creator identifiers reconcile");
+        check(!QBMatches(QBIdentity(a), different), "different creator identifiers do not reconcile");
+        check(QBDirectTarget(@{@"userID":@"1", @"uid":@"2", @"secUid":@"id", @"uniqueID":@"valid"}) == nil,
+              "conflicting ID aliases cannot produce a target");
+        check(QBDirectTarget(@{@"userID":@"4321", @"uniqueID":@"a"}) == nil, "missing secondary ID stops before sending");
+        check(QBDirectTarget(@{@"userID":@"4321", @"secUid":@"id", @"uniqueID":@"not a username"}) == nil,
+              "invalid username stops before sending");
+        NSInteger status = -100;
+        check(QBExplicitStatus(@{@"status_code":@0}, &status) && status == 0, "explicit numeric success");
+        check(QBExplicitStatus(@{@"status_code":@"0"}, &status) && status == 0, "explicit string success");
+        check(QBExplicitStatus(@{@"status_code":@17}, &status) && status == 17, "explicit refusal is not success");
+        check(!QBExplicitStatus(@{@"status_code":@NO}, &status), "boolean false is not numeric success");
+        check(!QBExplicitStatus(@{@"status_code":@"0oops"}, &status), "partial parse is not success");
+        check(!QBExplicitStatus(@{}, &status), "empty reply cannot be success");
+        check(!QBExplicitStatus(@[], &status), "wrong reply shape cannot be success");
+        printf("%u BlockTok decision checks passed (no iPhone or network).\n", checks);
+    }
+}
+"""
+
+
+def main():
+    with tempfile.TemporaryDirectory(prefix="blocktok-decisions-") as directory:
+        scratch = Path(directory)
+        source = scratch / "checks.m"
+        source.write_text(
+            "#import <Foundation/Foundation.h>\n#import <objc/message.h>\n"
+            "#include <stdio.h>\n#include <stdlib.h>\n" + FUNCTIONS + CASES,
+            encoding="utf-8",
+        )
+        executable = scratch / "checks"
+        subprocess.run(
+            ["xcrun", "--sdk", "macosx", "clang", "-fobjc-arc", "-Wall", "-Wextra",
+             "-Werror", "-framework", "Foundation", str(source), "-o", str(executable)],
+            check=True,
+        )
+        subprocess.run([executable], check=True)
+
+
+if __name__ == "__main__":
+    main()

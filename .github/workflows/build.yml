@@ -1,18 +1,18 @@
 name: Build BlockTok iOS dylib
 on:
+  pull_request:
+    branches: [main]
   push:
     branches: [main]
-    paths:
-      - 'BlockTok.m'
-      - 'BlockTok*.h'
-      - 'VERSION'
-      - '.github/workflows/build.yml'
   workflow_dispatch:
+
 concurrency:
-  group: blocktok-main-${{ github.ref }}
+  group: blocktok-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
+
 permissions:
   contents: read
+
 jobs:
   build:
     runs-on: macos-15
@@ -20,48 +20,28 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Validate release version
-        run: |
-          grep -Eq '^1\.0\.[0-9]+$' VERSION
+        run: grep -Eq '^1\.0\.[0-9]+$' VERSION
       - name: Compile for physical iPhone
         run: |
           set -euo pipefail
           mkdir -p dist
+          VERSION="$(tr -d '\r\n' < VERSION)"
           SDK=$(xcrun --sdk iphoneos --show-sdk-path)
-          xcrun --sdk iphoneos clang -arch arm64 -isysroot "$SDK" -miphoneos-version-min=15.0 -fobjc-arc -fblocks -Wall -Wextra -dynamiclib BlockTok.m -framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore -install_name @rpath/BlockTok.dylib -o dist/BlockTok.dylib
-          file dist/BlockTok.dylib
+          xcrun --sdk iphoneos clang -DBLOCKTOK_VERSION=\"$VERSION\" -arch arm64 -isysroot "$SDK" -miphoneos-version-min=15.0 -fobjc-arc -fblocks -Wall -Wextra -dynamiclib BlockTok.m -framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore -install_name @rpath/BlockTok.dylib -o dist/BlockTok.dylib
           xcrun lipo dist/BlockTok.dylib -verify_arch arm64
-          xcrun otool -L dist/BlockTok.dylib
           (cd dist && shasum -a 256 BlockTok.dylib > SHA256.txt)
+      - name: Verify account targeting and response checks offline
+        run: python3 -B tools/test_blocktok_decisions.py
+      - name: Check drag position and safe-area geometry
+        run: |
+          xcrun --sdk macosx clang -Wall -Wextra -Werror tests/placement.c -framework CoreGraphics -o /tmp/blocktok-placement
+          /tmp/blocktok-placement
+      - name: Check packaging and preflight regressions
+        run: |
+          python3 -B tools/test_blocktok_preflight.py
+          python3 -B tools/Test-BlockTokPreflight.py --dylib dist/BlockTok.dylib --checksum dist/SHA256.txt
       - uses: actions/upload-artifact@v4
         with:
           name: BlockTok-iOS
           path: dist/
           if-no-files-found: error
-  publish-preview:
-    if: github.ref == 'refs/heads/main'
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: BlockTok-iOS
-          path: dist
-      - name: Publish versioned experimental prerelease
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          COMMIT: ${{ github.sha }}
-        run: |
-          set -euo pipefail
-          cd dist
-          sha256sum -c SHA256.txt
-          VERSION="$(tr -d '\r\n' < ../VERSION)"
-          TAG="v$VERSION"
-          if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
-            echo "Release $TAG already exists; increment VERSION for a new release."
-            exit 0
-          fi
-          gh release create "$TAG" BlockTok.dylib SHA256.txt --target "$COMMIT" --title "BlockTok $VERSION" --prerelease --notes "Experimental direct in-feed blocking for iOS. Compiled ARM64 dylib; actual TikTok device compatibility is not yet verified. No TikTok IPA included." --repo "$GH_REPO"
