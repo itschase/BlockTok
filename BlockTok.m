@@ -87,6 +87,20 @@ static id QBCurrentPost(UIViewController *feed){
         if(![name containsString:@"FeedCell"]&&![name containsString:@"PlayInteraction"]&&![name containsString:@"PhotoAlbumFeed"])continue;
         id m=QBModel(vc);if(m&&![models containsObject:m])[models addObject:m];
     }
+    // The author-name element's yy_viewController is a documented historical
+    // TikTok model path. Only consider controls actually on the visible feed.
+    for(UIView *v in views){
+        NSString *name=NSStringFromClass(v.class);
+        if(![name containsString:@"AuthorUserNameButton"]&&![name containsString:@"UserAvatarElement"])continue;
+        CGRect r=[v convertRect:v.bounds toView:feed.view];
+        if(CGRectIsEmpty(r)||CGRectGetWidth(r)>CGRectGetWidth(feed.view.bounds)||CGRectGetHeight(r)>CGRectGetHeight(feed.view.bounds)*0.35)continue;
+        id owner=QBGet(v,@"yy_viewController")?:QBGet(v,@"viewController");
+        if([owner isKindOfClass:UIViewController.class]){
+            UIViewController *vc=owner;
+            if(!vc.isViewLoaded||!QBCenter(vc.view,feed.view))continue;
+        }else continue;
+        id m=QBModel(owner);if(m&&![models containsObject:m])[models addObject:m];
+    }
     id direct=QBModel(feed);
     if(models.count){id first=models.firstObject;for(id m in models)if(!QBModelsMatch(first,m))return nil;if(direct&&!QBModelsMatch(first,direct))return nil;return first;}
     return direct;
@@ -159,32 +173,39 @@ static UIViewController *QBPresenter(UIWindow *w){
 }
 // Only semantic profile controls are activated. Coordinates are used for placement, not account selection.
 static UIView *QBAuthorControl(UIView *root,NSString *handle,UIView *exclude){
-    NSMutableArray *views=[NSMutableArray array],*hits=[NSMutableArray array];QBViews(root,views);
+    NSMutableArray *views=[NSMutableArray array],*hits=[NSMutableArray array],*names=[NSMutableArray array];QBViews(root,views);
     NSMutableArray *labels=[NSMutableArray array];if(handle.length){[labels addObject:handle];[labels addObject:[handle substringFromIndex:1]];}
     UIView *exact=labels.count?QBFind(views,labels,exclude):nil;if(exact)return exact;
     for(UIView *v in views){
         if(v==exclude||(exclude&&[v isDescendantOfView:exclude]))continue;
         NSString *l=QBNorm(v.accessibilityLabel),*n=NSStringFromClass(v.class).lowercaseString,*i=QBNorm(v.accessibilityIdentifier);
         if([l isEqual:@"follow"]||[l hasPrefix:@"follow "]||[l hasPrefix:@"unfollow"])continue;
-        BOOL semantic=[l hasPrefix:@"view profile"]||[l hasPrefix:@"view creator profile"]||[l isEqual:@"author profile"]||[l isEqual:@"creator profile"]||[n containsString:@"authoravatar"]||[n containsString:@"feedavatar"]||[n containsString:@"playinteractionavatar"]||[n containsString:@"authorhead"]||[i containsString:@"author_avatar"]||[i containsString:@"author_profile"];
+        BOOL username=[n containsString:@"authorusernamebutton"];
+        BOOL semantic=username||[l hasPrefix:@"view profile"]||[l hasPrefix:@"view creator profile"]||[l isEqual:@"author profile"]||[l isEqual:@"creator profile"]||[n containsString:@"authoravatar"]||[n containsString:@"feedavatar"]||[n containsString:@"playinteractionavatar"]||[n containsString:@"playinteractionuseravatarelement"]||[n containsString:@"authorhead"]||[i containsString:@"author_avatar"]||[i containsString:@"author_profile"];
         if(!semantic)continue;
-        CGRect r=[v convertRect:v.bounds toView:root];if(CGRectGetMidX(r)<CGRectGetWidth(root.bounds)*0.68||CGRectGetWidth(r)>100||CGRectGetHeight(r)>100)continue;
+        CGRect r=[v convertRect:v.bounds toView:root];if(!username&&(CGRectGetMidX(r)<CGRectGetWidth(root.bounds)*0.68||CGRectGetWidth(r)>100||CGRectGetHeight(r)>100))continue;
+        if(username&&(CGRectGetWidth(r)>CGRectGetWidth(root.bounds)*0.9||CGRectGetHeight(r)>80))continue;
         UIView *c=v;while(c&&c!=root&&![c isKindOfClass:UIControl.class]&&!(c.accessibilityTraits&UIAccessibilityTraitButton))c=c.superview;
         if(!c||c==root||!QBVisible(c)||!c.userInteractionEnabled)continue;
         if([c isKindOfClass:UIControl.class]&&!((UIControl *)c).enabled)continue;
-        if(c==exclude||[hits containsObject:c])continue;[hits addObject:c];
-    }return hits.count==1?hits.firstObject:nil;
+        NSString *cl=QBNorm(c.accessibilityLabel);if([cl isEqual:@"follow"]||[cl hasPrefix:@"follow "]||[cl hasPrefix:@"unfollow"])continue;
+        NSMutableArray *bucket=username?names:hits;
+        if(c==exclude||[bucket containsObject:c])continue;[bucket addObject:c];
+    }
+    if(handle.length&&names.count==1)return names.firstObject;
+    if(hits.count==1)return hits.firstObject;
+    return names.count==1?names.firstObject:nil;
 }
 static NSString *QBDiagnostics(UIViewController *feed){
     NSMutableSet *classes=[NSMutableSet set];NSMutableArray *views=[NSMutableArray array];QBViews(feed.view,views);
     for(UIView *v in views){
         NSString *n=NSStringFromClass(v.class);
-        if([n containsString:@"Feed"]||[n containsString:@"Avatar"]||[n containsString:@"Author"]||[n containsString:@"Profile"]||[n containsString:@"Drama"]||[n containsString:@"Series"]||[n containsString:@"Shop"]) [classes addObject:n];
+        if([n containsString:@"Feed"]||[n containsString:@"Avatar"]||[n containsString:@"Author"]||[n containsString:@"Profile"]||[n containsString:@"Drama"]||[n containsString:@"Series"]||[n containsString:@"Shop"]||[n containsString:@"Menu"]||[n containsString:@"Alert"]) [classes addObject:n];
         if(classes.count>=60)break;
     }
     NSMutableArray *selectors=[NSMutableArray array];
     for(NSString *k in @[@"currentAweme",@"currentAwemeModel",@"currentModel",@"model",@"aweme",@"awemeModel",@"itemModel"])if([feed respondsToSelector:NSSelectorFromString(k)])[selectors addObject:k];
-    return [NSString stringWithFormat:@"BlockTok preview 2; TikTok %@; iOS %@; feed %@; getters %@; visible classes %@",[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"?",UIDevice.currentDevice.systemVersion,NSStringFromClass(feed.class),[selectors componentsJoinedByString:@", "],[[classes.allObjects sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@", "]];
+    return [NSString stringWithFormat:@"BlockTok preview 2.1; TikTok %@; iOS %@; feed %@; getters %@; visible classes %@",[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"?",UIDevice.currentDevice.systemVersion,NSStringFromClass(feed.class),[selectors componentsJoinedByString:@", "],[[classes.allObjects sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@", "]];
 }
 @interface QBController:NSObject
 @property(nonatomic,weak) UIViewController *feed;
@@ -231,6 +252,7 @@ static NSString *QBDiagnostics(UIViewController *feed){
 - (void)updatePlacement{
     if(!self.feed.isViewLoaded||!self.buttonTop||self.busy)return;
     UIView *root=self.feed.view;UIView *avatar=QBAuthorControl(root,nil,self.button);
+    if(avatar){CGRect r=[avatar convertRect:avatar.bounds toView:root];if(CGRectGetMidX(r)<CGRectGetWidth(root.bounds)*0.68||CGRectGetWidth(r)>100)avatar=nil;}
     CGFloat top=MAX(78,CGRectGetHeight(root.bounds)*0.21-root.safeAreaInsets.top),right=-12;
     if(avatar){CGRect r=[avatar convertRect:avatar.bounds toView:root];top=CGRectGetMinY(r)-42-root.safeAreaInsets.top;right=CGRectGetMidX(r)+18-(CGRectGetWidth(root.bounds)-root.safeAreaInsets.right);}
     top=MAX(54,top);right=MIN(-5,MAX(-35,right));
@@ -242,7 +264,13 @@ static NSString *QBDiagnostics(UIViewController *feed){
     if(!p||[p isKindOfClass:UIAlertController.class]){[self finish:@"Could not show confirmation."];return;}
     UIAlertController *a=[UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"Block %@?",handle] message:nil preferredStyle:UIAlertControllerStyleAlert];
     NSInteger generation=self.generation;
-    [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(__unused UIAlertAction *action){[self finish:nil];}]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(__unused UIAlertAction *action){
+        // If resolution opened the profile, return only via its own navigation stack.
+        UIViewController *profile=self.profile;UINavigationController *nav=profile.navigationController;
+        if(profile&&nav.topViewController==profile&&nav.viewControllers.count>1)[nav popViewControllerAnimated:YES];
+        else if(profile.presentingViewController&& !profile.presentedViewController)[profile dismissViewControllerAnimated:YES completion:nil];
+        [self finish:nil];
+    }]];
     [a addAction:[UIAlertAction actionWithTitle:@"Block" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action){
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{if(self.busy&&self.generation==generation)completion();});
     }]];
@@ -304,7 +332,7 @@ static NSString *QBDiagnostics(UIViewController *feed){
     if(handle.length&&self.identity.count){
         self.confirmedHandle=handle;
         [self requestConfirmation:handle completion:^{
-            if(!QBModelsMatch(post,QBCurrentPost(self.feed))){[self finish:@"Feed changed. No account was blocked."];return;}
+            if(!QBModelsMatch(post,QBCurrentPost(self.feed))||![QBHandle(QBAuthor(QBCurrentPost(self.feed))) isEqual:handle]){[self finish:@"Feed changed. No account was blocked."];return;}
             UIView *target=QBAuthorControl(self.feed.view,handle,sender);
             if(!target||!QBActivate(target)){[self finish:@"Could not open the creator profile."];return;}
             [self waitFor:^BOOL{self.profile=QBProfile(self.window,self.identity,previousProfiles);return [self verifiedProfile];} then:^{[self openMenu];} failure:@"Could not verify the opened profile. No block attempted."];
@@ -372,7 +400,7 @@ static void QBHook(void){
     if(!class_addMethod(cls,sel,(IMP)QBViewDidAppear,method_getTypeEncoding(m)))method_setImplementation(m,(IMP)QBViewDidAppear);
     SEL layout=@selector(viewDidLayoutSubviews);Method lm=class_getInstanceMethod(cls,layout);
     if(lm){QBLayoutOrig=method_getImplementation(lm);if(!class_addMethod(cls,layout,(IMP)QBLayout,method_getTypeEncoding(lm)))method_setImplementation(lm,(IMP)QBLayout);}
-    NSLog(@"[BlockTok] Preview 2 feed hook installed");
+    NSLog(@"[BlockTok] Preview 2.1 feed hook installed");
 }
 __attribute__((constructor)) static void QBLoad(void){
     @autoreleasepool{
