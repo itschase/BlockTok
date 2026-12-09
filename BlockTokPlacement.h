@@ -29,4 +29,3 @@ static inline CGPoint QBOriginForFraction(CGPoint fraction, CGRect movement) {
     return CGPointMake(movement.origin.x + movement.size.width * QBClamp(fraction.x, 0, 1),
                        movement.origin.y + movement.size.height * QBClamp(fraction.y, 0, 1));
 }
-

@@ -24,4 +24,3 @@ int main(void) {
     puts("12 BlockTok placement checks passed.");
     return 0;
 }
-
