@@ -4,24 +4,46 @@
 
 > **Experimental:** The quick-block button is a prototype. No TikTok IPA has been verified on a physical iPhone yet.
 
-## Install
+## Installation
 
-**No GitHub fork. No coding. No Xcode.** Sideloadly patches, signs and installs in one operation.
+No GitHub fork, coding, or Xcode is required. Sideloadly patches, signs and installs the app on your iPhone.
 
-You need three files/tools:
+### 1. Get everything ready
 
-| Item | Where to get it |
+| Required | Download |
 | --- | --- |
-| Your TikTok IPA | A compatible, authorized decrypted copy of TikTok. An existing modified IPA may work, but is not guaranteed. |
-| BlockTok.dylib | [BlockTok Releases](https://github.com/itschase/BlockTok/releases). If no file is available, the build is not ready. |
-| Sideloadly | [Official Windows and macOS download](https://sideloadly.io/). |
+| Sideloadly | [Windows / macOS](https://sideloadly.io/) |
+| BlockTok.dylib | [BlockTok Releases](https://github.com/itschase/BlockTok/releases) |
+| TikTok IPA | Your own compatible, authorized decrypted IPA |
 
-1. Open Sideloadly and drag your TikTok IPA into the IPA box.
-2. In **Advanced Options**, enable **Inject dylibs/frameworks** and use **+dylib/deb/bundle** to add BlockTok.dylib (labels may vary).
-3. Connect your unlocked iPhone over USB. Select your device, select **Apple ID Sideload**, enter your Apple Account directly in Sideloadly and click **Start**.
-4. Follow Apple verification, developer trust and Developer Mode prompts as applicable.
+You also need your iPhone, USB cable and Apple Account. If there is no compiled dylib in Releases, BlockTok is not ready to install.
 
-Sideloadly now combines the files and installs the modified app. No additional patching program is necessary. Alternatively, choose **Export tweaked IPA** to save a modified IPA for signing with another tool.
+### 2. Load your TikTok IPA
+
+1. Open Sideloadly.
+2. Connect your iPhone, unlock it and accept the computer trust prompt if shown.
+3. Drag your TikTok IPA into the main IPA box.
+4. Select your iPhone in the device selector.
+
+### 3. Configure the patch
+
+Expand **Advanced Options** and configure the following:
+
+| Setting | Value |
+| --- | --- |
+| Signing mode | Apple ID Sideload |
+| Inject dylibs/frameworks | Enabled |
+| +dylib/deb/bundle | Select BlockTok.dylib |
+| Remove existing tweaks, if offered | Disabled for initial testing |
+| Other advanced options | Leave at defaults initially |
+
+Exact option labels can vary with the Sideloadly version. Keep your original IPA unchanged.
+
+### 4. Install on your iPhone
+
+Enter your Apple Account directly in Sideloadly, click **Start**, and complete any Apple verification, developer trust or Developer Mode prompts. Sideloadly handles patching and signing together.
+
+To save a patched IPA instead, use **Export tweaked IPA** if available and sign the exported file separately.
 
 ### Already using TikTok Plus or another modified IPA?
 
