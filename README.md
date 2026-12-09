@@ -29,12 +29,12 @@ Use your own IPA path and the bundle ID above. You can also run the [optional fi
 ## Use the button
 
 - **Tap to block:** Tap the red button on a For You post. Check the username, then confirm. You can verify or undo the block under **Settings and privacy → Privacy → Blocked accounts**.
-- **Hold to move:** In the movable-button test build, hold the red button briefly, drag it out of the way, and release. It remembers where you left it after you reopen the app. Dragging doesn’t ask you to block anyone. The public 1.0.0 download above does not include this update yet.
+- **Hold to move:** Press and hold the red button, drag it out of the way, then let go. BlockTok remembers the spot after you close and reopen TikTok. Dragging won’t open the block confirmation.
 
 <details>
 <summary>Compatibility and support</summary>
 
-Direct blocking has been reported working on TikTok Plus 48.1.0 on one iPhone setup. Other TikTok versions, IPA sources, tweaks, and post types may behave differently. BlockTok is unofficial and not affiliated with TikTok or Apple. Use only an IPA you’re authorized to modify and trust.
+Direct blocking and button placement were confirmed on one iPhone running TikTok Plus 48.1.0. Other TikTok versions, IPA sources, tweaks, and post types may behave differently. BlockTok is unofficial and not affiliated with TikTok or Apple. Use only an IPA you’re authorized to modify and trust.
 
 If the result is unclear, check **Blocked accounts** before retrying. For a missing button, failed block, or overlap, [report the issue](https://github.com/itschase/BlockTok/issues) with the TikTok, iOS, and BlockTok versions and the exact error if shown. See the [device test checklist](docs/testing.md). Don’t share your IPA, Apple Account, or signing files.
 
