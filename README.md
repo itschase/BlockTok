@@ -29,7 +29,7 @@ Under **Advanced Options**, select **Apple ID Sideload** and leave **Cydia Subst
 
 | If you’re… | What to do |
 | --- | --- |
-| **Installing for the first time** | Turn off **Use automatic bundle ID** and enter `com.zhiliaoapp.musically.blocktok` so BlockTok sits beside the App Store copy. |
+| **Installing for the first time** | Turn off **Use automatic bundle ID**. Take the original bundle ID shown for your loaded IPA and add `.blocktok` to the end. Use that new ID for the sideloaded copy so it can sit alongside the App Store app. |
 | **Updating an existing install** | Keep the same Apple Account and bundle ID. Remove the old BlockTok dylib from the list before adding the new one. |
 
 <details>
