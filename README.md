@@ -58,6 +58,8 @@ For side-by-side installation, uncheck **Use automatic bundle ID** and enter `co
 | Remove existing tweaks, if offered | Off |
 | Other advanced options | Default |
 
+Before clicking Start, optionally run the [no-signing preflight](docs/testing.md#before-using-an-app-id) to verify the versioned download and check that BlockTok is not already in the source IPA. A preflight pass does not verify live blocking.
+
 The original IPA goes in the main IPA box; BlockTok.dylib goes in the injection list. They are two separate files. Exact labels may differ between Sideloadly versions. Keep your original IPA unchanged.
 
 <p align="center">
