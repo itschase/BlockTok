@@ -21,6 +21,18 @@ int main(void) {
     near(narrowPoint.x,22); near(narrowPoint.y,42);
     CGPoint degenerate = QBPositionFraction(narrowPoint,narrow);
     near(degenerate.x,0); near(degenerate.y,0);
-    puts("12 BlockTok placement checks passed.");
+    CGPoint above = QBOriginAboveAvatar(CGRectMake(302.5,301,43,43),36,6,travel);
+    near(above.x+18,324);
+    near(above.y+36+6,301);
+    CGPoint inward = QBOriginAboveAvatar(CGRectMake(274,310,45,45),36,6,travel);
+    near(inward.x+18,296.5);
+    near(inward.y+36+6,310);
+    CGPoint clipped = QBOriginAboveAvatar(CGRectMake(362,40,46,46),36,6,travel);
+    near(clipped.x,348);
+    near(clipped.y,65);
+    CGPoint rotatedDefault = QBOriginAboveAvatar(CGRectMake(712,200,42,42),36,6,rotated);
+    near(rotatedDefault.x+18,733);
+    near(rotatedDefault.y,158);
+    puts("20 BlockTok placement checks passed.");
     return 0;
 }
