@@ -1,12 +1,12 @@
 <h1 align="center">BlockTok</h1>
 <p align="center"><strong>One button to block the account behind a TikTok post.</strong></p>
-<p align="center"><a href="https://github.com/itschase/BlockTok/releases">Download</a> · <a href="#installation">Install</a> · <a href="https://github.com/itschase/BlockTok/issues">Report a problem</a></p>
+<p align="center"><a href="https://github.com/itschase/BlockTok/releases/download/preview-8f3717cd45fa/BlockTok.dylib">Download BlockTok.dylib</a> · <a href="#installation">Install</a> · <a href="https://github.com/itschase/BlockTok/issues">Report a problem</a></p>
 
 <p align="center">
   <img src="docs/blocktok-preview.webp" alt="BlockTok for iOS — quick account blocking from the For You feed (interface concept)" width="100%" />
 </p>
 
-> **Development preview available:** Build #9 passed compilation and release publishing. [Download BlockTok.dylib](https://github.com/itschase/BlockTok/releases/download/preview-8f3717cd45fa/BlockTok.dylib) or [view the release](https://github.com/itschase/BlockTok/releases/tag/preview-8f3717cd45fa). Actual account blocking on an iPhone is not yet verified.
+> **Development preview available:** Build #9 passed compilation and release publishing. [Download BlockTok.dylib](https://github.com/itschase/BlockTok/releases/download/preview-8f3717cd45fa/BlockTok.dylib) or [view the release](https://github.com/itschase/BlockTok/releases/tag/preview-8f3717cd45fa). The published file is a prerelease, not a draft. Actual account blocking on an iPhone is not yet verified.
 
 ## Installation
 
@@ -22,6 +22,12 @@ No GitHub fork, coding, or Xcode is required. Sideloadly patches, signs and inst
 
 You also need your iPhone, USB cable and Apple Account. Download the dylib itself, not the source-code ZIP.
 
+### Keep your existing TikTok app
+
+You do not need to uninstall the official App Store version for the first test. Keep **Use automatic bundle ID** enabled in Sideloadly so the signed copy can use a distinct app identifier. If necessary, choose a separate custom bundle ID (for example, `com.zhiliaoapp.musically.blocktok`) to install both copies. Do not attempt to overwrite the official app with a personally signed IPA. If installation reports a bundle ID or signing conflict, keep the original app and resolve the identifier conflict instead of deleting it.
+
+To make the two copies easier to distinguish, optionally enable **Change app name** and enter **BlockTok**. Changing the display name alone does not create a separate app. Keep the same Apple Account and effective bundle ID when updating a previously sideloaded copy. Deleting TikTok can erase locally stored drafts and app data. See the [Sideloadly FAQ](https://sideloadly.io/faq).
+
 ### 2. Load your TikTok IPA
 
 1. Open Sideloadly.
@@ -34,13 +40,16 @@ You also need your iPhone, USB cable and Apple Account. Download the dylib itsel
 1. Expand **Advanced Options** in Sideloadly.
 2. Under signing mode, select **Apple ID Sideload**.
 3. Enable **Inject dylibs/frameworks**.
-4. Click **+dylib/deb/bundle** and select the downloaded `BlockTok.dylib`.
+4. In the Tweak Injection section, click **+dylib/deb** and select the downloaded `BlockTok.dylib`.
 5. Confirm BlockTok is listed among the files to inject before clicking Start.
 
 | Setting | First-test configuration |
 | --- | --- |
 | Signing mode | Apple ID Sideload |
+| Use automatic bundle ID | On |
 | Inject dylibs/frameworks | On |
+| Cydia Substrate | On (as shown in the first-test configuration) |
+| Substitute / Sideload Spoofer | Off for initial testing |
 | Added file | BlockTok.dylib (one copy) |
 | Remove existing tweaks, if offered | Off |
 | Other advanced options | Default |
