@@ -6,7 +6,9 @@
   <img src="docs/blocktok-preview.webp" alt="BlockTok for iOS — quick account blocking from the For You feed (interface concept)" width="100%" />
 </p>
 
-> **Development preview:** Build #9 installed and displayed the original button on a modified TikTok 48.1.0 app, but author resolution failed on tested video and drama posts. Preview 2 revises creator detection, button placement, and confirmation. Download a new prerelease only after its build succeeds; actual blocking remains unverified.
+*Illustrative interface concept. Compatibility and successful blocking on modified clients are not yet verified.*
+
+> **Preview 2.1 is available.** [Download BlockTok.dylib](https://github.com/itschase/BlockTok/releases/download/preview-762ee78f8dfe/BlockTok.dylib) · [Release notes](https://github.com/itschase/BlockTok/releases/tag/preview-762ee78f8dfe). The build passed compilation. Creator resolution and actual account blocking still require device testing.
 
 ## Installation
 
@@ -17,7 +19,7 @@ No GitHub fork, coding, or Xcode is required. Sideloadly patches, signs and inst
 | Required | Download |
 | --- | --- |
 | Sideloadly | [Windows / macOS](https://sideloadly.io/) |
-| BlockTok.dylib | [Download from the newest prerelease](https://github.com/itschase/BlockTok/releases) |
+| BlockTok.dylib | [Download Preview 2.1](https://github.com/itschase/BlockTok/releases/download/preview-762ee78f8dfe/BlockTok.dylib) · [All releases](https://github.com/itschase/BlockTok/releases) |
 | TikTok IPA | Your own compatible, authorized decrypted IPA |
 
 You also need your iPhone, USB cable and Apple Account. Download the dylib itself, not the source-code ZIP.
@@ -36,6 +38,8 @@ To make the two copies easier to distinguish, optionally enable **Change app nam
 4. Select your iPhone in the device selector.
 
 ### 3. Configure the patch
+
+For side-by-side installation, uncheck **Use automatic bundle ID** and enter `com.zhiliaoapp.musically.blocktok`. For updates, reuse the exact identifier already used for your installed BlockTok copy.
 
 1. Expand **Advanced Options** in Sideloadly.
 2. Under signing mode, select **Apple ID Sideload**.
@@ -60,7 +64,7 @@ The original IPA goes in the main IPA box; BlockTok.dylib goes in the injection 
   <img src="docs/sideload-preview.webp" alt="Redacted Sideloadly v0.80 screenshot showing the TikTok IPA and BlockTok.dylib in the tweak injection list" width="602" />
 </p>
 
-*Actual Sideloadly configuration example. The screenshot uses automatic bundle ID; for a custom ID, uncheck that option and enter your chosen identifier. Do not copy the screenshot’s local file path.*
+*Sideloadly configuration example. For a separate BlockTok installation, disable automatic bundle ID and enter your chosen custom identifier as described above. Do not copy the screenshot’s local file path.*
 
 ### 4. Install on your iPhone
 
@@ -89,7 +93,7 @@ Keep the original IPA, replace only the old dylib in the injection list with the
 
 ## What it does
 
-BlockTok aims to use TikTok's own account-blocking functionality on the account behind the current feed item, whether it is a video, photo post, Shop promotion or other account-backed content. It does not hide ads, filter keywords or maintain a separate blocklist. Preview 2 resolves visible feed models and native creator controls, asks for explicit username confirmation, and attempts TikTok’s native block flow. It may briefly navigate to the profile UI. If the content has no verifiable creator, it will not block an arbitrary account.
+BlockTok aims to use TikTok's own account-blocking functionality on the account behind the current feed item, whether it is a video, photo post, Shop promotion or other account-backed content. It does not hide ads, filter keywords or maintain a separate blocklist. Preview 2.1 resolves visible feed models and native author-name elements and native creator controls, asks for explicit username confirmation, and attempts TikTok’s native block flow. It may briefly navigate to the profile UI. If the content has no verifiable creator, it will not block an arbitrary account.
 
 ## Compatibility and support
 
