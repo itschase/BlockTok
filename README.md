@@ -8,7 +8,7 @@
 
 *Illustrative interface concept. Compatibility and successful blocking on modified clients are not yet verified.*
 
-> **Preview 2.1 is available.** [Download BlockTok.dylib](https://github.com/itschase/BlockTok/releases/download/preview-762ee78f8dfe/BlockTok.dylib) · [Release notes](https://github.com/itschase/BlockTok/releases/tag/preview-762ee78f8dfe). The build passed compilation. Creator resolution and actual account blocking still require device testing.
+> **1.0.0 — experimental direct blocking.** The old profile-navigation builds are superseded. [Check the 1.0.0 build](https://github.com/itschase/BlockTok/actions/runs/48414492423) and [Releases](https://github.com/itschase/BlockTok/releases) for the versioned dylib. Actual account blocking remains unverified on TikTok 48.1.0.
 
 ## Installation
 
@@ -19,7 +19,7 @@ No GitHub fork, coding, or Xcode is required. Sideloadly patches, signs and inst
 | Required | Download |
 | --- | --- |
 | Sideloadly | [Windows / macOS](https://sideloadly.io/) |
-| BlockTok.dylib | [Download Preview 2.1](https://github.com/itschase/BlockTok/releases/download/preview-762ee78f8dfe/BlockTok.dylib) · [All releases](https://github.com/itschase/BlockTok/releases) |
+| BlockTok.dylib | [Versioned releases](https://github.com/itschase/BlockTok/releases) — use 1.0.0 or newer |
 | TikTok IPA | Your own compatible, authorized decrypted IPA |
 
 You also need your iPhone, USB cable and Apple Account. Download the dylib itself, not the source-code ZIP.
@@ -94,14 +94,14 @@ Keep the original IPA, replace only the old dylib in the injection list with the
 
 ## What it does
 
-BlockTok aims to use TikTok's own account-blocking functionality on the account behind the current feed item, whether it is a video, photo post, Shop promotion or other account-backed content. It does not hide ads, filter keywords or maintain a separate blocklist. Preview 2.1 resolves visible feed models and native author-name elements and native creator controls, asks for explicit username confirmation, and attempts TikTok’s native block flow. It may briefly navigate to the profile UI. If the content has no verifiable creator, it will not block an arbitrary account.
+BlockTok aims to use TikTok's own account-blocking functionality on the account behind the current feed item, whether it is a video, photo post, Shop promotion or other account-backed content. It does not hide ads, filter keywords or maintain a separate blocklist. Version 1.0.0 resolves the current creator, asks for explicit username confirmation, and attempts a direct native-network request without opening the creator's profile. If the content has no verifiable creator, it will not block an arbitrary account.
 
 ## Compatibility and support
 
 - Target: physical ARM64 iPhones on iOS 15 or later.
 - English TikTok interface only in this prototype.
 - Recent TikTok versions, including already-modified IPAs, are unverified.
-- Missing/ambiguous author identity or native controls should stop the action.
+- Missing or ambiguous author identity, or an incompatible native network method, stops the action.
 - Free Apple Accounts generally need signature refresh every seven days.
 
 If the app fails to launch, test your original IPA without BlockTok. If the button is missing or doesn't block the correct account, report the TikTok version, iOS version, device model, BlockTok release, content type and symptom. See the [device test checklist](docs/testing.md). Never upload your IPA, passwords, signing certificates or personal account details to an issue.
