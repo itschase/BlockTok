@@ -42,6 +42,30 @@ static void QBViews(UIView *root,NSMutableArray *out){
     [out addObject:root];for(UIView *v in root.subviews)QBViews(v,out);
 }
 static NSArray *QBWindowViews(UIWindow *w){NSMutableArray *a=[NSMutableArray array];QBViews(w,a);return a;}
+static NSString *QBPostID(id model){return QBString(model,@"awemeId")?:QBString(model,@"itemID")?:QBString(model,@"awemeID");}
+// Only select a model in the center of the visible feed, never preloaded neighbors.
+static id QBCurrentPost(UIViewController *feed){
+    if(!feed.isViewLoaded || !QBVisible(feed.view))return nil;
+    id direct=QBGet(feed,@"currentAweme");
+    NSMutableArray *views=[NSMutableArray array];QBViews(feed.view,views);
+    NSMutableDictionary *matches=[NSMutableDictionary dictionary];
+    CGPoint center=CGPointMake(CGRectGetMidX(feed.view.bounds),CGRectGetMidY(feed.view.bounds));
+    Class cls=NSClassFromString(@"AWEFeedViewTemplateCell");
+    for(UIView *v in views){
+        if(!cls || ![v isKindOfClass:cls])continue;
+        CGRect r=[v convertRect:v.bounds toView:feed.view];
+        if(!CGRectContainsPoint(r,center) || CGRectGetHeight(r)<CGRectGetHeight(feed.view.bounds)*0.45)continue;
+        id m=QBGet(QBGet(v,@"viewController"),@"model");NSString *key=QBPostID(m);
+        if(key.length && QBGet(m,@"author"))matches[key]=m;
+    }
+    if(matches.count>1)return nil;
+    if(matches.count==1){
+        id m=matches.allValues.firstObject;
+        if(QBPostID(direct).length && ![QBPostID(direct) isEqual:QBPostID(m)])return nil;
+        return m;
+    }
+    return QBPostID(direct).length && QBGet(direct,@"author")?direct:nil;
+}
 static BOOL QBLabelMatches(UIView *v,NSArray<NSString *> *labels){
     NSMutableArray *names=[NSMutableArray array];
     if(v.accessibilityLabel)[names addObject:v.accessibilityLabel];
@@ -133,8 +157,8 @@ static UIViewController *QBPresenter(UIWindow *w){
     else if(p.presentingViewController && !p.presentedViewController)[p dismissViewControllerAnimated:YES completion:nil];
     else{[self finish:@"TikTok displays Unblock. Return to the feed manually."];return;}
     [self waitFor:^BOOL{return self.feed.isViewLoaded && QBVisible(self.feed.view) && !QBVisible(p.view);} then:^{
-        id current=QBGet(self.feed,@"currentAweme");
-        NSString *post=QBString(current,@"awemeId")?:QBString(current,@"itemID");
+        id current=QBCurrentPost(self.feed);
+        NSString *post=QBPostID(current);
         SEL next=NSSelectorFromString(@"scrollToNextVideo");NSMethodSignature *sig=[self.feed methodSignatureForSelector:next];
         if(self.postID && [self.postID isEqual:post] && sig.numberOfArguments==2 && sig.methodReturnType[0]=='v')((void(*)(id,SEL))objc_msgSend)(self.feed,next);
         [self finish:nil];
@@ -167,13 +191,14 @@ static UIViewController *QBPresenter(UIWindow *w){
     if(self.busy)return;
     self.window=self.feed.view.window;
     if(!self.window || !QBVisible(self.feed.view))return;
-    id post=QBGet(self.feed,@"currentAweme");id user=QBGet(post,@"author");
-    self.identity=QBIdentity(user);self.postID=QBString(post,@"awemeId")?:QBString(post,@"itemID");
+    id post=QBCurrentPost(self.feed);id user=QBGet(post,@"author");
+    self.identity=QBIdentity(user);self.postID=QBPostID(post);
     NSString *handle=QBHandle(user);
-    if(!handle || !self.identity.count){[self status:@"This TikTok build did not expose the current author's identity."];return;}
+    if(!handle || !self.identity.count || !self.postID.length){[self status:@"This TikTok build did not expose the current author's identity."];return;}
     NSMutableArray *views=[NSMutableArray array];QBViews(self.feed.view,views);
     UIView *author=QBFind(views,@[handle],sender);
     if(!author){[self status:@"Could not identify a unique native author button. No block attempted."];return;}
+    if(![self.postID isEqual:QBPostID(QBCurrentPost(self.feed))]){[self status:@"Feed changed. No block attempted."];return;}
     self.busy=YES;self.generation++;sender.enabled=NO;
     [sender setImage:[UIImage systemImageNamed:@"hourglass"] forState:UIControlStateNormal];sender.accessibilityLabel=@"BlockTok: Blocking account";
     if(!QBActivate(author)){[self finish:@"Could not open the author's native profile."];return;}
@@ -211,7 +236,8 @@ static void QBHook(void){
 __attribute__((constructor)) static void QBLoad(void){
     @autoreleasepool{
         NSString *bundle=NSBundle.mainBundle.bundleIdentifier;
-        if(![bundle containsString:@"musically"] && ![bundle containsString:@"tiktok"]){NSLog(@"[BlockTok] Non-TikTok bundle; disabled");return;}
+        NSString *lower=bundle.lowercaseString;
+        if(![lower containsString:@"musically"] && ![lower containsString:@"tiktok"] && ![lower containsString:@"com.ss.iphone.ugc.ame"]){NSLog(@"[BlockTok] Non-TikTok bundle; disabled");return;}
         dispatch_async(dispatch_get_main_queue(),^{QBHook();});
     }
 }
