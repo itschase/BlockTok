@@ -40,3 +40,21 @@ static inline CGPoint QBOriginAboveAvatar(CGRect avatar, CGFloat buttonSize, CGF
                                   CGRectGetMinY(avatar) - buttonSize - gap);
     return QBClampOrigin(centered, movement);
 }
+
+// Keep the two default touch targets vertically separated when room permits.
+static inline void QBDefaultButtonStack(CGPoint lowerAnchor, CGFloat pitch, CGRect movement,
+                                        CGPoint *upper, CGPoint *lower) {
+    CGFloat gap = fmin(fmax(0, pitch), movement.size.height);
+    CGPoint bottom = QBClampOrigin(lowerAnchor, movement);
+    bottom.y = fmax(bottom.y, CGRectGetMinY(movement) + gap);
+    *lower = bottom;
+    *upper = CGPointMake(bottom.x, bottom.y - gap);
+}
+
+// Start under an existing saved Block position. Flip only if the safe area
+// would otherwise cover the existing touch target at the bottom edge.
+static inline CGPoint QBDefaultBelowSavedButton(CGPoint origin, CGFloat pitch, CGRect movement) {
+    CGPoint below = CGPointMake(origin.x,origin.y+pitch);
+    if(below.y>CGRectGetMaxY(movement)&&origin.y-pitch>=CGRectGetMinY(movement))below.y=origin.y-pitch;
+    return QBClampOrigin(below,movement);
+}

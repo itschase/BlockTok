@@ -19,6 +19,8 @@ def between(start, stop):
 # Deliberately exclude UIKit, method hooks and the request itself.
 FUNCTIONS = (
     between("static id QBGet(", "static NSString *QBNorm(")
+    + between("static NSString *QBPostID(", "static char QBCellModelKey;")
+    + between("static BOOL QBModelsMatch(", "static BOOL QBCenter(")
     + between("static NSString *QBConsistentID(", "static const char *QBType(")
     + between("static BOOL QBExplicitStatus(", "static BOOL QBSubmitBlock(")
 )
@@ -45,6 +47,17 @@ int main(void) {
         check(QBDirectTarget(@{@"userID":@"4321", @"uniqueID":@"a"}) == nil, "missing secondary ID stops before sending");
         check(QBDirectTarget(@{@"userID":@"4321", @"secUid":@"id", @"uniqueID":@"not a username"}) == nil,
               "invalid username stops before sending");
+        NSDictionary *visible = @{@"awemeId":@"1", @"author":a};
+        NSDictionary *otherPost = @{@"awemeId":@"2", @"author":a};
+        NSDictionary *otherAuthor = @{@"awemeId":@"1", @"author":different};
+        check(QBResolveVisibleModels(@[],visible,YES)==nil, "search cannot use a non-visible model alone");
+        check(QBResolveVisibleModels(@[],visible,NO)==visible, "For You still supports the known direct feed");
+        check(QBResolveVisibleModels(@[visible],nil,YES)==visible, "one corroborated search video is usable");
+        check(QBResolveVisibleModels(@[visible],otherPost,YES)==nil, "a different search result is rejected");
+        check(QBResolveVisibleModels(@[visible,otherAuthor],nil,YES)==nil, "different visible creators cannot be guessed");
+        check(QBFeedbackPostMatches(@"1",@"1"), "native feedback remains on the original post");
+        check(!QBFeedbackPostMatches(@"1",@"2"), "scrolling cancels feedback");
+        check(!QBFeedbackPostMatches(@"",@"")&&!QBFeedbackPostMatches(@"1",nil), "missing post IDs cannot send feedback");
         NSInteger status = -100;
         check(QBExplicitStatus(@{@"status_code":@0}, &status) && status == 0, "explicit numeric success");
         check(QBExplicitStatus(@{@"status_code":@"0"}, &status) && status == 0, "explicit string success");
