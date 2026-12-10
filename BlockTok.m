@@ -299,7 +299,7 @@ static BOOL QBSelectFeedbackRow(UITableViewCell *row, UIWindow *window){
     return YES;
 }
 static BOOL QBViewHasFeedbackMenu(UIView *v){
-    NSArray<NSString *> *classes=@[@"TTKNSharePanelV2ViewController",@"TTKNSharePanelViewController",
+    NSArray<NSString *> *classes=@[@"TTKNShareBasePanelViewController",@"TTKNSharePanelV2ViewController",@"TTKNSharePanelViewController",
         @"SharePanelViewController",@"TTKSharePanelVariableHeightStyleViewController",
         @"LongPressPanelViewController",@"LongPressPanelBottomMenuView",
         @"TTKNSharePanelActionCell",@"TTKSharePanelActionV2Cell"];
@@ -312,10 +312,21 @@ static BOOL QBViewHasFeedbackMenu(UIView *v){
     }
     return NO;
 }
+static NSArray<UIWindow *> *QBFeedbackSceneWindows(UIWindow *window){
+    if(!window)return @[];
+    NSMutableArray<UIWindow *> *windows=[NSMutableArray arrayWithObject:window];
+    for(UIWindow *candidate in window.windowScene.windows){
+        if(candidate!=window&&candidate.windowScene==window.windowScene&&!candidate.hidden&&candidate.alpha>0.05)
+            [windows addObject:candidate];
+    }
+    return windows;
+}
 static NSArray<UIView *> *QBNewFeedbackMenuViews(UIWindow *window, NSHashTable<UIView *> *before){
     NSMutableArray<UIView *> *out=[NSMutableArray array];
-    for(UIView *v in QBWindowViews(window)){
-        if(![before containsObject:v]&&QBViewHasFeedbackMenu(v))[out addObject:v];
+    for(UIWindow *candidate in QBFeedbackSceneWindows(window)){
+        for(UIView *v in QBWindowViews(candidate)){
+            if(![before containsObject:v]&&QBViewHasFeedbackMenu(v))[out addObject:v];
+        }
     }
     return out;
 }
@@ -658,13 +669,19 @@ static BOOL QBSubmitBlock(id manager,SEL sel,NSDictionary *target,void(^callback
     NSMutableOrderedSet<UITableViewCell *> *tableRows=[NSMutableOrderedSet orderedSet];
     NSMutableOrderedSet<UIView *> *collectionCells=[NSMutableOrderedSet orderedSet];
     for(UIView *label in menu){
+        if(QBIsFeedbackRow(label)){
+            UIView *title=QBGet(label,@"titleLabel");
+            if([title isKindOfClass:UILabel.class]&&QBLabelMatches(title,labels))
+                [tableRows addObject:(UITableViewCell *)label];
+        }
         if(!QBLabelMatches(label,labels))continue;
         for(UIView *v=label;v&&[menu containsObject:v];v=v.superview){
             if(QBIsFeedbackRow(v)){[tableRows addObject:(UITableViewCell *)v];break;}
             if([v isKindOfClass:UICollectionViewCell.class]){[collectionCells addObject:v];break;}
         }
     }
-    if(tableRows.count==1&&collectionCells.count==0&&QBSelectFeedbackRow(tableRows.firstObject,window)){
+    UITableViewCell *row=tableRows.count==1?tableRows.firstObject:nil;
+    if(row&&row.window.windowScene==window.windowScene&&collectionCells.count==0&&QBSelectFeedbackRow(row,row.window)){
         self.feedbackActive=NO;
         return;
     }
@@ -698,7 +715,7 @@ static BOOL QBSubmitBlock(id manager,SEL sel,NSDictionary *target,void(^callback
     if(CACurrentMediaTime()>=deadline){
         self.feedbackActive=NO;
         // Leave the share menu intact if this post has no supported native action.
-        [self feedbackNotice:@"Not interested is unavailable for this post."];
+        [self feedbackNotice:@"Could not find Not interested in the menu that opened."];
         return;
     }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,80*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
@@ -714,15 +731,19 @@ static BOOL QBSubmitBlock(id manager,SEL sel,NSDictionary *target,void(^callback
     if(!postID.length){[self feedbackNotice:@"Could not identify the visible post. No feedback was sent."];return;}
     NSMutableArray *feedViews=[NSMutableArray array];
     QBViews(root,feedViews);
-    QBMenuOpener open=QBShareOpener(root,postID,feedViews);
+    // The feed's own hold menu is the primary feedback surface. Some builds or
+    // post types show different actions in the Share sheet.
+    QBMenuOpener open=QBLongPressOpener(root,postID);
+    if(!open)open=QBShareOpener(root,postID,feedViews);
     if(!open){
         UIView *share=QBFind(feedViews,@[@"Share",@"Share post",@"Share video",@"Share this post",@"Share this video"],nil);
         if(QBControlVisibleInFeed(share,root))open=^BOOL{return QBActivate(share);};
     }
-    if(!open)open=QBLongPressOpener(root,postID);
-    if(!open){[self feedbackNotice:@"No supported feedback menu for this post."];return;}
+    if(!open){[self feedbackNotice:@"Could not find the feedback menu for this post."];return;}
     NSHashTable<UIView *> *before=[NSHashTable weakObjectsHashTable];
-    for(UIView *v in QBWindowViews(window))[before addObject:v];
+    for(UIWindow *candidate in QBFeedbackSceneWindows(window)){
+        for(UIView *v in QBWindowViews(candidate))[before addObject:v];
+    }
     if(!QBFeedbackPostMatches(postID,QBPostID(QBCurrentPost(self.feed,NO))))return;
     self.feedbackActive=YES;
     if(!open()){
