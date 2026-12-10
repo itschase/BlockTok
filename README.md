@@ -1,8 +1,8 @@
 # BlockTok
 
-Block accounts without leaving TikTok’s **For You** feed.
+Block accounts and mark posts **Not interested** without leaving TikTok’s **For You** feed.
 
-**[Download BlockTok.dylib · 1.0.0](https://github.com/itschase/BlockTok/releases/download/v1.0.0/BlockTok.dylib)** · [Install](#install-with-sideloadly) · [Troubleshooting](#troubleshooting)
+**[Download BlockTok.dylib · 1.1.0](https://github.com/itschase/BlockTok/releases/download/v1.1.0/BlockTok.dylib)** · [Install](#install-with-sideloadly) · [Troubleshooting](#troubleshooting)
 
 <img src="docs/blocktok-preview.webp" width="100%" alt="BlockTok in TikTok’s For You feed, with the red block button centered above the avatar" />
 
@@ -54,8 +54,6 @@ To check or undo a block: **Settings and privacy → Privacy → Blocked account
 
 ### New in 1.1.0
 
-The download above is still 1.0.0. These controls are in the 1.1.0 test build.
-
 | Control | What it does |
 | --- | --- |
 | **Gray × · Not interested** | Tap once on **For You** to use TikTok’s own **Not interested** action when it’s available for that post. No BlockTok confirmation and no account block. |
@@ -70,7 +68,7 @@ If the × can’t select the action, use **Not interested** in TikTok’s Share 
 <details>
 <summary>The button is missing</summary>
 
-Make sure you’re in the sideloaded copy on the **For You** tab. Check that Sideloadly’s injection list has exactly one BlockTok dylib. You can [check the files before signing again](docs/testing.md#before-using-an-app-id).
+Make sure you’re in the sideloaded copy. Try **For You** first. Check that Sideloadly’s injection list has exactly one BlockTok dylib. You can [check the files before signing again](docs/testing.md#before-using-an-app-id).
 
 </details>
 
@@ -84,7 +82,7 @@ Check **Blocked accounts** before trying again. If you saw an error, [report the
 <details>
 <summary>Compatibility</summary>
 
-Blocking and moving the button were confirmed on one iPhone running TikTok Plus 48.1.0. Other versions, IPA sources, tweaks, and post types may behave differently. Use only an IPA you trust and are authorized to modify.
+For You blocking was confirmed on an iPhone running TikTok Plus 48.1.0. The updated **Not interested** action and search playback still need on-device confirmation. [Download the previous 1.0.0 release](https://github.com/itschase/BlockTok/releases/tag/v1.0.0) if needed. Other versions, IPA sources, tweaks, and post types may behave differently. Use only an IPA you trust and are authorized to modify.
 
 </details>
 
