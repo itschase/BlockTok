@@ -40,3 +40,13 @@ static inline CGPoint QBOriginAboveAvatar(CGRect avatar, CGFloat buttonSize, CGF
                                   CGRectGetMinY(avatar) - buttonSize - gap);
     return QBClampOrigin(centered, movement);
 }
+
+// Keep the two default touch targets vertically separated when room permits.
+static inline void QBDefaultButtonStack(CGPoint lowerAnchor, CGFloat pitch, CGRect movement,
+                                        CGPoint *upper, CGPoint *lower) {
+    CGFloat gap = fmin(fmax(0, pitch), movement.size.height);
+    CGPoint bottom = QBClampOrigin(lowerAnchor, movement);
+    bottom.y = fmax(bottom.y, CGRectGetMinY(movement) + gap);
+    *lower = bottom;
+    *upper = CGPointMake(bottom.x, bottom.y - gap);
+}

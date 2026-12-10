@@ -11,6 +11,7 @@
 #endif
 
 static NSString *const QBPlacementKey = @"com.itschase.blocktok.position.v1";
+static NSString *const QBFeedbackPlacementKey = @"com.itschase.blocktok.feedback-position.v1";
 static const CGFloat QBButtonSize = 36.0; // Keep touch and drag geometry unchanged.
 static const CGFloat QBButtonFaceSize = 26.0;
 
@@ -72,17 +73,28 @@ static BOOL QBModelsMatch(id a,id b){
     NSString *x=QBPostID(a),*y=QBPostID(b);
     return x.length&&[x isEqual:y]&&QBMatches(QBIdentity(QBAuthor(a)),QBAuthor(b));
 }
+static BOOL QBFeedbackPostMatches(NSString *expected, NSString *current){
+    return expected.length&&current.length&&[expected isEqualToString:current];
+}
+static id QBResolveVisibleModels(NSArray *visible, id direct, BOOL visibleRequired){
+    if(!visible.count)return visibleRequired?nil:direct;
+    id first=visible.firstObject;
+    for(id model in visible)if(!QBModelsMatch(first,model))return nil;
+    return direct&&!QBModelsMatch(first,direct)?nil:first;
+}
 static BOOL QBCenter(UIView *v,UIView *root){
     if(!QBVisible(v))return NO;
     CGRect r=[v convertRect:v.bounds toView:root];
     return CGRectContainsPoint(r,CGPointMake(CGRectGetMidX(root.bounds),CGRectGetMidY(root.bounds)))&&CGRectGetHeight(r)>=CGRectGetHeight(root.bounds)*0.4&&CGRectGetWidth(r)>=CGRectGetWidth(root.bounds)*0.55;
 }
-static id QBCurrentPost(UIViewController *feed){
+static id QBCurrentPost(UIViewController *feed, BOOL search){
     if(!feed.isViewLoaded||!QBVisible(feed.view))return nil;
     NSMutableArray *views=[NSMutableArray array],*models=[NSMutableArray array];QBViews(feed.view,views);
     for(UIView *v in views){
         NSString *name=NSStringFromClass(v.class);
-        if(![name containsString:@"Feed"]||(![name containsString:@"Cell"]&&![name containsString:@"Template"])||!QBCenter(v,feed.view))continue;
+        BOOL feedCell=[name containsString:@"Feed"]&&([name containsString:@"Cell"]||[name containsString:@"Template"]);
+        BOOL searchDetail=search&&[name hasPrefix:@"AWEAwemeDetailTableView"]&&[name hasSuffix:@"Cell"];
+        if((!feedCell&&!searchDetail)||!QBCenter(v,feed.view))continue;
         id m=QBModel(QBGet(v,@"viewController"))?:QBModel(QBGet(v,@"yy_viewController"))?:QBModel(v);
         id captured=objc_getAssociatedObject(v,&QBCellModelKey);
         if(QBAuthor(captured)&&(!m||QBModelsMatch(m,captured)))m=captured;
@@ -94,7 +106,8 @@ static id QBCurrentPost(UIViewController *feed){
         UIViewController *vc=pending[idx];[pending addObjectsFromArray:vc.childViewControllers];
         NSString *name=NSStringFromClass(vc.class);
         if(!vc.isViewLoaded||!QBCenter(vc.view,feed.view))continue;
-        if(![name containsString:@"FeedCell"]&&![name containsString:@"PlayInteraction"]&&![name containsString:@"PhotoAlbumFeed"])continue;
+        if(![name containsString:@"FeedCell"]&&![name containsString:@"PlayInteraction"]&&![name containsString:@"PhotoAlbumFeed"]&&
+           !(search&&[name isEqualToString:@"AWEAwemeDetailCellViewController"]))continue;
         id m=QBModel(vc);if(m&&![models containsObject:m])[models addObject:m];
     }
     // The author-name element's yy_viewController is a documented historical
@@ -111,9 +124,7 @@ static id QBCurrentPost(UIViewController *feed){
         }else continue;
         id m=QBModel(owner);if(m&&![models containsObject:m])[models addObject:m];
     }
-    id direct=QBModel(feed);
-    if(models.count){id first=models.firstObject;for(id m in models)if(!QBModelsMatch(first,m))return nil;if(direct&&!QBModelsMatch(first,direct))return nil;return first;}
-    return direct;
+    return QBResolveVisibleModels(models,QBModel(feed),search);
 }
 static BOOL QBLabelMatches(UIView *v,NSArray<NSString *> *labels){
     NSMutableArray *names=[NSMutableArray array];
@@ -175,6 +186,27 @@ static UIViewController *QBProfile(UIWindow *window,NSDictionary *identity,NSArr
         if(!best||[vc.view isDescendantOfView:best.view]){best=vc;bestUser=u;}
         else if(![best.view isDescendantOfView:vc.view])return nil;
     }return best;
+}
+static BOOL QBViewHasFeedbackMenu(UIView *v){
+    NSArray<NSString *> *classes=@[@"TTKNSharePanelV2ViewController",@"TTKNSharePanelViewController",
+        @"SharePanelViewController",@"TTKSharePanelVariableHeightStyleViewController",
+        @"LongPressPanelViewController",@"LongPressPanelBottomMenuView",
+        @"TTKNSharePanelActionCell",@"TTKSharePanelActionV2Cell"];
+    for(UIResponder *r=v;r;r=r.nextResponder){
+        for(Class c=[r class];c;c=class_getSuperclass(c)){
+            if([classes containsObject:NSStringFromClass(c)])return YES;
+            if(c==UIViewController.class||c==UIView.class)break;
+        }
+        if([r isKindOfClass:UIWindow.class])break;
+    }
+    return NO;
+}
+static NSArray<UIView *> *QBNewFeedbackMenuViews(UIWindow *window, NSHashTable<UIView *> *before){
+    NSMutableArray<UIView *> *out=[NSMutableArray array];
+    for(UIView *v in QBWindowViews(window)){
+        if(![before containsObject:v]&&QBViewHasFeedbackMenu(v))[out addObject:v];
+    }
+    return out;
 }
 static UIViewController *QBPresenter(UIWindow *w){
     UIViewController *p=w.rootViewController;
@@ -292,6 +324,17 @@ static BOOL QBSubmitBlock(id manager,SEL sel,NSDictionary *target,void(^callback
         return YES;
     } @catch(__unused NSException *e){return NO;}
 }
+@interface QBOverlayPosition : NSObject
+@property(nonatomic,strong) UIButton *button;
+@property(nonatomic,strong) NSLayoutConstraint *top;
+@property(nonatomic,strong) NSLayoutConstraint *trailing;
+@property(nonatomic,copy) NSString *key;
+@property(nonatomic) BOOL saved;
+@property(nonatomic) CGPoint fraction;
+@end
+@implementation QBOverlayPosition
+@end
+
 @interface QBController:NSObject
 @property(nonatomic,weak) UIViewController *feed;
 @property(nonatomic,weak) UIWindow *window;
@@ -301,15 +344,17 @@ static BOOL QBSubmitBlock(id manager,SEL sel,NSDictionary *target,void(^callback
 @property(nonatomic,weak) UIView *menuBlock;
 @property(nonatomic,weak) UIViewController *profile;
 @property(nonatomic,copy) NSString *confirmedHandle;
-@property(nonatomic,strong) NSLayoutConstraint *buttonTop;
-@property(nonatomic,strong) NSLayoutConstraint *buttonTrailing;
+@property(nonatomic,strong) QBOverlayPosition *blockPosition;
+@property(nonatomic,strong) QBOverlayPosition *feedbackPosition;
+@property(nonatomic,strong) QBOverlayPosition *draggedPosition;
 - (void)updatePlacement;
+- (void)tapFeedback:(UIButton *)sender;
 @property(nonatomic) NSInteger generation;
 @property(nonatomic) BOOL busy;
+@property(nonatomic) BOOL feedbackActive;
+@property(nonatomic) BOOL searchPlayback;
 @property(nonatomic) BOOL dragging;
 @property(nonatomic) BOOL dragMoved;
-@property(nonatomic) BOOL hasSavedPosition;
-@property(nonatomic) CGPoint positionFraction;
 @property(nonatomic) CGPoint dragStartPoint;
 @property(nonatomic) CGPoint dragStartOrigin;
 @end
@@ -343,42 +388,50 @@ static BOOL QBSubmitBlock(id manager,SEL sel,NSDictionary *target,void(^callback
 - (CGRect)movementBoundsInView:(UIView *)root{
     return QBPlacementBounds(root.safeAreaLayoutGuide.layoutFrame,CGSizeMake(QBButtonSize,QBButtonSize));
 }
-- (void)applyOrigin:(CGPoint)origin inView:(UIView *)root{
+- (void)applyOrigin:(CGPoint)origin forPosition:(QBOverlayPosition *)position inView:(UIView *)root{
     CGRect safe=root.safeAreaLayoutGuide.layoutFrame;
-    self.buttonTop.constant=origin.y-CGRectGetMinY(safe);
-    self.buttonTrailing.constant=origin.x+QBButtonSize-CGRectGetMaxX(safe);
+    CGFloat y=origin.y-CGRectGetMinY(safe), x=origin.x+QBButtonSize-CGRectGetMaxX(safe);
+    if(fabs(position.top.constant-y)>0.25)position.top.constant=y;
+    if(fabs(position.trailing.constant-x)>0.25)position.trailing.constant=x;
 }
-- (void)restorePosition{
-    self.hasSavedPosition=NO;
-    NSDictionary *saved=[NSUserDefaults.standardUserDefaults dictionaryForKey:QBPlacementKey];
+- (void)restorePosition:(QBOverlayPosition *)position{
+    if(!position)return;
+    position.saved=NO;
+    NSDictionary *saved=[NSUserDefaults.standardUserDefaults dictionaryForKey:position.key];
     NSNumber *x=saved[@"x"], *y=saved[@"y"];
     if(![x isKindOfClass:NSNumber.class]||![y isKindOfClass:NSNumber.class])return;
     double horizontal=x.doubleValue, vertical=y.doubleValue;
-    if(!isfinite(horizontal)||!isfinite(vertical)||horizontal<0||vertical<0||horizontal>1||vertical>1)return;
-    self.positionFraction=CGPointMake(horizontal,vertical);
-    self.hasSavedPosition=YES;
+    if(!isfinite(horizontal)||!isfinite(vertical)||horizontal<0||horizontal>1||vertical<0||vertical>1)return;
+    position.fraction=CGPointMake(horizontal,vertical);
+    position.saved=YES;
 }
-- (BOOL)resetPosition:(__unused UIAccessibilityCustomAction *)action{
-    if(self.busy||self.dragging)return NO;
-    [NSUserDefaults.standardUserDefaults removeObjectForKey:QBPlacementKey];
-    self.hasSavedPosition=NO;
+- (BOOL)resetOverlay:(QBOverlayPosition *)position{
+    if(!position||self.busy||self.feedbackActive||self.dragging)return NO;
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:position.key];
+    position.saved=NO;
     [self updatePlacement];
     return YES;
 }
+- (BOOL)resetPosition:(__unused UIAccessibilityCustomAction *)action{return [self resetOverlay:self.blockPosition];}
+- (BOOL)resetFeedbackPosition:(__unused UIAccessibilityCustomAction *)action{return [self resetOverlay:self.feedbackPosition];}
 - (void)moveButton:(UILongPressGestureRecognizer *)gesture{
     UIView *root=self.feed.viewIfLoaded;
     if(!root)return;
+    QBOverlayPosition *position=gesture.view==self.button?self.blockPosition:
+        (gesture.view==self.feedbackPosition.button?self.feedbackPosition:nil);
+    if(!position)return;
     if(gesture.state==UIGestureRecognizerStateBegan){
-        if(self.busy||!root.window||CGRectIsEmpty(root.safeAreaLayoutGuide.layoutFrame))return;
+        if(self.busy||self.feedbackActive||self.dragging||!root.window||CGRectIsEmpty(root.safeAreaLayoutGuide.layoutFrame))return;
         [root layoutIfNeeded];
         self.dragging=YES;
+        self.draggedPosition=position;
         self.dragMoved=NO;
-        self.button.highlighted=NO;
+        position.button.highlighted=NO;
         self.dragStartPoint=[gesture locationInView:root];
-        self.dragStartOrigin=self.button.frame.origin;
+        self.dragStartOrigin=position.button.frame.origin;
         return;
     }
-    if(!self.dragging)return;
+    if(!self.dragging||self.draggedPosition!=position)return;
     if(gesture.state==UIGestureRecognizerStateChanged||gesture.state==UIGestureRecognizerStateEnded){
         CGPoint point=[gesture locationInView:root];
         CGFloat dx=point.x-self.dragStartPoint.x, dy=point.y-self.dragStartPoint.y;
@@ -386,50 +439,39 @@ static BOOL QBSubmitBlock(id manager,SEL sel,NSDictionary *target,void(^callback
         CGRect movement=[self movementBoundsInView:root];
         CGPoint origin=QBClampOrigin(CGPointMake(self.dragStartOrigin.x+dx,self.dragStartOrigin.y+dy),movement);
         if(self.dragMoved){
-            [self applyOrigin:origin inView:root];
+            [self applyOrigin:origin forPosition:position inView:root];
             [root layoutIfNeeded];
         }
-        if(gesture.state==UIGestureRecognizerStateEnded){
-            if(self.dragMoved&&root.window&&!CGRectIsEmpty(root.safeAreaLayoutGuide.layoutFrame)){
-                CGPoint fraction=QBPositionFraction(origin,movement);
-                if(movement.size.width<=0&&self.hasSavedPosition)fraction.x=self.positionFraction.x;
-                if(movement.size.height<=0&&self.hasSavedPosition)fraction.y=self.positionFraction.y;
-                self.positionFraction=fraction;
-                self.hasSavedPosition=YES;
-                [NSUserDefaults.standardUserDefaults setObject:@{@"x":@(fraction.x),@"y":@(fraction.y)} forKey:QBPlacementKey];
-            }
-            self.dragging=NO;
-            [self updatePlacement];
+        if(gesture.state!=UIGestureRecognizerStateEnded)return;
+        if(self.dragMoved&&root.window&&!CGRectIsEmpty(root.safeAreaLayoutGuide.layoutFrame)){
+            CGPoint fraction=QBPositionFraction(origin,movement);
+            if(movement.size.width<=0&&position.saved)fraction.x=position.fraction.x;
+            if(movement.size.height<=0&&position.saved)fraction.y=position.fraction.y;
+            position.fraction=fraction;
+            position.saved=YES;
+            [NSUserDefaults.standardUserDefaults setObject:@{@"x":@(fraction.x),@"y":@(fraction.y)} forKey:position.key];
         }
-    }else if(gesture.state==UIGestureRecognizerStateCancelled||gesture.state==UIGestureRecognizerStateFailed){
-        self.dragging=NO;
-        [self updatePlacement];
-    }
+    }else if(gesture.state!=UIGestureRecognizerStateCancelled&&gesture.state!=UIGestureRecognizerStateFailed)return;
+    self.dragging=NO;
+    self.draggedPosition=nil;
+    [self updatePlacement];
 }
 - (void)updatePlacement{
-    if(!self.feed.isViewLoaded||!self.buttonTop||self.dragging)return;
-    if(self.hasSavedPosition){
-        UIView *root=self.feed.view;
-        if(CGRectIsEmpty(root.safeAreaLayoutGuide.layoutFrame))return;
-        CGPoint origin=QBOriginForFraction(self.positionFraction,[self movementBoundsInView:root]);
-        CGRect safe=root.safeAreaLayoutGuide.layoutFrame;
-        if(fabs(self.buttonTop.constant-(origin.y-CGRectGetMinY(safe)))>0.25||
-           fabs(self.buttonTrailing.constant-(origin.x+QBButtonSize-CGRectGetMaxX(safe)))>0.25)[self applyOrigin:origin inView:root];
-        return;
-    }
-    if(self.busy)return;
-    UIView *root=self.feed.view;
+    UIView *root=self.feed.viewIfLoaded;
+    if(!root||!self.blockPosition||self.dragging)return;
     CGRect safe=root.safeAreaLayoutGuide.layoutFrame;
     if(CGRectIsEmpty(safe))return;
     CGRect movement=[self movementBoundsInView:root];
     CGRect avatar=QBFeedAvatarFrame(root);
-    CGPoint origin=CGRectIsNull(avatar)
+    CGPoint anchor=CGRectIsNull(avatar)
         ? QBClampOrigin(CGPointMake(CGRectGetMaxX(safe)-QBButtonSize-12,
                                     fmax(CGRectGetMinY(safe)+78,CGRectGetHeight(root.bounds)*0.21)),movement)
         : QBOriginAboveAvatar(avatar,QBButtonSize,QBVisibleAvatarGap(6,QBButtonSize,QBButtonFaceSize),movement);
-    CGFloat y=origin.y-CGRectGetMinY(safe);
-    CGFloat x=origin.x+QBButtonSize-CGRectGetMaxX(safe);
-    if(fabs(self.buttonTop.constant-y)>0.25||fabs(self.buttonTrailing.constant-x)>0.25)[self applyOrigin:origin inView:root];
+    CGPoint blockDefault=anchor, feedbackDefault=anchor;
+    if(self.feedbackPosition)QBDefaultButtonStack(anchor,QBButtonSize+4,movement,&blockDefault,&feedbackDefault);
+    QBOverlayPosition *block=self.blockPosition, *feedback=self.feedbackPosition;
+    [self applyOrigin:block.saved?QBOriginForFraction(block.fraction,movement):blockDefault forPosition:block inView:root];
+    if(feedback)[self applyOrigin:feedback.saved?QBOriginForFraction(feedback.fraction,movement):feedbackDefault forPosition:feedback inView:root];
 }
 - (void)requestConfirmation:(NSString *)handle completion:(void(^)(void))completion{
     UIViewController *p=QBPresenter(self.window);
@@ -449,11 +491,86 @@ static BOOL QBSubmitBlock(id manager,SEL sel,NSDictionary *target,void(^callback
     [p presentViewController:a animated:YES completion:nil];
 }
 
+// Route to the app's native action; never fabricate feedback or retry a write.
+- (void)watchFeedbackMenu:(NSHashTable<UIView *> *)before post:(NSString *)postID
+                     scene:(UIWindow *)window deadline:(CFTimeInterval)deadline{
+    if(!self.feedbackActive)return;
+    NSString *currentID=QBPostID(QBCurrentPost(self.feed,NO));
+    if(self.feed.viewIfLoaded.window!=window||!QBFeedbackPostMatches(postID,currentID)){
+        self.feedbackActive=NO;
+        return;
+    }
+    NSArray<UIView *> *menu=QBNewFeedbackMenuViews(window,before);
+    NSArray<NSString *> *labels=@[@"Not interested"];
+    UIView *action=QBFind(menu,labels,nil);
+    if(!action){
+        NSMutableOrderedSet<UIView *> *cells=[NSMutableOrderedSet orderedSet];
+        for(UIView *label in menu){
+            if(!QBLabelMatches(label,labels))continue;
+            for(UIView *v=label;v&&[menu containsObject:v];v=v.superview){
+                if([v isKindOfClass:UICollectionViewCell.class]){[cells addObject:v];break;}
+            }
+        }
+        if(cells.count==1)action=cells.firstObject;
+    }
+    if(action){
+        self.feedbackActive=NO;
+        if(QBActivate(action))return;
+        // Some native share actions are collection cells and invoke their
+        // delegate, rather than registering a UIControl target.
+        for(UIView *v=action;v&&QBViewHasFeedbackMenu(v);v=v.superview){
+            if(![v isKindOfClass:UICollectionViewCell.class])continue;
+            UICollectionViewCell *cell=(UICollectionViewCell *)v;
+            UIView *owner=cell.superview;
+            while(owner&&![owner isKindOfClass:UICollectionView.class])owner=owner.superview;
+            UICollectionView *list=(UICollectionView *)owner;
+            NSIndexPath *index=[list indexPathForCell:cell];
+            if(index&&[list cellForItemAtIndexPath:index]==cell&&[list.delegate respondsToSelector:@selector(collectionView:didSelectItemAtIndexPath:)]){
+                [list.delegate collectionView:list didSelectItemAtIndexPath:index];
+                return;
+            }
+            break;
+        }
+        UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,@"TikTok did not accept the shortcut. Use the open menu.");
+        return;
+    }
+    if(CACurrentMediaTime()>=deadline){
+        self.feedbackActive=NO;
+        // Leave the share menu intact if this post has no supported native action.
+        UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,@"Not interested is unavailable for this post.");
+        return;
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,80*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+        [self watchFeedbackMenu:before post:postID scene:window deadline:deadline];
+    });
+}
+- (void)tapFeedback:(__unused UIButton *)sender{
+    if(self.busy||self.feedbackActive||self.dragging||self.searchPlayback)return;
+    UIView *root=self.feed.viewIfLoaded;
+    UIWindow *window=root.window;
+    if(!window||!QBVisible(root)||self.feed.presentedViewController)return;
+    NSString *postID=[QBPostID(QBCurrentPost(self.feed,NO)) copy];
+    if(!postID.length){[self status:@"Could not identify the visible post. No feedback was sent."];return;}
+    NSMutableArray *feedViews=[NSMutableArray array];
+    QBViews(root,feedViews);
+    UIView *share=QBFind(feedViews,@[@"Share",@"Share post",@"Share video",@"Share this post",@"Share this video"],nil);
+    if(!share){[self status:@"TikTok’s Share control was not available. No feedback was sent."];return;}
+    NSHashTable<UIView *> *before=[NSHashTable weakObjectsHashTable];
+    for(UIView *v in QBWindowViews(window))[before addObject:v];
+    self.feedbackActive=YES;
+    if(!QBActivate(share)){
+        self.feedbackActive=NO;
+        [self status:@"TikTok’s Share control could not be opened. No feedback was sent."];
+        return;
+    }
+    [self watchFeedbackMenu:before post:postID scene:window deadline:CACurrentMediaTime()+1.5];
+}
+
 - (void)tap:(UIButton *)sender{
-    if(self.busy||self.dragging)return;
+    if(self.busy||self.feedbackActive||self.dragging)return;
     self.window=self.feed.view.window;
     if(!self.window||!QBVisible(self.feed.view))return;
-    id post=QBCurrentPost(self.feed);
+    id post=QBCurrentPost(self.feed,self.searchPlayback);
     NSDictionary *target=QBDirectTarget(QBAuthor(post));
     NSString *postID=QBPostID(post);
     if(!target||!postID.length){[self status:@"This post did not expose a verifiable account ID and username. No block was sent."];return;}
@@ -463,7 +580,7 @@ static BOOL QBSubmitBlock(id manager,SEL sel,NSDictionary *target,void(^callback
     self.confirmedHandle=target[@"handle"];self.profile=nil;
     NSInteger generation=self.generation;
     [self requestConfirmation:target[@"handle"] completion:^{
-        id current=QBCurrentPost(self.feed);
+        id current=QBCurrentPost(self.feed,self.searchPlayback);
         if(![postID isEqual:QBPostID(current)]||![target isEqual:QBDirectTarget(QBAuthor(current))]){
             [self finish:@"The visible post changed. No block was sent."];return;
         }
@@ -480,8 +597,8 @@ static BOOL QBSubmitBlock(id manager,SEL sel,NSDictionary *target,void(^callback
                     [self finish:message];return;
                 }
                 // Never advance a different post that appeared during the request.
-                id visible=QBCurrentPost(self.feed);
-                if([postID isEqual:QBPostID(visible)]&&[target isEqual:QBDirectTarget(QBAuthor(visible))]){
+                id visible=QBCurrentPost(self.feed,self.searchPlayback);
+                if(!self.searchPlayback&&[postID isEqual:QBPostID(visible)]&&[target isEqual:QBDirectTarget(QBAuthor(visible))]){
                     SEL next=NSSelectorFromString(@"scrollToNextVideo");NSMethodSignature *sig=[self.feed methodSignatureForSelector:next];
                     if(sig.numberOfArguments==2&&sig.methodReturnType[0]=='v')((void(*)(id,SEL))objc_msgSend)(self.feed,next);
                 }
@@ -498,21 +615,20 @@ static BOOL QBSubmitBlock(id manager,SEL sel,NSDictionary *target,void(^callback
 
 @end
 static char QBKey;
-static void QBInstall(UIViewController *vc){
-    if(!vc.isViewLoaded || !vc.view.window)return;
-    QBController *existing=objc_getAssociatedObject(vc,&QBKey);
-    if(existing){[vc.view bringSubviewToFront:existing.button];if(!existing.dragging)[existing restorePosition];[existing updatePlacement];return;}
-    QBController *c=[QBController new];c.feed=vc;c.window=vc.view.window;[c restorePosition];
-    UIButton *b=[UIButton buttonWithType:UIButtonTypeCustom];c.button=b;
+static QBOverlayPosition *QBMakeOverlay(QBController *c, UIView *root, BOOL feedback){
+    QBOverlayPosition *position=[QBOverlayPosition new];
+    UIButton *b=[UIButton buttonWithType:UIButtonTypeCustom];
+    position.button=b;
+    position.key=feedback?QBFeedbackPlacementKey:QBPlacementKey;
     b.translatesAutoresizingMaskIntoConstraints=NO;
     UIView *face=[UIView new];
     face.translatesAutoresizingMaskIntoConstraints=NO;
     face.userInteractionEnabled=NO;
     face.accessibilityElementsHidden=YES;
-    face.backgroundColor=[UIColor colorWithRed:0.92 green:0.025 blue:0.14 alpha:0.50];
+    face.backgroundColor=feedback?[UIColor colorWithWhite:0.26 alpha:0.50]:[UIColor colorWithRed:0.92 green:0.025 blue:0.14 alpha:0.50];
     face.layer.cornerRadius=QBButtonFaceSize/2.0;
     face.layer.borderWidth=1.0;
-    face.layer.borderColor=[UIColor colorWithRed:1 green:0.62 blue:0.66 alpha:0.48].CGColor;
+    face.layer.borderColor=(feedback?[UIColor colorWithWhite:0.85 alpha:0.48]:[UIColor colorWithRed:1 green:0.62 blue:0.66 alpha:0.48]).CGColor;
     [b insertSubview:face atIndex:0];
     [NSLayoutConstraint activateConstraints:@[
         [face.centerXAnchor constraintEqualToAnchor:b.centerXAnchor],
@@ -520,32 +636,106 @@ static void QBInstall(UIViewController *vc){
         [face.widthAnchor constraintEqualToConstant:QBButtonFaceSize],
         [face.heightAnchor constraintEqualToConstant:QBButtonFaceSize]
     ]];
-    [b setImage:QBBlockGlyph() forState:UIControlStateNormal];b.tintColor=UIColor.whiteColor;
+    UIImage *glyph=feedback?[UIImage systemImageNamed:@"xmark" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:12 weight:UIImageSymbolWeightSemibold]]:QBBlockGlyph();
+    [b setImage:glyph forState:UIControlStateNormal];b.tintColor=UIColor.whiteColor;
     [b sendSubviewToBack:face];
     b.contentHorizontalAlignment=UIControlContentHorizontalAlignmentCenter;
     b.contentVerticalAlignment=UIControlContentVerticalAlignmentCenter;
     b.adjustsImageWhenHighlighted=NO;
     b.adjustsImageWhenDisabled=NO;
-    b.accessibilityLabel=@"BlockTok: Block account";
-    b.accessibilityHint=@"Confirm a block. Touch and hold, then drag to move this button.";
-    b.accessibilityCustomActions=@[[[UIAccessibilityCustomAction alloc] initWithName:@"Reset button position" target:c selector:@selector(resetPosition:)]];
-    [b addTarget:c action:@selector(tap:) forControlEvents:UIControlEventTouchUpInside];
+    b.accessibilityLabel=feedback?@"BlockTok: Not interested":@"BlockTok: Block account";
+    b.accessibilityHint=feedback?@"Mark this post not interested. Touch and hold, then drag to move this button.":@"Confirm a block. Touch and hold, then drag to move this button.";
+    SEL reset=feedback?@selector(resetFeedbackPosition:):@selector(resetPosition:);
+    b.accessibilityCustomActions=@[[[UIAccessibilityCustomAction alloc] initWithName:@"Reset button position" target:c selector:reset]];
+    [b addTarget:c action:(feedback?@selector(tapFeedback:):@selector(tap:)) forControlEvents:UIControlEventTouchUpInside];
     UILongPressGestureRecognizer *drag=[[UILongPressGestureRecognizer alloc] initWithTarget:c action:@selector(moveButton:)];
     drag.minimumPressDuration=0.30;
     drag.allowableMovement=12;
     drag.cancelsTouchesInView=YES;
     [b addGestureRecognizer:drag];
-    [vc.view addSubview:b];
-    c.buttonTop=[b.topAnchor constraintEqualToAnchor:vc.view.safeAreaLayoutGuide.topAnchor constant:120];
-    c.buttonTrailing=[b.trailingAnchor constraintEqualToAnchor:vc.view.safeAreaLayoutGuide.trailingAnchor constant:-12];
-    [NSLayoutConstraint activateConstraints:@[c.buttonTrailing,c.buttonTop,[b.widthAnchor constraintEqualToConstant:QBButtonSize],[b.heightAnchor constraintEqualToConstant:QBButtonSize]]];
-    [c updatePlacement];
+    [root addSubview:b];
+    position.top=[b.topAnchor constraintEqualToAnchor:root.safeAreaLayoutGuide.topAnchor constant:(feedback?160:120)];
+    position.trailing=[b.trailingAnchor constraintEqualToAnchor:root.safeAreaLayoutGuide.trailingAnchor constant:-12];
+    [NSLayoutConstraint activateConstraints:@[position.trailing,position.top,[b.widthAnchor constraintEqualToConstant:QBButtonSize],[b.heightAnchor constraintEqualToConstant:QBButtonSize]]];
+    [c restorePosition:position];
+    return position;
+}
+static void QBInstall(UIViewController *vc, BOOL searchPlayback){
+    if(!vc.isViewLoaded||!vc.view.window)return;
+    QBController *existing=objc_getAssociatedObject(vc,&QBKey);
+    if(existing){
+        [vc.view bringSubviewToFront:existing.button];
+        if(existing.feedbackPosition)[vc.view bringSubviewToFront:existing.feedbackPosition.button];
+        if(!existing.dragging){
+            [existing restorePosition:existing.blockPosition];
+            [existing restorePosition:existing.feedbackPosition];
+        }
+        [existing updatePlacement];
+        return;
+    }
+    QBController *c=[QBController new];c.feed=vc;c.window=vc.view.window;c.searchPlayback=searchPlayback;
+    c.blockPosition=QBMakeOverlay(c,vc.view,NO);c.button=c.blockPosition.button;
+    if(searchPlayback)c.button.accessibilityIdentifier=@"BlockTok.search.block";
+    if(!searchPlayback)c.feedbackPosition=QBMakeOverlay(c,vc.view,YES);
     objc_setAssociatedObject(vc,&QBKey,c,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [c updatePlacement];
+}
+static BOOL QBIsClassNamed(id obj, NSArray<NSString *> *names){
+    for(Class c=[obj class];c;c=class_getSuperclass(c))if([names containsObject:NSStringFromClass(c)])return YES;
+    return NO;
+}
+static BOOL QBSearchContext(UIViewController *vc){
+    if(QBIsClassNamed(vc,@[@"AWEFeedCollectionViewForSearchController",@"TTKSearchMultiVideoDetailViewController",@"SearchMultiVideoDetailViewController"]))return YES;
+    NSArray<NSString *> *roots=@[@"AWESearchResultViewController",@"AWEGeneralSearchViewController",
+        @"TTKGeneralSearchViewController",@"AWESearchVideoViewController",@"AWESearchVideoListDataViewController",
+        @"AWESearchViewController"];
+    for(UIViewController *p=vc;p;p=p.parentViewController){
+        if(QBIsClassNamed(p,roots)||QBIsClassNamed(p.presentingViewController,roots))return YES;
+        for(UIViewController *stack in p.navigationController.viewControllers){
+            if(stack==p)break;
+            if(QBIsClassNamed(stack,roots))return YES;
+        }
+        for(NSString *key in @[@"enterFrom",@"previousPage",@"refer",@"source"]){
+            NSString *entry=QBNorm(QBString(p,key));
+            if([@[@"search_result",@"search_result_page",@"general_search",@"search_video",@"search_video_result",@"search_tab"] containsObject:entry])return YES;
+        }
+    }
+    return NO;
+}
+static void QBRefreshSearchOverlay(UIViewController *vc){
+    QBController *existing=objc_getAssociatedObject(vc,&QBKey);
+    UIView *root=vc.viewIfLoaded;
+    BOOL eligible=QBVisible(root)&&QBCenter(root,root.window)&&QBSearchContext(vc)&&
+        QBDirectTarget(QBAuthor(QBCurrentPost(vc,YES)))!=nil;
+    if(eligible){
+        // The first eligible visible owner wins; do not stack controls across
+        // parent/child playback controllers of the same screen.
+        for(UIView *p=root.superview;p&&eligible;p=p.superview){
+            for(UIView *s in p.subviews){
+                if(s!=root&&[s isKindOfClass:UIButton.class]&&QBVisible(s)&&
+                   [s.accessibilityIdentifier isEqualToString:@"BlockTok.search.block"]){eligible=NO;break;}
+            }
+        }
+    }
+    if(eligible&&!existing){
+        NSMutableArray *views=[NSMutableArray array];QBViews(root,views);
+        for(UIView *v in views)if([v.accessibilityIdentifier isEqualToString:@"BlockTok.search.block"]){eligible=NO;break;}
+        if(eligible){QBInstall(vc,YES);existing=objc_getAssociatedObject(vc,&QBKey);}
+    }
+    if(existing.searchPlayback){
+        existing.button.hidden=!eligible;
+        if(eligible)[existing updatePlacement];
+    }
 }
 static IMP QBOrig,QBLayoutOrig;
-static void QBLayout(UIViewController *self,SEL cmd){((void(*)(id,SEL))QBLayoutOrig)(self,cmd);QBController *c=objc_getAssociatedObject(self,&QBKey);if(c)[c updatePlacement];}
+static void QBLayout(UIViewController *self,SEL cmd){
+    ((void(*)(id,SEL))QBLayoutOrig)(self,cmd);
+    QBController *c=objc_getAssociatedObject(self,&QBKey);
+    if(c.searchPlayback)QBRefreshSearchOverlay(self);else if(c)[c updatePlacement];
+}
 static void QBViewDidAppear(UIViewController *self,SEL cmd,BOOL animated){
-    ((void(*)(id,SEL,BOOL))QBOrig)(self,cmd,animated);QBInstall(self);
+    ((void(*)(id,SEL,BOOL))QBOrig)(self,cmd,animated);
+    if(QBSearchContext(self))QBRefreshSearchOverlay(self);else QBInstall(self,NO);
 }
 static IMP QBCellConfigOrig,QBCellConfigureOrig,QBCellReuseOrig;
 static void QBCellConfig(id self,SEL cmd,id model){((void(*)(id,SEL,id))QBCellConfigOrig)(self,cmd,model);objc_setAssociatedObject(self,&QBCellModelKey,QBAuthor(model)?model:nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);}
@@ -559,6 +749,34 @@ static void QBHookCellMethod(Class cls,SEL sel,IMP hook,IMP *original,BOOL objec
     *original=method_getImplementation(m);
     if(!class_addMethod(cls,sel,hook,method_getTypeEncoding(m)))method_setImplementation(m,hook);
 }
+static void QBHookSearchPlayback(void){
+    NSArray *names=@[@"AWENewAwemeDetailTableViewController",@"AWEFeedCollectionViewForSearchController",
+        @"TTKSearchMultiVideoDetailViewController",@"SearchMultiVideoDetailViewController"];
+    SEL appear=@selector(viewDidAppear:),layout=@selector(viewDidLayoutSubviews);
+    NSMutableArray<void (^)(void)> *install=[NSMutableArray array];
+    // Capture all inherited implementations before installing any hooks.
+    for(NSString *name in names){
+        Class cls=NSClassFromString(name);
+        if(!cls||![cls isSubclassOfClass:UIViewController.class])continue;
+        Method am=class_getInstanceMethod(cls,appear),lm=class_getInstanceMethod(cls,layout);
+        if(!am||!lm)continue;
+        IMP a=method_getImplementation(am),l=method_getImplementation(lm);
+        const char *at=method_getTypeEncoding(am),*lt=method_getTypeEncoding(lm);
+        [install addObject:[^{
+            IMP newA=imp_implementationWithBlock(^(UIViewController *vc,BOOL animated){
+                ((void(*)(id,SEL,BOOL))a)(vc,appear,animated);
+                if(QBSearchContext(vc))QBRefreshSearchOverlay(vc);
+            });
+            IMP newL=imp_implementationWithBlock(^(UIViewController *vc){
+                ((void(*)(id,SEL))l)(vc,layout);
+                if(QBSearchContext(vc))QBRefreshSearchOverlay(vc);
+            });
+            class_replaceMethod(cls,appear,newA,at);
+            class_replaceMethod(cls,layout,newL,lt);
+        } copy]];
+    }
+    for(void (^block)(void) in install)block();
+}
 static void QBHook(void){
     Class cell=NSClassFromString(@"AWEFeedViewTemplateCell");
     if(cell){
@@ -566,6 +784,7 @@ static void QBHook(void){
         QBHookCellMethod(cell,NSSelectorFromString(@"configureWithModel:"),(IMP)QBCellConfigure,&QBCellConfigureOrig,YES);
         QBHookCellMethod(cell,@selector(prepareForReuse),(IMP)QBCellReuse,&QBCellReuseOrig,NO);
     }
+    QBHookSearchPlayback();
     Class cls=NSClassFromString(@"AWENewFeedTableViewController");
     if(!cls){NSLog(@"[BlockTok] Feed class missing; disabled");return;}
     SEL sel=@selector(viewDidAppear:);Method m=class_getInstanceMethod(cls,sel);if(!m)return;

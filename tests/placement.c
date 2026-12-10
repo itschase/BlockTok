@@ -39,6 +39,17 @@ int main(void) {
     CGPoint compact = QBOriginAboveAvatar(CGRectMake(274,310,45,45),36,gap,travel);
     near(compact.x+18,296.5);
     near(compact.y+18+13+6,310);
-    puts("24 BlockTok placement checks passed.");
+    CGPoint block, feedback;
+    QBDefaultButtonStack(compact,40,travel,&block,&feedback);
+    near(block.x,feedback.x);
+    near(feedback.y,compact.y);
+    near(feedback.y-block.y,40);
+    QBDefaultButtonStack(edge,40,travel,&block,&feedback);
+    near(feedback.y,737); near(block.y,697);
+    QBDefaultButtonStack(CGPointMake(130,65),40,travel,&block,&feedback);
+    near(block.y,65); near(feedback.y,105);
+    QBDefaultButtonStack(narrowPoint,40,narrow,&block,&feedback);
+    near(block.y,feedback.y);
+    puts("32 BlockTok placement checks passed.");
     return 0;
 }
