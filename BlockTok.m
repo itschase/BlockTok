@@ -126,37 +126,6 @@ static id QBCurrentPost(UIViewController *feed, BOOL search){
     }
     return QBResolveVisibleModels(models,QBModel(feed),search);
 }
-static BOOL QBLabelMatches(UIView *v,NSArray<NSString *> *labels){
-    NSMutableArray *names=[NSMutableArray array];
-    if(v.accessibilityLabel)[names addObject:v.accessibilityLabel];
-    if([v isKindOfClass:UIButton.class] && ((UIButton *)v).currentTitle)[names addObject:((UIButton *)v).currentTitle];
-    if([v isKindOfClass:UILabel.class] && ((UILabel *)v).text)[names addObject:((UILabel *)v).text];
-    for(NSString *n in names)for(NSString *label in labels)if([QBNorm(n) isEqual:QBNorm(label)])return YES;
-    return NO;
-}
-static UIView *QBFind(NSArray *views,NSArray<NSString *> *labels,UIView *exclude){
-    NSMutableArray *matches=[NSMutableArray array];
-    for(UIView *v in views){
-        if(v==exclude || (exclude && [v isDescendantOfView:exclude]))continue;
-        if(!QBLabelMatches(v,labels))continue;
-        UIView *candidate=v;
-        while(candidate && ![candidate isKindOfClass:UIControl.class] && !(candidate.accessibilityTraits & UIAccessibilityTraitButton))candidate=candidate.superview;
-        if(!candidate || !QBVisible(candidate) || !candidate.userInteractionEnabled || candidate==exclude || (exclude && [candidate isDescendantOfView:exclude]))continue;
-        if([candidate isKindOfClass:UIControl.class] && !((UIControl *)candidate).enabled)continue;
-        if(![matches containsObject:candidate])[matches addObject:candidate];
-    }
-    return matches.count==1?matches.firstObject:nil;
-}
-static BOOL QBActivate(UIView *v){
-    if(!v || !QBVisible(v))return NO;
-    if([v accessibilityActivate])return YES;
-    if([v isKindOfClass:UIControl.class]){
-        UIControl *c=(UIControl *)v;
-        if(c.allControlEvents & UIControlEventTouchUpInside){[c sendActionsForControlEvents:UIControlEventTouchUpInside];return YES;}
-        if(c.allControlEvents & UIControlEventPrimaryActionTriggered){[c sendActionsForControlEvents:UIControlEventPrimaryActionTriggered];return YES;}
-    }
-    return NO;
-}
 static void QBControllers(UIViewController *vc,NSMutableArray *out){
     if(!vc || [out containsObject:vc])return;
     [out addObject:vc];for(UIViewController *child in vc.childViewControllers)QBControllers(child,out);
@@ -187,148 +156,58 @@ static UIViewController *QBProfile(UIWindow *window,NSDictionary *identity,NSArr
         else if(![best.view isDescendantOfView:vc.view])return nil;
     }return best;
 }
-static BOOL QBNativeClassIn(id object, NSArray<NSString *> *names){
-    for(Class c=[object class];c;c=class_getSuperclass(c))
-        if([names containsObject:NSStringFromClass(c)])return YES;
-    return NO;
+static NSMapTable<id,NSString *> *QBFeedbackOwners;
+static BOOL QBFeedbackSignalInstalled=NO;
+static SEL QBFeedDislikeSelector(void){return NSSelectorFromString(@"longPressDislikeVideo:filterHashtagsError:");}
+static BOOL QBHasBooleanGetter(id owner,SEL sel){
+    NSMethodSignature *sig=[owner methodSignatureForSelector:sel];
+    return sig&&sig.numberOfArguments==2&&strcmp(sig.methodReturnType,@encode(BOOL))==0;
 }
-static NSMapTable<id,NSString *> *QBShareOwners;
-static NSMapTable<id,NSString *> *QBLongPressOwners;
-static BOOL QBHasVoidAction(id owner, SEL action, NSUInteger args){
-    NSMethodSignature *sig=[owner methodSignatureForSelector:action];
-    return sig&&sig.numberOfArguments==args&&strcmp(sig.methodReturnType,@encode(void))==0;
+static BOOL QBGetTrue(id owner, SEL sel){
+    return QBHasBooleanGetter(owner,sel)&&((BOOL(*)(id,SEL))objc_msgSend)(owner,sel);
 }
-static BOOL QBControlVisibleInFeed(UIView *control,UIView *root){
-    if(![control isKindOfClass:UIView.class]||!QBVisible(control)||![control isDescendantOfView:root]||
-       !control.userInteractionEnabled||control.window!=root.window)return NO;
-    if([control isKindOfClass:UIControl.class]&&!((UIControl *)control).enabled)return NO;
-    CGRect rect=[control convertRect:control.bounds toView:root];
-    if(!CGRectContainsPoint(root.bounds,CGPointMake(CGRectGetMidX(rect),CGRectGetMidY(rect))))return NO;
-    for(UIView *v=control.superview;v&&v!=root;v=v.superview){
-        CGRect boundsAtRoot=[v convertRect:v.bounds toView:root];
-        if(v.clipsToBounds&&!CGRectContainsPoint(boundsAtRoot,CGPointMake(CGRectGetMidX(rect),CGRectGetMidY(rect))))return NO;
-        if([v isKindOfClass:UICollectionViewCell.class]||[v isKindOfClass:UITableViewCell.class]){
-            if(!QBCenter(v,root))return NO;
-            break;
-        }
+static BOOL QBHasFeedDislike(id owner){
+    NSMethodSignature *sig=[owner methodSignatureForSelector:QBFeedDislikeSelector()];
+    return sig&&sig.numberOfArguments==4&&strcmp(sig.methodReturnType,@encode(void))==0&&
+        strcmp([sig getArgumentTypeAtIndex:2],@encode(BOOL))==0&&[sig getArgumentTypeAtIndex:3][0]=='@';
+}
+static id QBFeedbackOwner(id post){
+    NSString *postID=QBPostID(post);
+    if(!postID.length)return nil;
+    NSMutableArray *owners=[NSMutableArray array];
+    for(id owner in QBFeedbackOwners.keyEnumerator){
+        if(!QBFeedbackPostMatches(postID,[QBFeedbackOwners objectForKey:owner])||!QBHasFeedDislike(owner))continue;
+        id context=QBGet(owner,@"context");
+        id model=QBGet(owner,@"model")?:QBGet(context,@"model");
+        if(model&&!QBModelsMatch(model,post))continue;
+        SEL eligible=NSSelectorFromString(@"p_canFypShowDislike");
+        if(!QBGetTrue(owner,eligible))continue;
+        [owners addObject:owner];
+    }
+    return owners.count==1?owners.firstObject:nil;
+}
+static BOOL QBPostIsRegularVideo(id model){
+    Class cls=NSClassFromString(@"AWEAwemeModel");
+    if(!cls||![model isKindOfClass:cls]||!QBPostID(model).length||!QBAuthor(model))return NO;
+    for(NSString *k in @[@"isAd",@"isLive",@"isLiveRoom"]){
+        if(QBGetTrue(model,NSSelectorFromString(k)))return NO;
     }
     return YES;
 }
-typedef BOOL (^QBMenuOpener)(void);
-static QBMenuOpener QBShareOpener(UIView *root, NSString *postID, NSArray<UIView *> *views){
-    SEL show=NSSelectorFromString(@"showSharePanel");
-    NSMutableOrderedSet *owners=[NSMutableOrderedSet orderedSet];
-    for(id owner in QBShareOwners.keyEnumerator){
-        if(!QBFeedbackPostMatches(postID,[QBShareOwners objectForKey:owner])||
-           !QBHasVoidAction(owner,show,2))continue;
-        if(QBControlVisibleInFeed(QBGet(owner,@"shareButton"),root))[owners addObject:owner];
-    }
-    // UIKit's real configured target identifies a Share button even if the
-    // accessibility label is absent or currently shows the share count.
-    for(UIView *view in views){
-        if(![view isKindOfClass:UIControl.class]||!QBControlVisibleInFeed(view,root))continue;
-        UIControl *control=(UIControl *)view;
-        for(id owner in control.allTargets){
-            if(!QBNativeClassIn(owner,@[@"AWEPlayInteractionShareElement"])||
-               QBGet(owner,@"shareButton")!=control||!QBHasVoidAction(owner,show,2))continue;
-            NSString *ownerPost=[QBShareOwners objectForKey:owner]?:QBPostID(QBModel(QBGet(owner,@"viewModel")));
-            if(QBFeedbackPostMatches(postID,ownerPost))[owners addObject:owner];
-        }
-    }
-    if(owners.count!=1)return nil;
-    id owner=owners.firstObject;
-    return ^BOOL{
-        if(!QBHasVoidAction(owner,show,2)||!QBControlVisibleInFeed(QBGet(owner,@"shareButton"),root))return NO;
-        ((void(*)(id,SEL))objc_msgSend)(owner,show);
-        return YES;
-    };
-}
-static QBMenuOpener QBLongPressOpener(UIView *root,NSString *postID){
-    SEL show=NSSelectorFromString(@"showLongPressPanelWithPoint:extraLogParam:");
-    SEL allowed=NSSelectorFromString(@"shouldRecognizeLongPressPanel");
-    NSMutableArray *matches=[NSMutableArray array];
-    for(id owner in QBLongPressOwners.keyEnumerator){
-        if(!QBFeedbackPostMatches(postID,[QBLongPressOwners objectForKey:owner])||
-           !QBFeedbackPostMatches(postID,QBPostID(QBGet(owner,@"model"))))continue;
-        UIGestureRecognizer *g=QBGet(owner,@"longPressGesture");
-        if(![g isKindOfClass:UILongPressGestureRecognizer.class]||!g.enabled||
-           !QBControlVisibleInFeed(g.view,root)||!QBCenter(g.view,root))continue;
-        NSMethodSignature *sig=[owner methodSignatureForSelector:show],*cap=[owner methodSignatureForSelector:allowed];
-        if(!sig||!QBHasVoidAction(owner,show,4)||strcmp([sig getArgumentTypeAtIndex:2],@encode(CGPoint))||
-           [sig getArgumentTypeAtIndex:3][0]!='@'||!cap||cap.numberOfArguments!=2||
-           strcmp(cap.methodReturnType,@encode(BOOL))||!((BOOL(*)(id,SEL))objc_msgSend)(owner,allowed))continue;
-        [matches addObject:owner];
-    }
-    if(matches.count!=1)return nil;
-    id owner=matches.firstObject;
-    return ^BOOL{
-        if(!QBFeedbackPostMatches(postID,QBPostID(QBGet(owner,@"model"))))return NO;
-        UIGestureRecognizer *g=QBGet(owner,@"longPressGesture");
-        UIView *host=g.view;
-        if(!QBControlVisibleInFeed(host,root)||!QBCenter(host,root))return NO;
-        CGPoint point=CGPointMake(CGRectGetMidX(host.bounds),CGRectGetMidY(host.bounds));
-        ((void(*)(id,SEL,CGPoint,id))objc_msgSend)(owner,show,point,@{});
-        return YES;
-    };
-}
-static BOOL QBIsFeedbackRow(UIView *view){
-    return [view isKindOfClass:UITableViewCell.class]&&
-        QBNativeClassIn(view,@[@"TTKNSharePanelActionCell",@"TTKSharePanelActionV2Cell"]);
-}
-// TikTok 48.1.0 handles vertical Share actions via UITableViewDelegate.
-static BOOL QBSelectFeedbackRow(UITableViewCell *row, UIWindow *window){
-    if(!QBIsFeedbackRow(row)||row.window!=window||!QBVisible(row)||!row.userInteractionEnabled)return NO;
-    UIView *title=QBGet(row,@"titleLabel");
-    if(![title isKindOfClass:UILabel.class]||!QBVisible(title)||![title isDescendantOfView:row]||
-       !QBLabelMatches(title,@[@"Not interested"]))return NO;
-    SEL enabled=NSSelectorFromString(@"isItemEnabled");
-    NSMethodSignature *sig=[row methodSignatureForSelector:enabled];
-    if(!sig||sig.numberOfArguments!=2||strcmp(sig.methodReturnType,@encode(BOOL))!=0||
-       !((BOOL(*)(id,SEL))objc_msgSend)(row,enabled))return NO;
-    UIView *owner=row.superview;
-    while(owner&&![owner isKindOfClass:UITableView.class])owner=owner.superview;
-    UITableView *table=(UITableView *)owner;
-    NSIndexPath *index=[table indexPathForCell:row];
-    id<UITableViewDelegate> delegate=table.delegate;
-    if(!index||table.window!=window||!table.allowsSelection||
-       ![table.indexPathsForVisibleRows containsObject:index]||[table cellForRowAtIndexPath:index]!=row||
-       !QBNativeClassIn(delegate,@[@"TTKNSharePanelViewController",@"TTKNSharePanelV2ViewController",
-          @"TTKSharePanelVariableHeightStyleViewController"])||
-       ![delegate respondsToSelector:@selector(tableView:didSelectRowAtIndexPath:)])return NO;
-    [delegate tableView:table didSelectRowAtIndexPath:index];
+// This documented-in-binary Objective-C entry point is the same native
+// interaction manager called by the feed's Not interested action. It does
+// not require a Share sheet, a fabricated gesture, or a private HTTP call.
+static BOOL QBSubmitDirectFeedback(id model){
+    Class manager=NSClassFromString(@"AWEAwemeInteractionManager");
+    SEL action=NSSelectorFromString(@"dislikeAweme:withMethodType:enterFrom:enterMethod:completion:");
+    NSMethodSignature *sig=[manager methodSignatureForSelector:action];
+    if(!QBPostIsRegularVideo(model)||!manager||!sig||sig.numberOfArguments!=7||
+       strcmp(sig.methodReturnType,@encode(void))||[sig getArgumentTypeAtIndex:2][0]!='@'||
+       strcmp([sig getArgumentTypeAtIndex:3],@encode(NSUInteger))||
+       [sig getArgumentTypeAtIndex:4][0]!='@'||[sig getArgumentTypeAtIndex:5][0]!='@'||
+       strcmp([sig getArgumentTypeAtIndex:6],"@?"))return NO;
+    ((void(*)(id,SEL,id,NSUInteger,id,id,id))objc_msgSend)(manager,action,model,2,@"homepage_hot",@"long_press",nil);
     return YES;
-}
-static BOOL QBViewHasFeedbackMenu(UIView *v){
-    NSArray<NSString *> *classes=@[@"TTKNShareBasePanelViewController",@"TTKNSharePanelV2ViewController",@"TTKNSharePanelViewController",
-        @"SharePanelViewController",@"TTKSharePanelVariableHeightStyleViewController",
-        @"LongPressPanelViewController",@"LongPressPanelBottomMenuView",
-        @"TTKNSharePanelActionCell",@"TTKSharePanelActionV2Cell"];
-    for(UIResponder *r=v;r;r=r.nextResponder){
-        for(Class c=[r class];c;c=class_getSuperclass(c)){
-            if([classes containsObject:NSStringFromClass(c)])return YES;
-            if(c==UIViewController.class||c==UIView.class)break;
-        }
-        if([r isKindOfClass:UIWindow.class])break;
-    }
-    return NO;
-}
-static NSArray<UIWindow *> *QBFeedbackSceneWindows(UIWindow *window){
-    if(!window)return @[];
-    NSMutableArray<UIWindow *> *windows=[NSMutableArray arrayWithObject:window];
-    for(UIWindow *candidate in window.windowScene.windows){
-        if(candidate!=window&&candidate.windowScene==window.windowScene&&!candidate.hidden&&candidate.alpha>0.05)
-            [windows addObject:candidate];
-    }
-    return windows;
-}
-static NSArray<UIView *> *QBNewFeedbackMenuViews(UIWindow *window, NSHashTable<UIView *> *before){
-    NSMutableArray<UIView *> *out=[NSMutableArray array];
-    for(UIWindow *candidate in QBFeedbackSceneWindows(window)){
-        for(UIView *v in QBWindowViews(candidate)){
-            if(![before containsObject:v]&&QBViewHasFeedbackMenu(v))[out addObject:v];
-        }
-    }
-    return out;
 }
 static UIViewController *QBPresenter(UIWindow *w){
     UIViewController *p=w.rootViewController;
@@ -457,6 +336,8 @@ static BOOL QBSubmitBlock(id manager,SEL sel,NSDictionary *target,void(^callback
 @implementation QBOverlayPosition
 @end
 
+@class QBController;
+static __weak QBController *QBPendingFeedback;
 @interface QBController:NSObject
 @property(nonatomic,weak) UIViewController *feed;
 @property(nonatomic,weak) UIWindow *window;
@@ -474,6 +355,9 @@ static BOOL QBSubmitBlock(id manager,SEL sel,NSDictionary *target,void(^callback
 @property(nonatomic) NSInteger generation;
 @property(nonatomic) BOOL busy;
 @property(nonatomic) BOOL feedbackActive;
+@property(nonatomic) NSInteger feedbackTicket;
+@property(nonatomic,copy) NSString *feedbackPostID;
+- (void)nativeFeedbackObserved:(NSString *)postID;
 @property(nonatomic) BOOL searchPlayback;
 @property(nonatomic) BOOL dragging;
 @property(nonatomic) BOOL dragMoved;
@@ -655,103 +539,73 @@ static BOOL QBSubmitBlock(id manager,SEL sel,NSDictionary *target,void(^callback
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,2200*NSEC_PER_MSEC),dispatch_get_main_queue(),^{[notice removeFromSuperview];});
 }
 
-// Route to the app's native action; never fabricate feedback or retry a write.
-- (void)watchFeedbackMenu:(NSHashTable<UIView *> *)before post:(NSString *)postID
-                     scene:(UIWindow *)window deadline:(CFTimeInterval)deadline{
-    if(!self.feedbackActive)return;
-    NSString *currentID=QBPostID(QBCurrentPost(self.feed,NO));
-    if(self.feed.viewIfLoaded.window!=window||!QBFeedbackPostMatches(postID,currentID)){
+- (void)nativeFeedbackObserved:(NSString *)postID{
+    if(!self.feedbackActive||!QBFeedbackPostMatches(self.feedbackPostID,postID))return;
+    // The native notification may already have removed the video. If the
+    // same post is still visible after UIKit processes it, advance once.
+    NSString *original=[self.feedbackPostID copy];
+    NSInteger ticket=self.feedbackTicket;
+    self.feedbackPostID=nil;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+        if(!self.feedbackActive||self.feedbackTicket!=ticket)return;
         self.feedbackActive=NO;
-        return;
-    }
-    NSArray<UIView *> *menu=QBNewFeedbackMenuViews(window,before);
-    NSArray<NSString *> *labels=@[@"Not interested"];
-    NSMutableOrderedSet<UITableViewCell *> *tableRows=[NSMutableOrderedSet orderedSet];
-    NSMutableOrderedSet<UIView *> *collectionCells=[NSMutableOrderedSet orderedSet];
-    for(UIView *label in menu){
-        if(QBIsFeedbackRow(label)){
-            UIView *title=QBGet(label,@"titleLabel");
-            if([title isKindOfClass:UILabel.class]&&QBLabelMatches(title,labels))
-                [tableRows addObject:(UITableViewCell *)label];
+        if(QBPendingFeedback==self)QBPendingFeedback=nil;
+        UIViewController *feed=self.feed;
+        UIView *root=feed.viewIfLoaded;
+        if(!QBVisible(root)||root.window!=self.window||feed.presentedViewController||
+           !QBFeedbackPostMatches(original,QBPostID(QBCurrentPost(feed,NO))))return;
+        id list=QBGet(feed,@"tableView");
+        if([list isKindOfClass:UIScrollView.class]){
+            UIScrollView *scroll=list;
+            if(scroll.tracking||scroll.dragging||scroll.decelerating)return;
+            CALayer *shown=scroll.layer.presentationLayer;
+            if(shown&&!CGPointEqualToPoint(shown.bounds.origin,scroll.layer.bounds.origin))return;
         }
-        if(!QBLabelMatches(label,labels))continue;
-        for(UIView *v=label;v&&[menu containsObject:v];v=v.superview){
-            if(QBIsFeedbackRow(v)){[tableRows addObject:(UITableViewCell *)v];break;}
-            if([v isKindOfClass:UICollectionViewCell.class]){[collectionCells addObject:v];break;}
-        }
-    }
-    UITableViewCell *row=tableRows.count==1?tableRows.firstObject:nil;
-    if(row&&row.window.windowScene==window.windowScene&&collectionCells.count==0&&QBSelectFeedbackRow(row,row.window)){
-        self.feedbackActive=NO;
-        return;
-    }
-    // Never try another activation path for a disabled or ambiguous native row.
-    UIView *action=nil;
-    if(!tableRows.count&&collectionCells.count<=1){
-        action=QBFind(menu,labels,nil);
-        if(!action&&collectionCells.count==1)action=collectionCells.firstObject;
-    }
-    if(action){
-        self.feedbackActive=NO;
-        if(QBActivate(action))return;
-        // Some native share actions are collection cells and invoke their
-        // delegate, rather than registering a UIControl target.
-        for(UIView *v=action;v&&QBViewHasFeedbackMenu(v);v=v.superview){
-            if(![v isKindOfClass:UICollectionViewCell.class])continue;
-            UICollectionViewCell *cell=(UICollectionViewCell *)v;
-            UIView *owner=cell.superview;
-            while(owner&&![owner isKindOfClass:UICollectionView.class])owner=owner.superview;
-            UICollectionView *list=(UICollectionView *)owner;
-            NSIndexPath *index=[list indexPathForCell:cell];
-            if(index&&[list cellForItemAtIndexPath:index]==cell&&[list.delegate respondsToSelector:@selector(collectionView:didSelectItemAtIndexPath:)]){
-                [list.delegate collectionView:list didSelectItemAtIndexPath:index];
-                return;
-            }
-            break;
-        }
-        [self feedbackNotice:@"Could not select Not interested. Use the open menu."];
-        return;
-    }
-    if(CACurrentMediaTime()>=deadline){
-        self.feedbackActive=NO;
-        // Leave the share menu intact if this post has no supported native action.
-        [self feedbackNotice:@"Could not find Not interested in the menu that opened."];
-        return;
-    }
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,80*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-        [self watchFeedbackMenu:before post:postID scene:window deadline:deadline];
+        SEL next=NSSelectorFromString(@"scrollToNextVideo");
+        NSMethodSignature *signature=[feed methodSignatureForSelector:next];
+        if(signature&&signature.numberOfArguments==2&&signature.methodReturnType[0]=='v')
+            ((void(*)(id,SEL))objc_msgSend)(feed,next);
     });
 }
 - (void)tapFeedback:(__unused UIButton *)sender{
-    if(self.busy||self.feedbackActive||self.dragging||self.searchPlayback)return;
+    if(self.busy||self.feedbackActive||QBPendingFeedback.feedbackActive||self.dragging||self.searchPlayback)return;
     UIView *root=self.feed.viewIfLoaded;
     UIWindow *window=root.window;
-    if(!window||!QBVisible(root)||self.feed.presentedViewController)return;
-    NSString *postID=[QBPostID(QBCurrentPost(self.feed,NO)) copy];
-    if(!postID.length){[self feedbackNotice:@"Could not identify the visible post. No feedback was sent."];return;}
-    NSMutableArray *feedViews=[NSMutableArray array];
-    QBViews(root,feedViews);
-    // The feed's own hold menu is the primary feedback surface. Some builds or
-    // post types show different actions in the Share sheet.
-    QBMenuOpener open=QBLongPressOpener(root,postID);
-    if(!open)open=QBShareOpener(root,postID,feedViews);
-    if(!open){
-        UIView *share=QBFind(feedViews,@[@"Share",@"Share post",@"Share video",@"Share this post",@"Share this video"],nil);
-        if(QBControlVisibleInFeed(share,root))open=^BOOL{return QBActivate(share);};
-    }
-    if(!open){[self feedbackNotice:@"Could not find the feedback menu for this post."];return;}
-    NSHashTable<UIView *> *before=[NSHashTable weakObjectsHashTable];
-    for(UIWindow *candidate in QBFeedbackSceneWindows(window)){
-        for(UIView *v in QBWindowViews(candidate))[before addObject:v];
-    }
-    if(!QBFeedbackPostMatches(postID,QBPostID(QBCurrentPost(self.feed,NO))))return;
-    self.feedbackActive=YES;
-    if(!open()){
-        self.feedbackActive=NO;
-        [self feedbackNotice:@"Could not open TikTok feedback for this post."];
+    if(!QBVisible(root)||!window||self.feed.presentedViewController)return;
+    id post=QBCurrentPost(self.feed,NO);
+    NSString *postID=[QBPostID(post) copy];
+    if(!postID.length||!QBFeedbackSignalInstalled){
+        [self feedbackNotice:@"Could not verify native feedback for this post."];
         return;
     }
-    [self watchFeedbackMenu:before post:postID scene:window deadline:CACurrentMediaTime()+1.5];
+    id owner=QBFeedbackOwner(post);
+    if(!owner&&!QBPostIsRegularVideo(post)){
+        [self feedbackNotice:@"No supported native feedback action for this post."];
+        return;
+    }
+    if(!QBFeedbackPostMatches(postID,QBPostID(QBCurrentPost(self.feed,NO))))return;
+    self.window=window;
+    self.feedbackActive=YES;
+    self.feedbackPostID=postID;
+    QBPendingFeedback=self;
+    NSInteger ticket=++self.feedbackTicket;
+    BOOL started=NO;
+    if(owner&&QBHasFeedDislike(owner)){
+        ((void(*)(id,SEL,BOOL,id))objc_msgSend)(owner,QBFeedDislikeSelector(),NO,nil);
+        started=YES;
+    }else started=QBSubmitDirectFeedback(post);
+    if(!started){
+        self.feedbackPostID=nil;self.feedbackActive=NO;QBPendingFeedback=nil;
+        [self feedbackNotice:@"Native feedback could not be sent."];
+        return;
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,18*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+        if(!self.feedbackActive||self.feedbackTicket!=ticket||!self.feedbackPostID.length)return;
+        self.feedbackActive=NO;self.feedbackPostID=nil;
+        if(QBPendingFeedback==self)QBPendingFeedback=nil;
+        if(QBFeedbackPostMatches(postID,QBPostID(QBCurrentPost(self.feed,NO))))
+            [self feedbackNotice:@"TikTok did not confirm the feedback."];
+    });
 }
 
 - (void)tap:(UIButton *)sender{
@@ -965,7 +819,7 @@ static void QBHookSearchPlayback(void){
     }
     for(void (^block)(void) in install)block();
 }
-static void QBHookFeedbackMenuOwner(NSString *className,NSMapTable<id,NSString *> *owners){
+static void QBHookFeedbackOwner(NSString *className,NSMapTable<id,NSString *> *owners){
     Class cls=NSClassFromString(className);
     SEL sel=NSSelectorFromString(@"updateWithModel:");
     Method m=cls?class_getInstanceMethod(cls,sel):NULL;
@@ -983,11 +837,29 @@ static void QBHookFeedbackMenuOwner(NSString *className,NSMapTable<id,NSString *
     });
     class_replaceMethod(cls,sel,hook,types);
 }
+static void QBObserveNativeFeedback(void){
+    Class manager=NSClassFromString(@"AWEAwemeInteractionManager");
+    SEL sel=NSSelectorFromString(@"postDislikeNotificationWithAweme:");
+    Method m=manager?class_getClassMethod(manager,sel):NULL;
+    if(!m)return;
+    const char *types=method_getTypeEncoding(m);
+    NSMethodSignature *sig=[NSMethodSignature signatureWithObjCTypes:types];
+    if(!sig||sig.numberOfArguments!=3||sig.methodReturnType[0]!='v'||[sig getArgumentTypeAtIndex:2][0]!='@')return;
+    IMP original=method_getImplementation(m);
+    IMP hook=imp_implementationWithBlock(^(id cls,id model){
+        NSString *postID=[QBPostID(model) copy];
+        ((void(*)(id,SEL,id))original)(cls,sel,model);
+        if(postID.length)dispatch_async(dispatch_get_main_queue(),^{
+            [QBPendingFeedback nativeFeedbackObserved:postID];
+        });
+    });
+    class_replaceMethod(object_getClass(manager),sel,hook,types);
+    QBFeedbackSignalInstalled=YES;
+}
 static void QBHook(void){
-    QBShareOwners=[NSMapTable weakToStrongObjectsMapTable];
-    QBLongPressOwners=[NSMapTable weakToStrongObjectsMapTable];
-    QBHookFeedbackMenuOwner(@"AWEPlayInteractionShareElement",QBShareOwners);
-    QBHookFeedbackMenuOwner(@"TTKFeedInteractionLongPressGestureManager",QBLongPressOwners);
+    QBFeedbackOwners=[NSMapTable weakToStrongObjectsMapTable];
+    QBHookFeedbackOwner(@"TTKFeedInteractionLongPressPanelManager",QBFeedbackOwners);
+    QBObserveNativeFeedback();
     Class cell=NSClassFromString(@"AWEFeedViewTemplateCell");
     if(cell){
         QBHookCellMethod(cell,NSSelectorFromString(@"configWithModel:"),(IMP)QBCellConfig,&QBCellConfigOrig,YES);
