@@ -33,9 +33,10 @@ The macOS build runs the same identity and reply checks used by the tweak agains
 - Test a rapid double tap, scrolling during a tap, navigating away, changing accounts, losing network connectivity, and a post without a resolvable author.
 - Test original IPA before injection, then launch and sign in after injection.
 
-## 1.1.0 candidate: feedback and search
+## Feed feedback and search
 
 - On For You, find a normal post whose native Share menu offers Not interested. The gray x should start under the red Block button on a fresh layout. Tap the x once. TikTok should show its usual feedback result from one tap. BlockTok does not ask for confirmation or change Blocked accounts. Test the vertical native Share panel as well as any other variant your build shows.
+- On 1.1.1, try a post whose Share button has no readable label. The shortcut should use the current post native Share or hold menu without guessing a button from its position.
 - Try a post whose native menu does not have Not interested. No substitute feedback, block, or report should be submitted. If TikTok opens its Share menu, dismiss it normally.
 - Drag each button separately, verify the other does not move, then reopen TikTok. Reset each separately with VoiceOver. Use the same Apple Account and bundle ID as an existing sideloaded installation, replacing the previous injection.
 - Tap a video in search results to enter full-screen playback. Only the red button should appear there. Check the username once and confirm against a test account. Swipe to a different result before a second test, and compare the confirmation to that result. Verify the target in Blocked accounts. Nothing should appear over the search grid, search box, or non-video results.

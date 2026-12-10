@@ -192,6 +192,85 @@ static BOOL QBNativeClassIn(id object, NSArray<NSString *> *names){
         if([names containsObject:NSStringFromClass(c)])return YES;
     return NO;
 }
+static NSMapTable<id,NSString *> *QBShareOwners;
+static NSMapTable<id,NSString *> *QBLongPressOwners;
+static BOOL QBHasVoidAction(id owner, SEL action, NSUInteger args){
+    NSMethodSignature *sig=[owner methodSignatureForSelector:action];
+    return sig&&sig.numberOfArguments==args&&strcmp(sig.methodReturnType,@encode(void))==0;
+}
+static BOOL QBControlVisibleInFeed(UIView *control,UIView *root){
+    if(![control isKindOfClass:UIView.class]||!QBVisible(control)||![control isDescendantOfView:root]||
+       !control.userInteractionEnabled||control.window!=root.window)return NO;
+    if([control isKindOfClass:UIControl.class]&&!((UIControl *)control).enabled)return NO;
+    CGRect rect=[control convertRect:control.bounds toView:root];
+    if(!CGRectContainsPoint(root.bounds,CGPointMake(CGRectGetMidX(rect),CGRectGetMidY(rect))))return NO;
+    for(UIView *v=control.superview;v&&v!=root;v=v.superview){
+        CGRect boundsAtRoot=[v convertRect:v.bounds toView:root];
+        if(v.clipsToBounds&&!CGRectContainsPoint(boundsAtRoot,CGPointMake(CGRectGetMidX(rect),CGRectGetMidY(rect))))return NO;
+        if([v isKindOfClass:UICollectionViewCell.class]||[v isKindOfClass:UITableViewCell.class]){
+            if(!QBCenter(v,root))return NO;
+            break;
+        }
+    }
+    return YES;
+}
+typedef BOOL (^QBMenuOpener)(void);
+static QBMenuOpener QBShareOpener(UIView *root, NSString *postID, NSArray<UIView *> *views){
+    SEL show=NSSelectorFromString(@"showSharePanel");
+    NSMutableOrderedSet *owners=[NSMutableOrderedSet orderedSet];
+    for(id owner in QBShareOwners.keyEnumerator){
+        if(!QBFeedbackPostMatches(postID,[QBShareOwners objectForKey:owner])||
+           !QBHasVoidAction(owner,show,2))continue;
+        if(QBControlVisibleInFeed(QBGet(owner,@"shareButton"),root))[owners addObject:owner];
+    }
+    // UIKit's real configured target identifies a Share button even if the
+    // accessibility label is absent or currently shows the share count.
+    for(UIView *view in views){
+        if(![view isKindOfClass:UIControl.class]||!QBControlVisibleInFeed(view,root))continue;
+        UIControl *control=(UIControl *)view;
+        for(id owner in control.allTargets){
+            if(!QBNativeClassIn(owner,@[@"AWEPlayInteractionShareElement"])||
+               QBGet(owner,@"shareButton")!=control||!QBHasVoidAction(owner,show,2))continue;
+            NSString *ownerPost=[QBShareOwners objectForKey:owner]?:QBPostID(QBModel(QBGet(owner,@"viewModel")));
+            if(QBFeedbackPostMatches(postID,ownerPost))[owners addObject:owner];
+        }
+    }
+    if(owners.count!=1)return nil;
+    id owner=owners.firstObject;
+    return ^BOOL{
+        if(!QBHasVoidAction(owner,show,2)||!QBControlVisibleInFeed(QBGet(owner,@"shareButton"),root))return NO;
+        ((void(*)(id,SEL))objc_msgSend)(owner,show);
+        return YES;
+    };
+}
+static QBMenuOpener QBLongPressOpener(UIView *root,NSString *postID){
+    SEL show=NSSelectorFromString(@"showLongPressPanelWithPoint:extraLogParam:");
+    SEL allowed=NSSelectorFromString(@"shouldRecognizeLongPressPanel");
+    NSMutableArray *matches=[NSMutableArray array];
+    for(id owner in QBLongPressOwners.keyEnumerator){
+        if(!QBFeedbackPostMatches(postID,[QBLongPressOwners objectForKey:owner])||
+           !QBFeedbackPostMatches(postID,QBPostID(QBGet(owner,@"model"))))continue;
+        UIGestureRecognizer *g=QBGet(owner,@"longPressGesture");
+        if(![g isKindOfClass:UILongPressGestureRecognizer.class]||!g.enabled||
+           !QBControlVisibleInFeed(g.view,root)||!QBCenter(g.view,root))continue;
+        NSMethodSignature *sig=[owner methodSignatureForSelector:show],*cap=[owner methodSignatureForSelector:allowed];
+        if(!sig||!QBHasVoidAction(owner,show,4)||strcmp([sig getArgumentTypeAtIndex:2],@encode(CGPoint))||
+           [sig getArgumentTypeAtIndex:3][0]!='@'||!cap||cap.numberOfArguments!=2||
+           strcmp(cap.methodReturnType,@encode(BOOL))||!((BOOL(*)(id,SEL))objc_msgSend)(owner,allowed))continue;
+        [matches addObject:owner];
+    }
+    if(matches.count!=1)return nil;
+    id owner=matches.firstObject;
+    return ^BOOL{
+        if(!QBFeedbackPostMatches(postID,QBPostID(QBGet(owner,@"model"))))return NO;
+        UIGestureRecognizer *g=QBGet(owner,@"longPressGesture");
+        UIView *host=g.view;
+        if(!QBControlVisibleInFeed(host,root)||!QBCenter(host,root))return NO;
+        CGPoint point=CGPointMake(CGRectGetMidX(host.bounds),CGRectGetMidY(host.bounds));
+        ((void(*)(id,SEL,CGPoint,id))objc_msgSend)(owner,show,point,@{});
+        return YES;
+    };
+}
 static BOOL QBIsFeedbackRow(UIView *view){
     return [view isKindOfClass:UITableViewCell.class]&&
         QBNativeClassIn(view,@[@"TTKNSharePanelActionCell",@"TTKSharePanelActionV2Cell"]);
@@ -635,14 +714,20 @@ static BOOL QBSubmitBlock(id manager,SEL sel,NSDictionary *target,void(^callback
     if(!postID.length){[self feedbackNotice:@"Could not identify the visible post. No feedback was sent."];return;}
     NSMutableArray *feedViews=[NSMutableArray array];
     QBViews(root,feedViews);
-    UIView *share=QBFind(feedViews,@[@"Share",@"Share post",@"Share video",@"Share this post",@"Share this video"],nil);
-    if(!share){[self feedbackNotice:@"TikTok’s Share control was not available. No feedback was sent."];return;}
+    QBMenuOpener open=QBShareOpener(root,postID,feedViews);
+    if(!open){
+        UIView *share=QBFind(feedViews,@[@"Share",@"Share post",@"Share video",@"Share this post",@"Share this video"],nil);
+        if(QBControlVisibleInFeed(share,root))open=^BOOL{return QBActivate(share);};
+    }
+    if(!open)open=QBLongPressOpener(root,postID);
+    if(!open){[self feedbackNotice:@"No supported feedback menu for this post."];return;}
     NSHashTable<UIView *> *before=[NSHashTable weakObjectsHashTable];
     for(UIView *v in QBWindowViews(window))[before addObject:v];
+    if(!QBFeedbackPostMatches(postID,QBPostID(QBCurrentPost(self.feed,NO))))return;
     self.feedbackActive=YES;
-    if(!QBActivate(share)){
+    if(!open()){
         self.feedbackActive=NO;
-        [self feedbackNotice:@"TikTok’s Share control could not be opened. No feedback was sent."];
+        [self feedbackNotice:@"Could not open TikTok feedback for this post."];
         return;
     }
     [self watchFeedbackMenu:before post:postID scene:window deadline:CACurrentMediaTime()+1.5];
@@ -859,7 +944,29 @@ static void QBHookSearchPlayback(void){
     }
     for(void (^block)(void) in install)block();
 }
+static void QBHookFeedbackMenuOwner(NSString *className,NSMapTable<id,NSString *> *owners){
+    Class cls=NSClassFromString(className);
+    SEL sel=NSSelectorFromString(@"updateWithModel:");
+    Method m=cls?class_getInstanceMethod(cls,sel):NULL;
+    if(!m)return;
+    const char *types=method_getTypeEncoding(m);
+    NSMethodSignature *sig=[NSMethodSignature signatureWithObjCTypes:types];
+    if(!sig||sig.numberOfArguments!=3||sig.methodReturnType[0]!='v'||[sig getArgumentTypeAtIndex:2][0]!='@')return;
+    IMP original=method_getImplementation(m);
+    IMP hook=imp_implementationWithBlock(^(id owner,id model){
+        ((void(*)(id,SEL,id))original)(owner,sel,model);
+        NSString *postID=[QBPostID(model) copy];
+        if(NSThread.isMainThread){
+            if(postID.length)[owners setObject:postID forKey:owner];else [owners removeObjectForKey:owner];
+        }
+    });
+    class_replaceMethod(cls,sel,hook,types);
+}
 static void QBHook(void){
+    QBShareOwners=[NSMapTable weakToStrongObjectsMapTable];
+    QBLongPressOwners=[NSMapTable weakToStrongObjectsMapTable];
+    QBHookFeedbackMenuOwner(@"AWEPlayInteractionShareElement",QBShareOwners);
+    QBHookFeedbackMenuOwner(@"TTKFeedInteractionLongPressGestureManager",QBLongPressOwners);
     Class cell=NSClassFromString(@"AWEFeedViewTemplateCell");
     if(cell){
         QBHookCellMethod(cell,NSSelectorFromString(@"configWithModel:"),(IMP)QBCellConfig,&QBCellConfigOrig,YES);
