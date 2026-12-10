@@ -52,6 +52,19 @@ Click **Start**, follow the device prompts, and open the sideloaded TikTok copy.
 
 To check or undo a block: **Settings and privacy → Privacy → Blocked accounts**.
 
+### New in 1.1.0
+
+The download above is still 1.0.0. These controls are in the 1.1.0 test build.
+
+| Control | What it does |
+| --- | --- |
+| **Gray × · Not interested** | Tap once on **For You** to use TikTok’s own **Not interested** action when it’s available for that post. No BlockTok confirmation and no account block. |
+| **Red Block button in search** | Open a video from search results. In supported full-screen playback, tap Block, check the username, then confirm. The button doesn’t appear on the search grid. |
+
+The semi-transparent **×** starts below the red button. **Hold and drag either button** to move it on its own. Each remembers where you left it after reopening TikTok.
+
+If the × can’t select the action, use **Not interested** in TikTok’s Share menu if it’s available. Some posts don’t offer it.
+
 ## Troubleshooting
 
 <details>
