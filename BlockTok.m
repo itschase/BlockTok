@@ -405,8 +405,23 @@ static BOOL QBSubmitBlock(id manager,SEL sel,NSDictionary *target,void(^callback
     position.fraction=CGPointMake(horizontal,vertical);
     position.saved=YES;
 }
+- (void)rememberPosition:(QBOverlayPosition *)position origin:(CGPoint)origin movement:(CGRect)movement{
+    CGPoint fraction=QBPositionFraction(origin,movement);
+    if(movement.size.width<=0&&position.saved)fraction.x=position.fraction.x;
+    if(movement.size.height<=0&&position.saved)fraction.y=position.fraction.y;
+    position.fraction=fraction;
+    position.saved=YES;
+    [NSUserDefaults.standardUserDefaults setObject:@{@"x":@(fraction.x),@"y":@(fraction.y)} forKey:position.key];
+}
+- (void)keepFeedbackInPlace{
+    QBOverlayPosition *feedback=self.feedbackPosition;
+    UIView *root=self.feed.viewIfLoaded;
+    if(!feedback||feedback.saved||!root.window||CGRectIsEmpty(root.safeAreaLayoutGuide.layoutFrame))return;
+    [self rememberPosition:feedback origin:feedback.button.frame.origin movement:[self movementBoundsInView:root]];
+}
 - (BOOL)resetOverlay:(QBOverlayPosition *)position{
     if(!position||self.busy||self.feedbackActive||self.dragging)return NO;
+    if(position==self.blockPosition&&position.saved)[self keepFeedbackInPlace];
     [NSUserDefaults.standardUserDefaults removeObjectForKey:position.key];
     position.saved=NO;
     [self updatePlacement];
@@ -444,12 +459,8 @@ static BOOL QBSubmitBlock(id manager,SEL sel,NSDictionary *target,void(^callback
         }
         if(gesture.state!=UIGestureRecognizerStateEnded)return;
         if(self.dragMoved&&root.window&&!CGRectIsEmpty(root.safeAreaLayoutGuide.layoutFrame)){
-            CGPoint fraction=QBPositionFraction(origin,movement);
-            if(movement.size.width<=0&&position.saved)fraction.x=position.fraction.x;
-            if(movement.size.height<=0&&position.saved)fraction.y=position.fraction.y;
-            position.fraction=fraction;
-            position.saved=YES;
-            [NSUserDefaults.standardUserDefaults setObject:@{@"x":@(fraction.x),@"y":@(fraction.y)} forKey:position.key];
+            if(position==self.blockPosition)[self keepFeedbackInPlace];
+            [self rememberPosition:position origin:origin movement:movement];
         }
     }else if(gesture.state!=UIGestureRecognizerStateCancelled&&gesture.state!=UIGestureRecognizerStateFailed)return;
     self.dragging=NO;
@@ -470,7 +481,9 @@ static BOOL QBSubmitBlock(id manager,SEL sel,NSDictionary *target,void(^callback
     CGPoint blockDefault=anchor, feedbackDefault=anchor;
     if(self.feedbackPosition)QBDefaultButtonStack(anchor,QBButtonSize+4,movement,&blockDefault,&feedbackDefault);
     QBOverlayPosition *block=self.blockPosition, *feedback=self.feedbackPosition;
-    [self applyOrigin:block.saved?QBOriginForFraction(block.fraction,movement):blockDefault forPosition:block inView:root];
+    CGPoint blockOrigin=block.saved?QBOriginForFraction(block.fraction,movement):blockDefault;
+    if(feedback&&block.saved)feedbackDefault=QBDefaultBelowSavedButton(blockOrigin,QBButtonSize+4,movement);
+    [self applyOrigin:blockOrigin forPosition:block inView:root];
     if(feedback)[self applyOrigin:feedback.saved?QBOriginForFraction(feedback.fraction,movement):feedbackDefault forPosition:feedback inView:root];
 }
 - (void)requestConfirmation:(NSString *)handle completion:(void(^)(void))completion{

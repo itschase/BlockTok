@@ -50,6 +50,10 @@ int main(void) {
     near(block.y,65); near(feedback.y,105);
     QBDefaultButtonStack(narrowPoint,40,narrow,&block,&feedback);
     near(block.y,feedback.y);
-    puts("32 BlockTok placement checks passed.");
+    CGPoint underSaved=QBDefaultBelowSavedButton(CGPointMake(330,170),40,travel);
+    near(underSaved.x,330); near(underSaved.y,210);
+    CGPoint aboveBottom=QBDefaultBelowSavedButton(CGPointMake(330,732),40,travel);
+    near(aboveBottom.x,330); near(aboveBottom.y,692);
+    puts("36 BlockTok placement checks passed.");
     return 0;
 }
