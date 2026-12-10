@@ -187,6 +187,38 @@ static UIViewController *QBProfile(UIWindow *window,NSDictionary *identity,NSArr
         else if(![best.view isDescendantOfView:vc.view])return nil;
     }return best;
 }
+static BOOL QBNativeClassIn(id object, NSArray<NSString *> *names){
+    for(Class c=[object class];c;c=class_getSuperclass(c))
+        if([names containsObject:NSStringFromClass(c)])return YES;
+    return NO;
+}
+static BOOL QBIsFeedbackRow(UIView *view){
+    return [view isKindOfClass:UITableViewCell.class]&&
+        QBNativeClassIn(view,@[@"TTKNSharePanelActionCell",@"TTKSharePanelActionV2Cell"]);
+}
+// TikTok 48.1.0 handles vertical Share actions via UITableViewDelegate.
+static BOOL QBSelectFeedbackRow(UITableViewCell *row, UIWindow *window){
+    if(!QBIsFeedbackRow(row)||row.window!=window||!QBVisible(row)||!row.userInteractionEnabled)return NO;
+    UIView *title=QBGet(row,@"titleLabel");
+    if(![title isKindOfClass:UILabel.class]||!QBVisible(title)||![title isDescendantOfView:row]||
+       !QBLabelMatches(title,@[@"Not interested"]))return NO;
+    SEL enabled=NSSelectorFromString(@"isItemEnabled");
+    NSMethodSignature *sig=[row methodSignatureForSelector:enabled];
+    if(!sig||sig.numberOfArguments!=2||strcmp(sig.methodReturnType,@encode(BOOL))!=0||
+       !((BOOL(*)(id,SEL))objc_msgSend)(row,enabled))return NO;
+    UIView *owner=row.superview;
+    while(owner&&![owner isKindOfClass:UITableView.class])owner=owner.superview;
+    UITableView *table=(UITableView *)owner;
+    NSIndexPath *index=[table indexPathForCell:row];
+    id<UITableViewDelegate> delegate=table.delegate;
+    if(!index||table.window!=window||!table.allowsSelection||
+       ![table.indexPathsForVisibleRows containsObject:index]||[table cellForRowAtIndexPath:index]!=row||
+       !QBNativeClassIn(delegate,@[@"TTKNSharePanelViewController",@"TTKNSharePanelV2ViewController",
+          @"TTKSharePanelVariableHeightStyleViewController"])||
+       ![delegate respondsToSelector:@selector(tableView:didSelectRowAtIndexPath:)])return NO;
+    [delegate tableView:table didSelectRowAtIndexPath:index];
+    return YES;
+}
 static BOOL QBViewHasFeedbackMenu(UIView *v){
     NSArray<NSString *> *classes=@[@"TTKNSharePanelV2ViewController",@"TTKNSharePanelViewController",
         @"SharePanelViewController",@"TTKSharePanelVariableHeightStyleViewController",
@@ -504,6 +536,35 @@ static BOOL QBSubmitBlock(id manager,SEL sel,NSDictionary *target,void(^callback
     [p presentViewController:a animated:YES completion:nil];
 }
 
+- (void)feedbackNotice:(NSString *)message{
+    NSLog(@"[BlockTok] %@",message);
+    UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,message);
+    UIWindow *w=self.feed.viewIfLoaded.window;
+    if(!w)return;
+    UILabel *notice=[UILabel new];
+    notice.translatesAutoresizingMaskIntoConstraints=NO;
+    notice.text=message;
+    notice.textColor=UIColor.whiteColor;
+    notice.backgroundColor=[UIColor colorWithWhite:0.13 alpha:0.95];
+    notice.font=[UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+    notice.adjustsFontForContentSizeCategory=YES;
+    notice.textAlignment=NSTextAlignmentCenter;
+    notice.numberOfLines=0;
+    notice.layer.cornerRadius=10.0;
+    notice.clipsToBounds=YES;
+    notice.userInteractionEnabled=NO;
+    notice.isAccessibilityElement=NO;
+    [w addSubview:notice];
+    UILayoutGuide *safe=w.safeAreaLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [notice.topAnchor constraintEqualToAnchor:safe.topAnchor constant:10],
+        [notice.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:18],
+        [notice.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-18],
+        [notice.heightAnchor constraintGreaterThanOrEqualToConstant:38]
+    ]];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,2200*NSEC_PER_MSEC),dispatch_get_main_queue(),^{[notice removeFromSuperview];});
+}
+
 // Route to the app's native action; never fabricate feedback or retry a write.
 - (void)watchFeedbackMenu:(NSHashTable<UIView *> *)before post:(NSString *)postID
                      scene:(UIWindow *)window deadline:(CFTimeInterval)deadline{
@@ -515,16 +576,24 @@ static BOOL QBSubmitBlock(id manager,SEL sel,NSDictionary *target,void(^callback
     }
     NSArray<UIView *> *menu=QBNewFeedbackMenuViews(window,before);
     NSArray<NSString *> *labels=@[@"Not interested"];
-    UIView *action=QBFind(menu,labels,nil);
-    if(!action){
-        NSMutableOrderedSet<UIView *> *cells=[NSMutableOrderedSet orderedSet];
-        for(UIView *label in menu){
-            if(!QBLabelMatches(label,labels))continue;
-            for(UIView *v=label;v&&[menu containsObject:v];v=v.superview){
-                if([v isKindOfClass:UICollectionViewCell.class]){[cells addObject:v];break;}
-            }
+    NSMutableOrderedSet<UITableViewCell *> *tableRows=[NSMutableOrderedSet orderedSet];
+    NSMutableOrderedSet<UIView *> *collectionCells=[NSMutableOrderedSet orderedSet];
+    for(UIView *label in menu){
+        if(!QBLabelMatches(label,labels))continue;
+        for(UIView *v=label;v&&[menu containsObject:v];v=v.superview){
+            if(QBIsFeedbackRow(v)){[tableRows addObject:(UITableViewCell *)v];break;}
+            if([v isKindOfClass:UICollectionViewCell.class]){[collectionCells addObject:v];break;}
         }
-        if(cells.count==1)action=cells.firstObject;
+    }
+    if(tableRows.count==1&&collectionCells.count==0&&QBSelectFeedbackRow(tableRows.firstObject,window)){
+        self.feedbackActive=NO;
+        return;
+    }
+    // Never try another activation path for a disabled or ambiguous native row.
+    UIView *action=nil;
+    if(!tableRows.count&&collectionCells.count<=1){
+        action=QBFind(menu,labels,nil);
+        if(!action&&collectionCells.count==1)action=collectionCells.firstObject;
     }
     if(action){
         self.feedbackActive=NO;
@@ -544,13 +613,13 @@ static BOOL QBSubmitBlock(id manager,SEL sel,NSDictionary *target,void(^callback
             }
             break;
         }
-        UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,@"TikTok did not accept the shortcut. Use the open menu.");
+        [self feedbackNotice:@"Could not select Not interested. Use the open menu."];
         return;
     }
     if(CACurrentMediaTime()>=deadline){
         self.feedbackActive=NO;
         // Leave the share menu intact if this post has no supported native action.
-        UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,@"Not interested is unavailable for this post.");
+        [self feedbackNotice:@"Not interested is unavailable for this post."];
         return;
     }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,80*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
@@ -563,17 +632,17 @@ static BOOL QBSubmitBlock(id manager,SEL sel,NSDictionary *target,void(^callback
     UIWindow *window=root.window;
     if(!window||!QBVisible(root)||self.feed.presentedViewController)return;
     NSString *postID=[QBPostID(QBCurrentPost(self.feed,NO)) copy];
-    if(!postID.length){[self status:@"Could not identify the visible post. No feedback was sent."];return;}
+    if(!postID.length){[self feedbackNotice:@"Could not identify the visible post. No feedback was sent."];return;}
     NSMutableArray *feedViews=[NSMutableArray array];
     QBViews(root,feedViews);
     UIView *share=QBFind(feedViews,@[@"Share",@"Share post",@"Share video",@"Share this post",@"Share this video"],nil);
-    if(!share){[self status:@"TikTok’s Share control was not available. No feedback was sent."];return;}
+    if(!share){[self feedbackNotice:@"TikTok’s Share control was not available. No feedback was sent."];return;}
     NSHashTable<UIView *> *before=[NSHashTable weakObjectsHashTable];
     for(UIView *v in QBWindowViews(window))[before addObject:v];
     self.feedbackActive=YES;
     if(!QBActivate(share)){
         self.feedbackActive=NO;
-        [self status:@"TikTok’s Share control could not be opened. No feedback was sent."];
+        [self feedbackNotice:@"TikTok’s Share control could not be opened. No feedback was sent."];
         return;
     }
     [self watchFeedbackMenu:before post:postID scene:window deadline:CACurrentMediaTime()+1.5];
