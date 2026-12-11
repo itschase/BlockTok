@@ -85,3 +85,7 @@ No device test is recorded as passing until someone actually completes it.
 3. Scroll rapidly, then tap only after the next item settles. Confirm BlockTok does not block a different author than the one in the marked snapshot. Check that followed creators remain protected from automatic blocks.
 4. In LIVE, let an interruption occur naturally. Note what you saw, return to For You, and copy diagnostics. Check for the block callback, app activity, presenter or window changes, and whether LIVE checks continued. The preview does not suppress dialogs or redirect links.
 5. Disable Deep diagnostics and confirm the orange control disappears. **Clear session diagnostics** removes both the recent timeline and the retained marked misses. No report leaves the device unless you share it.
+
+### Native feedback and pop-up trace
+
+With **Deep diagnostics** on, try TikTok’s built-in **Not interested** on For You, separately from the gray ×. Where the native action is offered, repeat in LIVE using the menu you normally use. Copy the timeline after each attempt. Look for the playback action, native handler, notification or pager removal, and the subsequent room/post state. A screen change by itself is not confirmation. The preview observes LIVE feedback but does not add a LIVE feedback shortcut or submit any extra feedback. Verify that keyboard input and unrelated app activity are not included.

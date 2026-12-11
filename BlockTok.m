@@ -1511,7 +1511,7 @@ static __weak QBController *QBActiveSearchPlayback;
             UIDevice.currentDevice.systemVersion,QBLiveDeviceModel(),QBConfirmBlock()?@"On":@"Off",
             !QBVerifiedDramaBuild()?@"Unsupported":([NSUserDefaults.standardUserDefaults boolForKey:QBDramaDisabledKey]?@"Off":(QBDramaConsentAccount.length?@"On":(QBDramaDefaultConsumed?@"Paused":@"On by default"))),
             !QBShopSupported()?@"Unsupported":(QBShopPaused?@"Paused":(QBShopConsentAccount.length?@"On":@"Off or not yet verified")),shopStatus,(unsigned long)QBLiveShopConfirmedStreak,QBLiveLastCheck,QBLastSearchDramaCheck,history];
-        report=[report stringByAppendingFormat:@"\n\nDeep diagnostics: %@ (can include post IDs and creator account IDs; no URLs or payloads)\nMarked misses and interruptions (%lu earlier omitted)\n%@",
+        report=[report stringByAppendingFormat:@"\n\nDeep diagnostics: %@ | Native action timeline v2 (can include post IDs and creator account IDs; no URLs or payloads)\nMarked misses and interruptions (%lu earlier omitted)\n%@",
             QBDeepDiagnostics()?@"On":@"Off",(unsigned long)QBEarlierIncidents,
             QBIncidentTrace.count?[QBIncidentTrace componentsJoinedByString:@"\n"]:@"None recorded."];
         [UIPasteboard.generalPasteboard setItems:@[@{@"public.utf8-plain-text":report}]
@@ -2900,6 +2900,58 @@ static void QBHookFeedbackOwner(NSString *className,NSMapTable<id,NSString *> *o
     });
     class_replaceMethod(cls,sel,hook,types);
 }
+static QBController *QBDiagPlayback(UIWindow *window) {
+    for(id candidate in @[(id)QBActiveLiveHost?:NSNull.null,(id)QBActiveSearchPlayback?:NSNull.null,(id)QBActiveFeed?:NSNull.null]){
+        if(candidate==NSNull.null)continue;
+        QBController *control=candidate;
+        UIView *root=control.feed.viewIfLoaded;
+        if(root.window&&(!window||root.window==window)&&QBVisible(root)&&QBCenter(root,root.window))return control;
+    }
+    return nil;
+}
+static NSString *QBDiagSurface(QBController *control) {
+    if(!control)return @"surface unverified";
+    return control.liveHostPlayback?@"LIVE":(control.searchPlayback?@"Search":@"For You");
+}
+static NSDictionary *QBDiagPlaybackState(QBController *control) {
+    if(!control)return @{};
+    UIViewController *vc=control.feed;
+    NSString *identity=nil;
+    if(control.liveHostPlayback)identity=QBCurrentLiveHost(vc)[@"room"];
+    else identity=QBPostID(QBCurrentPost(vc,control.searchPlayback));
+    UIViewController *presenter=QBPresenter(vc.viewIfLoaded.window);
+    return @{@"surface":QBDiagSurface(control),@"id":identity?:@"",
+        @"presenter":QBDiagClass(presenter),@"state":@(UIApplication.sharedApplication.applicationState)};
+}
+static NSString *QBDiagTransition(NSDictionary *before,NSDictionary *after) {
+    if(![after[@"state"] isEqual:@(UIApplicationStateActive)]||![after[@"surface"] length])
+        return @"playback no longer observable";
+    if(![before[@"surface"] isEqual:after[@"surface"]])return @"playback surface changed";
+    if(![before[@"id"] length]||![after[@"id"] length])return @"post or room identity unverified";
+    return [before[@"id"] isEqual:after[@"id"]]?@"same post or room":@"post or room changed";
+}
+static NSUInteger QBInteractionSequence,QBFeedbackSequence;
+static void QBTraceFeedbackStage(NSString *stage, id model, BOOL sampleOutcome, BOOL liveHint) {
+    if(!NSThread.isMainThread||!QBDeepDiagnostics())return;
+    QBController *control=QBDiagPlayback(nil);
+    NSDictionary *before=sampleOutcome?QBDiagPlaybackState(control):nil;
+    NSUInteger ticket=sampleOutcome?++QBFeedbackSequence:0;
+    NSString *scope=liveHint?@"LIVE":QBDiagSurface(control);
+    NSString *post=QBDecimalID(QBPostID(model));
+    NSString *label=ticket?[NSString stringWithFormat:@"#%lu ",(unsigned long)ticket]:@"";
+    QBIncident(@"Native feedback",[NSString stringWithFormat:@"%@%@ | %@ | origin=%@%@",
+        label,scope,stage,QBPendingFeedback.feedbackActive?@"BlockTok gray button":@"native app or unverified caller",
+        post?[NSString stringWithFormat:@" | post=%@",post]:@""],nil);
+    if(!sampleOutcome||!control)return;
+    for(NSNumber *delay in @[@0.45,@2.0]){
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(delay.doubleValue*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+            if(!QBDeepDiagnostics())return;
+            NSDictionary *after=QBDiagPlaybackState(QBDiagPlayback(nil));
+            QBTraceEvent(@"Native feedback",[NSString stringWithFormat:@"#%lu after %.2fs: %@; presenter=%@. Navigation alone is not confirmation.",
+                (unsigned long)ticket,delay.doubleValue,QBDiagTransition(before,after),after[@"presenter"]?:@"none"],nil);
+        });
+    }
+}
 static void QBObserveNativeFeedback(void){
     Class manager=NSClassFromString(@"AWEAwemeInteractionManager");
     SEL sel=NSSelectorFromString(@"postDislikeNotificationWithAweme:");
@@ -2913,6 +2965,10 @@ static void QBObserveNativeFeedback(void){
         NSString *postID=[QBPostID(model) copy];
         ((void(*)(id,SEL,id))original)(cls,sel,model);
         if(postID.length)dispatch_async(dispatch_get_main_queue(),^{
+            if(QBDeepDiagnostics())QBIncident(@"Native feedback",
+                [NSString stringWithFormat:@"AWEAwemeInteractionManager.postDislikeNotificationWithAweme: | post=%@ | origin=%@",
+                QBDecimalID(postID)?:@"unverified",
+                [QBPendingFeedback.feedbackPostID isEqual:postID]?@"BlockTok gray button":@"TikTok or another caller"],nil);
             [QBPendingFeedback nativeFeedbackObserved:postID];
         });
     });
@@ -2920,13 +2976,7 @@ static void QBObserveNativeFeedback(void){
     QBFeedbackSignalInstalled=YES;
 }
 static NSString *QBInterruptionSnapshot(void) {
-    QBController *control=nil;
-    for(id candidate in @[(id)QBActiveLiveHost?:NSNull.null,(id)QBActiveSearchPlayback?:NSNull.null,(id)QBActiveFeed?:NSNull.null]){
-        if(candidate==NSNull.null)continue;
-        QBController *item=candidate;
-        UIView *root=item.feed.viewIfLoaded;
-        if(root.window&&QBCenter(root,root.window)){control=item;break;}
-    }
+    QBController *control=QBDiagPlayback(nil);
     if(!control)return @"No visible playback surface.";
     UIView *root=control.feed.viewIfLoaded;
     UIWindow *window=root.window;
@@ -2989,11 +3039,156 @@ static void QBUpdateInterruptionMonitor(void) {
     }];
     [NSRunLoop.mainRunLoop addTimer:QBInterruptionTimer forMode:NSDefaultRunLoopMode];
 }
+// These are observational hooks. The original implementation gets the original arguments once.
+static void QBObserveFeedbackSelectors(void) {
+    Class interaction=NSClassFromString(@"AWEAwemeInteractionManager");
+    SEL dislike=NSSelectorFromString(@"dislikeAweme:withMethodType:enterFrom:enterMethod:completion:");
+    Method dm=interaction?class_getClassMethod(interaction,dislike):NULL;
+    NSMethodSignature *ds=dm?[NSMethodSignature signatureWithObjCTypes:method_getTypeEncoding(dm)]:nil;
+    if(ds.numberOfArguments==7&&ds.methodReturnType[0]=='v'&&[ds getArgumentTypeAtIndex:2][0]=='@'&&
+       !strcmp([ds getArgumentTypeAtIndex:3],@encode(NSUInteger))&&
+       [ds getArgumentTypeAtIndex:4][0]=='@'&&[ds getArgumentTypeAtIndex:5][0]=='@'&&
+       !strcmp([ds getArgumentTypeAtIndex:6],"@?")){
+        IMP orig=method_getImplementation(dm);
+        IMP observe=imp_implementationWithBlock(^(id owner,id model,NSUInteger type,id from,id method,id completion){
+            QBTraceFeedbackStage(@"AWEAwemeInteractionManager.dislikeAweme called",model,YES,NO);
+            ((void(*)(id,SEL,id,NSUInteger,id,id,id))orig)(owner,dislike,model,type,from,method,completion);
+        });
+        class_replaceMethod(object_getClass(interaction),dislike,observe,method_getTypeEncoding(dm));
+    }
+    Class panel=NSClassFromString(@"TTKFeedInteractionLongPressPanelManager");
+    SEL panelAction=QBFeedDislikeSelector();
+    Method pm=panel?class_getInstanceMethod(panel,panelAction):NULL;
+    NSMethodSignature *ps=pm?[NSMethodSignature signatureWithObjCTypes:method_getTypeEncoding(pm)]:nil;
+    if(ps.numberOfArguments==4&&ps.methodReturnType[0]=='v'&&
+       !strcmp([ps getArgumentTypeAtIndex:2],@encode(BOOL))&&[ps getArgumentTypeAtIndex:3][0]=='@'){
+        IMP orig=method_getImplementation(pm);
+        IMP observe=imp_implementationWithBlock(^(id owner,BOOL filter,id error){
+            QBTraceFeedbackStage(@"TTKFeedInteractionLongPressPanelManager.longPressDislikeVideo called",nil,YES,NO);
+            ((void(*)(id,SEL,BOOL,id))orig)(owner,panelAction,filter,error);
+        });
+        class_replaceMethod(panel,panelAction,observe,method_getTypeEncoding(pm));
+    }
+    // Known iOS 48.1.0 LIVE selectors from the existing runtime inventory.
+    const NSArray *stages=@[
+        @[@"IESLiveMTLongPressFragment",@"trackLongPressDislikeClick",@NO],
+        @[@"IESLiveMTLongPressManager",@"dislikeAction",@YES],
+        @[@"IESLiveRoomSlideViewModel",@"clickDislikeActionInRoom:",@YES],
+        @[@"IESLiveRoomSlideViewModel",@"clickDislikeActionInSharePanel:",@YES],
+        @[@"IESLiveRoomSlideViewController",@"dislikeService:didDeleteIndexPath:",@NO],
+        @[@"IESLiveMTDislikeApi",@"dislikeRoomWithEnterFrom:enterMethod:completion:",@NO]
+    ];
+    for(NSArray *row in stages){
+        Class cls=NSClassFromString(row[0]);SEL sel=NSSelectorFromString(row[1]);
+        Method method=cls?class_getInstanceMethod(cls,sel):NULL;
+        NSMethodSignature *sig=method?[NSMethodSignature signatureWithObjCTypes:method_getTypeEncoding(method)]:nil;
+        if(!sig||sig.methodReturnType[0]!='v')continue;
+        NSString *stage=[NSString stringWithFormat:@"%@.%@ called",row[0],row[1]];
+        BOOL sample=[row[2] boolValue];IMP original=method_getImplementation(method),observe=NULL;
+        if(sig.numberOfArguments==2)
+            observe=imp_implementationWithBlock(^(id owner){
+                QBTraceFeedbackStage(stage,nil,sample,YES);
+                ((void(*)(id,SEL))original)(owner,sel);
+            });
+        else if(sig.numberOfArguments==3&&[sig getArgumentTypeAtIndex:2][0]=='@')
+            observe=imp_implementationWithBlock(^(id owner,id value){
+                QBTraceFeedbackStage(stage,nil,sample,YES);
+                ((void(*)(id,SEL,id))original)(owner,sel,value);
+            });
+        else if(sig.numberOfArguments==4&&[sig getArgumentTypeAtIndex:2][0]=='@'&&[sig getArgumentTypeAtIndex:3][0]=='@')
+            observe=imp_implementationWithBlock(^(id owner,id service,id index){
+                QBTraceFeedbackStage(stage,nil,sample,YES);
+                ((void(*)(id,SEL,id,id))original)(owner,sel,service,index);
+            });
+        else if(sig.numberOfArguments==5&&[sig getArgumentTypeAtIndex:2][0]=='@'&&
+                [sig getArgumentTypeAtIndex:3][0]=='@'&&!strcmp([sig getArgumentTypeAtIndex:4],"@?"))
+            observe=imp_implementationWithBlock(^(id owner,id from,id enterMethod,id completion){
+                QBTraceFeedbackStage(stage,nil,sample,YES);
+                ((void(*)(id,SEL,id,id,id))original)(owner,sel,from,enterMethod,completion);
+            });
+        if(observe)class_replaceMethod(cls,sel,observe,method_getTypeEncoding(method));
+    }
+}
+static BOOL QBDiagEditableView(UIView *view) {
+    for(UIView *v=view;v;v=v.superview)
+        if([v conformsToProtocol:@protocol(UITextInput)]||[v isKindOfClass:UISearchBar.class])return YES;
+    return NO;
+}
+static void QBObservePlaybackActions(void) {
+    SEL send=@selector(sendAction:to:from:forEvent:);
+    Method am=class_getInstanceMethod(UIApplication.class,send);
+    if(am){
+        IMP orig=method_getImplementation(am);
+        IMP observer=imp_implementationWithBlock(^BOOL(UIApplication *app,SEL action,id target,id sender,UIEvent *event){
+            if(NSThread.isMainThread&&QBDeepDiagnostics()&&[sender isKindOfClass:UIControl.class]&&
+               (!event||event.type==UIEventTypeTouches)){
+                UIView *view=sender;
+                QBController *control=view.window?QBDiagPlayback(view.window):nil;
+                if(control&&!QBDiagEditableView(view)){
+                    NSString *selector=action?NSStringFromSelector(action):@"none";
+                    NSString *presenter=QBDiagClass(QBPresenter(view.window));
+                    QBTraceEvent(@"Playback action",[NSString stringWithFormat:@"%@ | %@ -> %@.%@ | presenter=%@",
+                        QBDiagSurface(control),QBDiagClass(view),QBDiagClass(target),selector,presenter],nil);
+                }
+            }
+            return ((BOOL(*)(id,SEL,SEL,id,id,id))orig)(app,send,action,target,sender,event);
+        });
+        class_replaceMethod(UIApplication.class,send,observer,method_getTypeEncoding(am));
+    }
+    SEL sendEvent=@selector(sendEvent:);
+    Method em=class_getInstanceMethod(UIWindow.class,sendEvent);
+    if(em){
+        IMP orig=method_getImplementation(em);
+        IMP observer=imp_implementationWithBlock(^(UIWindow *window,UIEvent *event){
+            if(NSThread.isMainThread&&QBDeepDiagnostics()&&event.type==UIEventTypeTouches){
+                NSSet<UITouch *> *touches=[event touchesForWindow:window];
+                UITouch *touch=touches.count==1?touches.anyObject:nil;
+                UIView *view=touch.view;
+                QBController *control=touch.phase==UITouchPhaseEnded&&view?QBDiagPlayback(window):nil;
+                if(control&&!QBDiagEditableView(view)){
+                    NSMutableArray *parents=[NSMutableArray array];
+                    for(UIView *v=view;v&&v!=window&&parents.count<5;v=v.superview)[parents addObject:QBDiagClass(v)];
+                    NSUInteger ticket=++QBInteractionSequence;
+                    NSDictionary *before=QBDiagPlaybackState(control);
+                    QBTraceEvent(@"Playback touch",[NSString stringWithFormat:@"#%lu %@ touch ended | %@",
+                        (unsigned long)ticket,QBDiagSurface(control),[parents componentsJoinedByString:@">"]],nil);
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,550*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+                        if(!QBDeepDiagnostics()||ticket!=QBInteractionSequence)return;
+                        NSDictionary *after=QBDiagPlaybackState(QBDiagPlayback(nil));
+                        NSString *transition=QBDiagTransition(before,after);
+                        if([transition isEqual:@"same post or room"]&&[before[@"presenter"] isEqual:after[@"presenter"]])return;
+                        QBTraceEvent(@"Playback after touch",[NSString stringWithFormat:@"#%lu %@; presenter %@ -> %@",
+                            (unsigned long)ticket,transition,before[@"presenter"],after[@"presenter"]?:@"none"],nil);
+                    });
+                }
+            }
+            ((void(*)(id,SEL,id))orig)(window,sendEvent,event);
+        });
+        class_replaceMethod(UIWindow.class,sendEvent,observer,method_getTypeEncoding(em));
+    }
+    SEL present=@selector(presentViewController:animated:completion:);
+    Method vm=class_getInstanceMethod(UIViewController.class,present);
+    if(vm){
+        IMP orig=method_getImplementation(vm);
+        IMP observer=imp_implementationWithBlock(^(UIViewController *source,UIViewController *popup,BOOL animated,id completion){
+            if(NSThread.isMainThread&&QBDeepDiagnostics()&&source.viewIfLoaded.window){
+                QBController *control=QBDiagPlayback(source.viewIfLoaded.window);
+                if(control)QBIncident(@"Presentation",[NSString stringWithFormat:@"%@ | %@ requested %@ | BlockTok dialog=%d",
+                    QBDiagSurface(control),QBDiagClass(source),QBDiagClass(popup),
+                    [objc_getAssociatedObject(popup,&QBOwnedPresentationKey) boolValue]],nil);
+            }
+            ((void(*)(id,SEL,id,BOOL,id))orig)(source,present,popup,animated,completion);
+        });
+        class_replaceMethod(UIViewController.class,present,observer,method_getTypeEncoding(vm));
+    }
+}
 static void QBHook(void){
     QBObserveInterruptions();
     QBFeedbackOwners=[NSMapTable weakToStrongObjectsMapTable];
     QBHookFeedbackOwner(@"TTKFeedInteractionLongPressPanelManager",QBFeedbackOwners);
     QBObserveNativeFeedback();
+    QBObservePlaybackActions();
+    if(QBVerifiedDramaBuild())QBObserveFeedbackSelectors();
     Class cell=NSClassFromString(@"AWEFeedViewTemplateCell");
     if(cell){
         QBHookCellMethod(cell,NSSelectorFromString(@"configWithModel:"),(IMP)QBCellConfig,&QBCellConfigOrig,YES);
