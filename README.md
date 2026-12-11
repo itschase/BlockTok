@@ -21,11 +21,13 @@ This [development preview](https://github.com/itschase/BlockTok/pull/5) targets 
 | **Settings** | Hold the gray × for about five seconds, even if you drag it first. Turn off block confirmation here if you want the red button to act immediately. |
 | **Search playback** | Swipe between opened search videos without losing the red button. It waits for the next visible creator to settle before it can act. |
 | **TikTok Shop auto-block** | Optional and off by default. Blocks the current creator when a verified native TikTok Shop product card is visible on For You. A cart drawn into a post, a Shopping & Retail category, and a verified business badge don't count. |
+| **LIVE host block** | The red button can block the verified host of an opened livestream. It does not block guests or other accounts in the room. |
+| **LIVE Shopping Ranking** | Separate switch, off by default. It can auto-block the opened host only if TikTok's native ranking identifies that same host. It doesn't block the leaderboard as a batch. |
 | **Short Drama auto-block** | Blocks verified creators with TikTok's exact **Short Drama** account category or a native drama episode card in For You or full-screen search playback. An intentionally opened profile can qualify through the same exact category. |
 
 Short Drama auto-block starts on in the preview and can be turned off in Settings. That choice survives a restart. It blocks **accounts**, not individual posts. Search terms, results-grid tiles, captions, bios, and unverified creators never trigger it.
 
-**LIVE feedback:** The gray × does not send **Not interested** for livestreams yet.
+**LIVE feedback is separate.** The gray × does not send **Not interested** for livestreams yet and never changes the setting for all LIVE streams.
 
 ## Why I built BlockTok
 

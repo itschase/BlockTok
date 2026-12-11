@@ -1109,6 +1109,7 @@ static __weak QBController *QBActiveSearchPlayback;
     return !shown||CGPointEqualToPoint(shown.bounds.origin,scroll.layer.bounds.origin);
 }
 - (BOOL)verifiedDramaSurface {
+    if(QBActiveLiveHost&&QBVisible(QBActiveLiveHost.feed.viewIfLoaded))return NO;
     if(self.searchPlayback)return self==QBActiveSearchPlayback&&!self.button.hidden&&[self stableSearchPlayback];
     if(self!=QBActiveFeed||!QBVerifiedForYou(self.feed))return NO;
     QBController *search=QBActiveSearchPlayback;
@@ -1225,6 +1226,11 @@ static __weak QBController *QBActiveSearchPlayback;
        (self.liveHostPlayback&&(QBActiveFeed.busy||QBActiveFeed.feedbackActive||QBActiveSearchPlayback.busy))||
        (shop&&(!automatic||![self readyForShopCheck])))return;
     BOOL liveAuto=automatic&&self.liveHostPlayback;
+    NSString *liveActor=self.liveHostPlayback?[QBCurrentDramaAccount() copy]:nil;
+    if(self.liveHostPlayback&&(!liveActor.length||[liveActor isEqual:target[@"user_id"]])){
+        if(!automatic)[self feedbackNotice:@"Could not verify a different LIVE host account. No block was sent."];
+        return;
+    }
     self.window=self.feed.viewIfLoaded.window;
     NSString *reason=liveAuto?@"Shopping Ranking":(shop?@"TikTok Shop":@"Drama");
     void (^pauseAutomatic)(NSString *)=^(NSString *message){
@@ -1248,7 +1254,7 @@ static __weak QBController *QBActiveSearchPlayback;
     void (^sendVerifiedBlock)(void)=^{
         id current=self.liveHostPlayback?nil:QBCurrentPost(self.feed,self.searchPlayback);
         BOOL same=self.liveHostPlayback?
-            QBLiveSnapshotMatches(@{@"room":postID,@"target":target},QBCurrentLiveHost(self.feed)):
+            ([liveActor isEqual:QBCurrentDramaAccount()]&&QBLiveSnapshotMatches(@{@"room":postID,@"target":target},QBCurrentLiveHost(self.feed))):
             [postID isEqual:QBPostID(current)]&&[target isEqual:QBDirectTarget(QBAuthor(current))];
         if(!same){
             [self finish:self.liveHostPlayback?@"The LIVE room or host changed. No block was sent.":

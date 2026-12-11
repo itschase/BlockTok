@@ -57,6 +57,12 @@ The macOS build runs the same identity and reply checks used by the tweak agains
 - Compare an ordinary post mentioning Shop, a sponsored ad, an external product link, a LIVE card, and a different creator reached by a quick swipe. None should be blocked by the Shop option. Turning the option off, switching accounts, or an uncertain native outcome cancels or disarms the mode; check the blocked list before opting in again.
 - Scope: Binary inspection of TikTok Plus 48.1.0 confirmed `TTKECFeedCustomAnchorView.viewModel/context`, `TTKECECommerceAnchorViewModel.context/isFullClosedLoop/isAd/productIds`, and `TikTokFeedAnchorContext.awemeModel`. The tweak checks the visible card's native model and matching post and creator, not captions, labels or external links. Not every region or card layout necessarily uses this view; other layouts fail closed. These findings are not a device test.
 
+## Blocking LIVE hosts
+
+- Open a controlled account's LIVE. Use the red button and confirm the host's exact handle. Change rooms before confirming and verify that nothing is sent. Guests, viewers, and the signed-in account must not be targets.
+- **Shopping Ranking auto-block** is a separate, off-by-default session setting. With it on, only an opened host whose own native Shopping Ranking entry explicitly matches the current room owner can qualify. A retail category, a badge, a label alone, other leaderboard entries, or an old room's rank must not trigger a block.
+- Verify outcomes against Blocked accounts. Neither LIVE blocking mode should mark a stream Not interested, change the global LIVE preference, or fabricate a skip.
+
 ## Report
 
 Open an issue with: build commit, TikTok version, iOS version, iPhone model, content type, exact symptom, whether the intended account appeared in the blocked list, and reproducible steps. Redact usernames and personal content in screenshots.
