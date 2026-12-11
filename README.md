@@ -16,7 +16,7 @@ Automatic blocks affect the **creator account**, not just the post. BlockTok ski
 
 ## On-screen controls
 
-<img src="docs/blocktok-preview.webp" width="100%" alt="BlockTok’s red Block button on the TikTok For You feed" />
+<img src="docs/blocktok-banner.png" width="100%" alt="BlockTok feature overview with Block and Not Interested buttons on TikTok's For You feed" />
 
 | Control | What it does |
 | --- | --- |
