@@ -103,6 +103,11 @@ int main(void) {
         check(!QBShopExposedProductMatches(NO,YES,@"12345"), "unrendered preload must not count as product exposure");
         check(!QBShopExposedProductMatches(YES,NO,@"12345"), "external product links must not trigger");
         check(!QBShopExposedProductMatches(YES,YES,@"Shop")&&!QBShopExposedProductMatches(YES,YES,nil), "labels and missing IDs are not native proof");
+        check(QBShopRendererProof(YES,YES,YES,NO,@[@"12345"],nil), "native renderer with matching closed-loop products");
+        check(QBShopRendererProof(YES,YES,NO,YES,nil,@"12345"), "typed first-party product can prove the compact renderer");
+        check(!QBShopRendererProof(NO,YES,YES,YES,@[@"12345"],@"12345"), "ads and unknown ad state must be rejected");
+        check(!QBShopRendererProof(YES,NO,YES,YES,@[@"12345"],@"12345"), "stale renderer cannot target a different post");
+        check(!QBShopRendererProof(YES,YES,NO,NO,@[@"12345"],@"12345"), "product IDs cannot prove an external link");
         NSDictionary *liveOwner=@{@"userID":@"4321",@"idStr":@"4321",@"secUid":@"creator-A",@"displayID":@"artist.a"};
         NSDictionary *liveTarget=QBLiveOwnerTarget(liveOwner);
         check([liveTarget isEqual:QBDirectTarget(a)], "LIVE verified identity uses the usual block payload");
