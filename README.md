@@ -12,7 +12,7 @@
 | **TikTok Shop Livestreams** | Inside an opened LIVE | Native commerce evidence tied to the current room and host. After a confirmed block, BlockTok advances if TikTok has another room ready. |
 | **Short Drama TV & Movie Clips** | For You, opened Search playback, and supported creator profiles you open | TikTok’s Short Drama category or native episode/card evidence. This catches some of the recycled clips and AI-generated mini-dramas people call *AI slop*. It is not a general AI-content detector. |
 
-Automatic blocks affect the **creator account**, not just the post. BlockTok skips creators you follow and creators whose follow status it can’t verify. For You Shop and LIVE Shop are separate settings and start off. Short Drama starts on for the first verified account.
+Automatic blocks affect the **creator account**, not just the post. BlockTok skips creators you follow and creators whose follow status it can’t verify. All three switches start on for a newly verified account. They are independent, and explicit off choices are retained.
 
 ## On-screen controls
 
@@ -44,7 +44,7 @@ BlockTok is a **dylib**, not a standalone app. It does not include TikTok. You�
 1. Get **BlockTok.dylib** from the [latest stable release](https://github.com/itschase/BlockTok/releases/latest). Connect and unlock your iPhone and load your IPA in Sideloadly.
 2. Under **Advanced Options**, enable **Inject dylibs/frameworks**, choose **+dylib/deb**, and select the dylib. Use **Apple ID Sideload** with **Cydia Substrate** enabled. Include only one copy of BlockTok.
 3. To install alongside the App Store copy, turn off **Use automatic bundle ID** and append **.blocktok** to the bundle ID shown for your IPA. When updating an existing install, replace the old injection entry and keep the same bundle ID and signing account.
-4. Select **Start** and follow your device prompts. Open the sideloaded copy, go to For You, and hold × to review the settings.
+4. Select **Start** and follow your device prompts. Open the sideloaded copy, go to For You, and hold × to review or turn off any of the three automatic modes.
 
 <details>
 <summary>Sideloadly setup screenshot</summary>

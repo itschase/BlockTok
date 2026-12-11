@@ -14,7 +14,6 @@
 
 static NSString *const QBPlacementKey = @"com.itschase.blocktok.position.v1";
 static NSString *const QBFeedbackPlacementKey = @"com.itschase.blocktok.feedback-position.v1";
-static NSString *const QBDramaDisabledKey = @"com.itschase.blocktok.drama-disabled.v1";
 static NSString *const QBConfirmBlockKey = @"com.itschase.blocktok.confirm-block.v1";
 static BOOL QBConfirmBlock(void) {
     id value=[NSUserDefaults.standardUserDefaults objectForKey:QBConfirmBlockKey];
@@ -818,9 +817,6 @@ static NSString *QBCurrentDramaAccount(void) {
     return QBDirectTarget(QBGet(service,@"currentLoginUser"))[@"user_id"];
 }
 static NSString *const QBLiveShoppingPreferenceKey=@"com.itschase.blocktok.live-shopping-accounts.v1";
-static BOOL QBLiveShoppingSaved(NSUserDefaults *defaults, NSString *account) {
-    return account.length&&[[defaults dictionaryForKey:QBLiveShoppingPreferenceKey][account] isEqual:@YES];
-}
 static double QBLiveProbeWindow(NSUInteger confirmedStreak) {
     return confirmedStreak>=4?16.0:10.0;
 }
@@ -835,14 +831,32 @@ static BOOL QBSeparateShopSaved(NSUserDefaults *defaults,NSString *account,BOOL 
     if(value)return [value isEqual:@YES];
     id unified=[defaults dictionaryForKey:QBUnifiedShopPreferenceKey][account];
     if(unified)return [unified isEqual:@YES];
-    return live?QBLiveShoppingSaved(defaults,account):[[defaults objectForKey:QBLegacyFeedShopPreferenceKey] isEqual:account];
+    id legacy=live?[defaults dictionaryForKey:QBLiveShoppingPreferenceKey][account]:
+        ([[defaults objectForKey:QBLegacyFeedShopPreferenceKey] isEqual:account]?@YES:nil);
+    return legacy?[legacy isEqual:@YES]:YES;
 }
-static void QBSaveSeparateShop(NSUserDefaults *defaults,NSString *account,BOOL live,BOOL enabled) {
+static void QBSaveAccountPreference(NSUserDefaults *defaults,NSString *key,NSString *account,BOOL enabled) {
     if(!account.length)return;
-    NSString *key=live?QBLiveShopPreferenceKey:QBFeedShopPreferenceKey;
     NSMutableDictionary *saved=[[defaults dictionaryForKey:key] mutableCopy]?:[NSMutableDictionary dictionary];
     saved[account]=@(enabled);
     [defaults setObject:saved forKey:key];
+}
+static void QBSaveSeparateShop(NSUserDefaults *defaults,NSString *account,BOOL live,BOOL enabled) {
+    QBSaveAccountPreference(defaults,live?QBLiveShopPreferenceKey:QBFeedShopPreferenceKey,account,enabled);
+}
+static NSString *const QBDramaPreferenceKey=@"com.itschase.blocktok.drama-accounts.v2";
+static NSString *const QBDramaLegacyOffKey=@"com.itschase.blocktok.drama-disabled.v1";
+static NSString *const QBDramaLegacyMigratedKey=@"com.itschase.blocktok.drama-migrated.v2";
+static BOOL QBDramaConfigured(NSUserDefaults *defaults,NSString *account) {
+    if(!account.length)return NO;
+    // The old switch had no account ID. Preserve it on the first verified account.
+    if([defaults boolForKey:QBDramaLegacyOffKey]&&![defaults boolForKey:QBDramaLegacyMigratedKey]){
+        if(![defaults dictionaryForKey:QBDramaPreferenceKey][account])
+            QBSaveAccountPreference(defaults,QBDramaPreferenceKey,account,NO);
+        [defaults setBool:YES forKey:QBDramaLegacyMigratedKey];
+    }
+    id value=[defaults dictionaryForKey:QBDramaPreferenceKey][account];
+    return value?[value isEqual:@YES]:YES;
 }
 static BOOL QBLiveShoppingConfigured(NSString *account) {
     return QBSeparateShopSaved(NSUserDefaults.standardUserDefaults,account,YES);
@@ -857,8 +871,7 @@ static BOOL QBLiveShoppingConsentMatches(void) {
     NSString *account=QBCurrentDramaAccount();
     return UIApplication.sharedApplication.applicationState==UIApplicationStateActive&&QBLiveShoppingConfigured(account);
 }
-static NSString *QBDramaConsentAccount;
-static BOOL QBDramaDefaultConsumed;
+static NSMutableSet<NSString *> *QBDramaPausedActors;
 static NSMutableSet<NSString *> *QBDramaAttemptedAccounts;
 static NSMutableOrderedSet<NSArray<NSString *> *> *QBConfirmedManualFeedBlocks;
 static BOOL QBManualFeedBlockKnown(NSString *actor, NSString *target) {
@@ -882,23 +895,13 @@ static BOOL QBLiveManualBlockKnown(NSString *account, NSString *host) {
 static NSUInteger QBLiveShopConfirmedStreak;
 static NSUInteger QBDramaProfileInFlight;
 static BOOL QBDramaConsentMatches(void) {
-    if(!QBDramaConsentAccount.length){
-        if(QBDramaDefaultConsumed)return NO;
-        if([NSUserDefaults.standardUserDefaults boolForKey:QBDramaDisabledKey]){
-            QBDramaDefaultConsumed=YES;
-            return NO;
-        }
-        NSString *account=QBCurrentDramaAccount();
-        if(!account.length)return NO;
-        // Default-on applies only to the first confirmed sign-in in this process.
-        // Account changes and uncertain outcomes never silently re-arm it.
-        QBDramaDefaultConsumed=YES;
-        QBDramaConsentAccount=[account copy];
-        return YES;
-    }
-    if([QBDramaConsentAccount isEqualToString:QBCurrentDramaAccount()])return YES;
-    QBDramaConsentAccount=nil;
-    return NO;
+    NSString *account=QBCurrentDramaAccount();
+    return QBDramaConfigured(NSUserDefaults.standardUserDefaults,account)&&![QBDramaPausedActors containsObject:account];
+}
+static void QBPauseDramaFor(NSString *account) {
+    if(!account.length)return;
+    if(!QBDramaPausedActors)QBDramaPausedActors=[NSMutableSet set];
+    [QBDramaPausedActors addObject:account];
 }
 static BOOL QBVerifiedDramaBuild(void) {
     return [[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] isEqual:@"48.1.0"];
@@ -1065,15 +1068,8 @@ static BOOL QBVerifiedDramaSignalDetail(id post, UIView *root, NSString **reason
 static BOOL QBVerifiedDramaSignal(id post, UIView *root) {
     return QBVerifiedDramaSignalDetail(post,root,NULL);
 }
-static NSString *QBShopConsentAccount;
-static BOOL QBShopPaused;
 static BOOL QBShopConsentMatches(void) {
-    if(QBShopPaused||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return NO;
-    NSString *account=QBCurrentDramaAccount();
-    if(!QBFeedShoppingConfigured(account)){QBShopConsentAccount=nil;return NO;}
-    if(QBShopConsentAccount.length&&![QBShopConsentAccount isEqual:account])return NO;
-    QBShopConsentAccount=[account copy];
-    return YES;
+    return UIApplication.sharedApplication.applicationState==UIApplicationStateActive&&QBFeedShoppingConfigured(QBCurrentDramaAccount());
 }
 static BOOL QBShopSupported(void) {
     return QBVerifiedDramaBuild()&&(NSClassFromString(@"AWEI18nAnchorModel")||
@@ -1617,8 +1613,8 @@ static __weak QBController *QBActiveSearchPlayback;
             [dialog addAction:[UIAlertAction actionWithTitle:drama?@"Turn off auto-blocking dramas":@"Turn on auto-blocking dramas"
                 style:drama?UIAlertActionStyleDefault:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action){
                     if(drama){
-                        [NSUserDefaults.standardUserDefaults setBool:YES forKey:QBDramaDisabledKey];
-                        QBDramaConsentAccount=nil;
+                        if(![account isEqual:QBCurrentDramaAccount()])return;
+                        QBSaveAccountPreference(NSUserDefaults.standardUserDefaults,QBDramaPreferenceKey,account,NO);
                         return;
                     }
                     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
@@ -1626,13 +1622,12 @@ static __weak QBController *QBActiveSearchPlayback;
                         if(!confirmPresenter||[confirmPresenter isKindOfClass:UIAlertController.class]||
                            ![account isEqualToString:QBCurrentDramaAccount()])return;
                         UIAlertController *confirmDrama=[UIAlertController alertControllerWithTitle:@"Auto-block Short Drama?"
-                            message:@"BlockTok will block creators whose TikTok profile category is Short Drama, or whose post has TikTok’s built-in drama card, when shown on For You. This is an account block, not a hide. This session pauses on account switch or an unconfirmed block."
+                            message:@"BlockTok will block creators whose TikTok profile category is Short Drama, or whose post has TikTok’s built-in drama card, when shown on For You. This is an account block, not a hide. An unconfirmed block pauses Short Drama for this account during the session."
                             preferredStyle:UIAlertControllerStyleAlert];
                         [confirmDrama addAction:[UIAlertAction actionWithTitle:@"Turn on auto-blocking" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *confirmAction){
                             if([account isEqualToString:QBCurrentDramaAccount()]){
-                                [NSUserDefaults.standardUserDefaults setBool:NO forKey:QBDramaDisabledKey];
-                                QBDramaDefaultConsumed=YES;
-                                QBDramaConsentAccount=[account copy];
+                                QBSaveAccountPreference(NSUserDefaults.standardUserDefaults,QBDramaPreferenceKey,account,YES);
+                                [QBDramaPausedActors removeObject:account];
                                 [self considerDrama];
                             }
                         }]];
@@ -1650,8 +1645,6 @@ static __weak QBController *QBActiveSearchPlayback;
                 if(shop){
                     if(![shopAccount isEqual:QBCurrentDramaAccount()])return;
                     QBSaveSeparateShop(NSUserDefaults.standardUserDefaults,shopAccount,NO,NO);
-                    QBShopConsentAccount=nil;
-                    QBShopPaused=YES;
                     return;
                 }
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
@@ -1664,8 +1657,6 @@ static __weak QBController *QBActiveSearchPlayback;
                     [confirmShop addAction:[UIAlertAction actionWithTitle:@"Turn on auto-blocking" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *confirmation){
                         if(![shopAccount isEqualToString:QBCurrentDramaAccount()])return;
                         QBSaveSeparateShop(NSUserDefaults.standardUserDefaults,shopAccount,NO,YES);
-                        QBShopConsentAccount=[shopAccount copy];
-                        QBShopPaused=NO;
                         [self considerShop];
                     }]];
                     [confirmShop addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
@@ -1738,8 +1729,8 @@ static __weak QBController *QBActiveSearchPlayback;
         NSString *report=[NSString stringWithFormat:@"BlockTok %s session diagnostics\nShop detector: native renderer setup\nTikTok %@ | iOS %@ | Device %@\nBlock confirmation: %@ | Short Drama: %@ | For You Shop: %@\nLIVE Shop: %@ | Consecutive confirmed blocks: %lu\nPublic handles may appear; room numbers are local labels.\nLast LIVE check: %@\nLast search drama check: %@\n%@",
             BLOCKTOK_VERSION,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"?",
             UIDevice.currentDevice.systemVersion,QBLiveDeviceModel(),QBConfirmBlock()?@"On":@"Off",
-            !QBVerifiedDramaBuild()?@"Unsupported":([NSUserDefaults.standardUserDefaults boolForKey:QBDramaDisabledKey]?@"Off":(QBDramaConsentAccount.length?@"On":(QBDramaDefaultConsumed?@"Paused":@"On by default"))),
-            !QBShopSupported()?@"Unsupported":(QBShopPaused?@"Paused":(QBShopConsentAccount.length?@"On":@"Off or not yet verified")),shopStatus,(unsigned long)QBLiveShopConfirmedStreak,QBLiveLastCheck,QBLastSearchDramaCheck,history];
+            !QBVerifiedDramaBuild()?@"Unsupported":(QBDramaConsentMatches()?@"On":(QBDramaConfigured(NSUserDefaults.standardUserDefaults,QBCurrentDramaAccount())?@"Paused":@"Off or signed out")),
+            !QBShopSupported()?@"Unsupported":(QBFeedShoppingConfigured(QBCurrentDramaAccount())?@"On":@"Off or signed out"),shopStatus,(unsigned long)QBLiveShopConfirmedStreak,QBLiveLastCheck,QBLastSearchDramaCheck,history];
         report=[report stringByAppendingFormat:@"\n\nDeep diagnostics: %@ | Native action timeline v3 (can include post IDs and creator account IDs; no URLs or payloads)\nMarked misses (%lu earlier omitted)\n%@\n\nOther incidents (%lu earlier omitted)\n%@",
             QBDeepDiagnostics()?@"On":@"Off",(unsigned long)QBEarlierMisses,
             QBPinnedMisses.count?[QBPinnedMisses componentsJoinedByString:@"\n"]:@"None recorded.",
@@ -2074,13 +2065,12 @@ static __weak QBController *QBActiveSearchPlayback;
     NSString *account=QBCurrentDramaAccount();
     BOOL observedIdentity=uid.length&&QBDecimalID(postID).length;
     BOOL attempted=uid.length&&([QBDramaAttemptedAccounts containsObject:uid]||QBManualFeedBlockKnown(account,uid));
-    BOOL dramaOn=![NSUserDefaults.standardUserDefaults boolForKey:QBDramaDisabledKey];
+    BOOL dramaOn=QBDramaConfigured(NSUserDefaults.standardUserDefaults,account);
     BOOL shopOn=QBFeedShoppingConfigured(account);
     BOOL budget=QBDramaAttemptedAccounts.count<8&&(QBLastDramaAttempt<=0||CACurrentMediaTime()-QBLastDramaAttempt>=QBFeedBlockCooldown);
     BOOL actorOK=account.length&&![account isEqual:uid];
-    BOOL dramaReady=budget&&actorOK&&(!QBDramaDefaultConsumed||[account isEqual:QBDramaConsentAccount]);
-    BOOL shopReady=budget&&actorOK&&!QBShopPaused&&!QBDramaProfileInFlight&&
-        (!QBShopConsentAccount||[account isEqual:QBShopConsentAccount]);
+    BOOL dramaReady=budget&&actorOK&&![QBDramaPausedActors containsObject:account?:@""];
+    BOOL shopReady=budget&&actorOK&&!QBDramaProfileInFlight;
     NSString *dramaReason=QBMissReason(QBVerifiedDramaBuild(),dramaOn,observedIdentity,attempted,follow,drama,dramaReady,self.dramaCheckQueued);
     NSString *shopReason=QBMissReason(!self.searchPlayback&&QBShopSupported(),shopOn,observedIdentity,attempted,follow,shop,shopReady,self.shopCheckQueued);
     QBIncident(@"Marked miss",[NSString stringWithFormat:
@@ -2213,18 +2203,19 @@ static __weak QBController *QBActiveSearchPlayback;
     return YES;
 }
 - (void)considerDrama {
-    if(self.dramaCheckQueued||(!QBDramaConsentAccount.length&&QBDramaDefaultConsumed)||
+    if(self.dramaCheckQueued||
        !QBVerifiedDramaBuild()||![self verifiedDramaSurface]||
        UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
     CFTimeInterval now=CACurrentMediaTime();
     if(now<self.nextDramaProbeAt)return;
     self.nextDramaProbeAt=now+QBFeedProbeSpacing;
-    if(!QBDramaConsentMatches())return;
+    NSString *actor=[QBCurrentDramaAccount() copy];
+    if(!actor.length||!QBDramaConsentMatches())return;
     self.dramaCheckQueued=YES;
     __weak QBController *weakSelf=self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,QBFeedSettleMillis*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
         QBController *controller=weakSelf;
-        if(![controller readyForDramaCheck]){controller.dramaCheckQueued=NO;return;}
+        if(![actor isEqual:QBCurrentDramaAccount()]||![controller readyForDramaCheck]){controller.dramaCheckQueued=NO;return;}
         id post=QBCurrentPost(controller.feed,controller.searchPlayback);
         NSString *postID=[QBPostID(post) copy];
         NSDictionary *target=QBDirectTarget(QBAuthor(post));
@@ -2237,7 +2228,7 @@ static __weak QBController *QBActiveSearchPlayback;
         if(controller.searchPlayback)
             QBLastSearchDramaCheck=dramaProof?@"Native Short Drama evidence found.":evidence;
         if([QBDramaAttemptedAccounts containsObject:uid?:@""]||
-           !QBMayAutoBlockDrama(QBDramaConsentAccount,QBCurrentDramaAccount(),uid,postID,postID,dramaProof)){
+           !QBMayAutoBlockDrama(actor,QBCurrentDramaAccount(),uid,postID,postID,dramaProof)){
             controller.dramaCheckQueued=NO;return;
         }
         QBFollowState relationship=QBFeedFollowState(QBAuthor(post));
@@ -2256,7 +2247,7 @@ static __weak QBController *QBActiveSearchPlayback;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,QBFeedSettleMillis*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
             QBController *currentController=weakSelf;
             currentController.dramaCheckQueued=NO;
-            if(![currentController readyForDramaCheck]){
+            if(![actor isEqual:QBCurrentDramaAccount()]||![currentController readyForDramaCheck]){
                 if(QBDeepDiagnostics())QBTraceAction(scope,@"Matched drama; send blocked by playback or detector state at recheck.",target);
                 return;
             }
@@ -2266,7 +2257,7 @@ static __weak QBController *QBActiveSearchPlayback;
                 if(QBDeepDiagnostics())QBTraceAction(scope,@"Matched drama; post or creator changed before send.",target);
                 return;
             }
-            if(!QBMayAutoBlockDrama(QBDramaConsentAccount,QBCurrentDramaAccount(),uid,postID,currentPostID,
+            if(!QBMayAutoBlockDrama(actor,QBCurrentDramaAccount(),uid,postID,currentPostID,
                   QBVerifiedDramaSignal(current,currentController.feed.viewIfLoaded))){
                 if(QBDeepDiagnostics())QBTraceAction(scope,@"Matched drama; native proof or account authorization no longer verified.",target);
                 return;
@@ -2297,11 +2288,13 @@ static __weak QBController *QBActiveSearchPlayback;
     if(now<self.nextShopProbeAt)return;
     self.nextShopProbeAt=now+QBFeedProbeSpacing;
     NSInteger generation=self.generation;
+    NSString *actor=[QBCurrentDramaAccount() copy];
+    if(!actor.length)return;
     self.shopCheckQueued=YES;
     __weak QBController *weakSelf=self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,QBFeedSettleMillis*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
         QBController *controller=weakSelf;
-        if(!controller||generation!=controller.generation||![controller readyForShopCheck]){
+        if(!controller||generation!=controller.generation||![actor isEqual:QBCurrentDramaAccount()]||![controller readyForShopCheck]){
             controller.shopCheckQueued=NO;
             return;
         }
@@ -2312,17 +2305,17 @@ static __weak QBController *QBActiveSearchPlayback;
         BOOL shopDetected=QBVerifiedShopSignal(post,controller.feed.viewIfLoaded);
         QBTraceAction(@"For You · Shop",shopDetected?@"Native Shop product card verified.":(target?@"No native Shop product binding for the current post.":@"No verified post or creator."),target);
         if(!uid.length||[QBDramaAttemptedAccounts containsObject:uid]||
-           !QBMayAutoBlockDrama(QBShopConsentAccount,QBCurrentDramaAccount(),uid,postID,postID,shopDetected)){
+           !QBMayAutoBlockDrama(actor,QBCurrentDramaAccount(),uid,postID,postID,shopDetected)){
             controller.shopCheckQueued=NO;
             return;
         }
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,QBFeedSettleMillis*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
             QBController *currentController=weakSelf;
             currentController.shopCheckQueued=NO;
-            if(!currentController||generation!=currentController.generation||![currentController readyForShopCheck])return;
+            if(!currentController||generation!=currentController.generation||![actor isEqual:QBCurrentDramaAccount()]||![currentController readyForShopCheck])return;
             id current=QBCurrentPost(currentController.feed,NO);
             if([QBDramaAttemptedAccounts containsObject:uid]||![target isEqual:QBDirectTarget(QBAuthor(current))]||
-               !QBMayAutoBlockDrama(QBShopConsentAccount,QBCurrentDramaAccount(),uid,postID,QBPostID(current),
+               !QBMayAutoBlockDrama(actor,QBCurrentDramaAccount(),uid,postID,QBPostID(current),
                                    QBVerifiedShopSignal(current,currentController.feed.viewIfLoaded)))return;
             [currentController blockTarget:target postID:postID sender:currentController.button automatic:YES shop:YES];
         });
@@ -2345,7 +2338,7 @@ static __weak QBController *QBActiveSearchPlayback;
          (automatic?(shop?@"For You · Shop":@"For You · Short Drama"):@"For You · Block"));
     QBTraceAction(traceScope,automatic?@"Automatic block candidate.":@"Manual block requested.",target);
     NSString *liveActor=self.liveHostPlayback?[QBCurrentDramaAccount() copy]:nil;
-    NSString *feedShopActor=shop?[QBCurrentDramaAccount() copy]:nil;
+    NSString *feedActor=automatic&&!self.liveHostPlayback?[QBCurrentDramaAccount() copy]:nil;
     if(self.liveHostPlayback&&(!liveActor.length||[liveActor isEqual:target[@"user_id"]])){
         if(!automatic)[self feedbackNotice:@"Could not verify a different LIVE host account. No block was sent."];
         return;
@@ -2354,9 +2347,7 @@ static __weak QBController *QBActiveSearchPlayback;
     NSString *reason=liveAuto?@"Shopping Ranking":(shop?@"TikTok Shop":@"Drama");
     void (^pauseAutomatic)(NSString *)=^(NSString *message){
         if(shop){
-            QBShopPaused=YES;
-            QBShopConsentAccount=nil;
-            QBSaveSeparateShop(NSUserDefaults.standardUserDefaults,feedShopActor,NO,NO);
+            QBSaveSeparateShop(NSUserDefaults.standardUserDefaults,feedActor,NO,NO);
         }else if(liveAuto){
             if(!QBLiveShopAttemptedHosts)QBLiveShopAttemptedHosts=[NSMutableSet set];
             [QBLiveShopAttemptedHosts addObject:target[@"user_id"]];
@@ -2364,7 +2355,7 @@ static __weak QBController *QBActiveSearchPlayback;
             [self feedbackNotice:@"LIVE block not confirmed. This host will not be retried automatically."];
             return;
         }
-        else QBDramaConsentAccount=nil;
+        else QBPauseDramaFor(feedActor);
         [self feedbackNotice:[NSString stringWithFormat:@"%@ auto-block paused. %@",reason,message]];
     };
     id manager=QBDirectManager();SEL sel=QBDirectSelector(manager);
@@ -2428,8 +2419,8 @@ static __weak QBController *QBActiveSearchPlayback;
                  QBLiveFollowState(self.feed,@{@"room":postID,@"target":target})==QBNotFollowing&&
                  QBMayAutoBlockDramaProfile(liveActor,account,uid,
                     QBLiveShoppingEvidence(self.feed,@{@"room":postID,@"target":target}))):
-                ([self verifiedDramaSurface]&&(!shop||!self.searchPlayback)&&
-                 QBMayAutoBlockDrama(shop?QBShopConsentAccount:QBDramaConsentAccount,account,uid,postID,QBPostID(current),
+                ([self verifiedDramaSurface]&&(shop?(!self.searchPlayback&&QBShopConsentMatches()):QBDramaConsentMatches())&&
+                 QBMayAutoBlockDrama(feedActor,account,uid,postID,QBPostID(current),
                     shop?QBVerifiedShopSignal(current,self.feed.viewIfLoaded):QBVerifiedDramaSignal(current,self.feed.viewIfLoaded)));
             BOOL exhausted=liveAuto?([QBLiveShopAttemptedHosts containsObject:uid]||QBLiveManualBlockKnown(liveActor,uid)):
                 (QBDramaAttemptedAccounts.count>=8||[QBDramaAttemptedAccounts containsObject:uid]);
@@ -2490,7 +2481,7 @@ static __weak QBController *QBActiveSearchPlayback;
                 }
                 // Never advance a different post that appeared during the request.
                 id visible=self.liveHostPlayback?nil:QBCurrentPost(self.feed,self.searchPlayback);
-                BOOL canAutoAdvance=!automatic||((shop?QBShopConsentMatches():QBDramaConsentMatches())&&
+                BOOL canAutoAdvance=!automatic||([feedActor isEqual:QBCurrentDramaAccount()]&&(shop?QBShopConsentMatches():QBDramaConsentMatches())&&
                     UIApplication.sharedApplication.applicationState==UIApplicationStateActive&&
                     ![QBPresenter(self.window) isKindOfClass:UIAlertController.class]);
                 if(canAutoAdvance&&!self.liveHostPlayback&&!self.searchPlayback&&[postID isEqual:QBPostID(visible)]&&[target isEqual:QBDirectTarget(QBAuthor(visible))]){
@@ -2840,21 +2831,22 @@ static BOOL QBDramaProfileAvailable(void) {
         (QBLastDramaAttempt<=0||CACurrentMediaTime()-QBLastDramaAttempt>=QBFeedBlockCooldown);
 }
 static void QBConsiderOpenedDramaProfile(UIViewController *vc) {
-    if((!QBDramaConsentAccount.length&&QBDramaDefaultConsumed)||!QBVerifiedDramaBuild()||!vc.viewIfLoaded.window)return;
+    if(!QBVerifiedDramaBuild()||!vc.viewIfLoaded.window)return;
     CFTimeInterval now=CACurrentMediaTime();
     if(now<[objc_getAssociatedObject(vc,&QBDramaProfileProbeKey) doubleValue])return;
     objc_setAssociatedObject(vc,&QBDramaProfileProbeKey,@(now+1.25),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     NSDictionary *first=QBVerifiedOpenDramaProfile(vc);
     NSString *uid=first[@"user_id"];
-    if(!uid.length||!QBDramaProfileAvailable()||[QBDramaAttemptedAccounts containsObject:uid])return;
+    NSString *actor=[QBCurrentDramaAccount() copy];
+    if(!actor.length||!uid.length||!QBDramaProfileAvailable()||[QBDramaAttemptedAccounts containsObject:uid])return;
     __weak UIViewController *weak=vc;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,900*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
         NSDictionary *current=QBVerifiedOpenDramaProfile(weak);
         if(!QBDramaProfileAvailable()||![first isEqual:current]||[QBDramaAttemptedAccounts containsObject:uid]||
-           !QBMayAutoBlockDramaProfile(QBDramaConsentAccount,QBCurrentDramaAccount(),uid,current!=nil))return;
+           !QBMayAutoBlockDramaProfile(actor,QBCurrentDramaAccount(),uid,current!=nil))return;
         id manager=QBDirectManager();
         SEL action=QBDirectSelector(manager);
-        if(!action){QBDramaConsentAccount=nil;return;}
+        if(!action){QBPauseDramaFor(actor);return;}
         if(!QBDramaAttemptedAccounts)QBDramaAttemptedAccounts=[NSMutableSet set];
         [QBDramaAttemptedAccounts addObject:uid];
         QBLastDramaAttempt=CACurrentMediaTime();
@@ -2864,7 +2856,7 @@ static void QBConsiderOpenedDramaProfile(UIViewController *vc) {
             if(QBDramaProfileInFlight!=ticket)return;
             QBDramaProfileInFlight=0;
             QBTraceAction(@"Profile · Short Drama",accepted?@"TikTok confirmed the block.":@"Block unconfirmed; profile auto-block paused.",current);
-            if(!accepted)QBDramaConsentAccount=nil;
+            if(!accepted)QBPauseDramaFor(actor);
         };
         QBTraceAction(@"Profile · Short Drama",@"Sending native block for the verified profile.",current);
         if(!QBSubmitBlock(manager,action,current,^(NSError *error,id response){
@@ -2991,7 +2983,7 @@ static void QBRefreshLiveHost(UIViewController *vc) {
             __weak QBController *weakControl=control;
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW,900*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
                 QBController *c=weakControl;c.dramaCheckQueued=NO;
-                if(c!=QBActiveLiveHost||!QBLiveShoppingConsentMatches()||CACurrentMediaTime()>c.liveProbeUntil||
+                if(c!=QBActiveLiveHost||![account isEqual:QBCurrentDramaAccount()]||!QBLiveShoppingConsentMatches()||CACurrentMediaTime()>c.liveProbeUntil||
                    !QBLiveSnapshotMatches(first,QBCurrentLiveHost(c.feed)))return;
                 [c blockTarget:first[@"target"] postID:first[@"room"] sender:c.button automatic:YES];
             });
