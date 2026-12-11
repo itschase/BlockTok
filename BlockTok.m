@@ -3630,7 +3630,7 @@ static void QBObserveInterruptions(void) {
         UISceneDidActivateNotification,UISceneWillDeactivateNotification];
     NSArray *labels=@[@"Will resign active",@"Entered background; destination not known",@"Will enter foreground",
         @"Became active",@"Window became key",@"Window resigned key",
-        @"Scene became active | Diag: Scene changed",@"Scene will deactivate | Diag: Scene changed"];
+        @"Scene became active",@"Scene will deactivate"];
     for(NSUInteger i=0;i<names.count;i++){
         NSString *label=labels[i];
         [center addObserverForName:names[i] object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
@@ -3968,6 +3968,19 @@ static void QBObservePlaybackActions(void) {
     }
 }
 static void QBHook(void){
+    [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil
+        queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note){
+        // The user or TikTok has already returned to the active app. Do not
+        // interact with any overlay or challenge; normal surface checks still apply.
+        for(NSNumber *delay in @[@0.22,@0.80]){
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(delay.doubleValue*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+                if(UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
+                [QBActiveFeed considerShop];
+                [QBActiveFeed considerDrama];
+                [QBActiveSearchPlayback considerDrama];
+            });
+        }
+    }];
     if(!QBVerifiedDramaBuild()){
         QBLiveLastCheck=@"LIVE host controls are unavailable on this TikTok version.";
         QBLastSearchDramaCheck=@"Automatic Search Drama detection is unavailable on this TikTok version.";

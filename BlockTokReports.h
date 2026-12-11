@@ -47,6 +47,8 @@ static NSArray<NSString *> *QBReportCodes(NSString *scope, NSString *event) {
     if([scope isEqual:@"interruption"]){
         if([event containsString:@"eventWindow=OECTuringPresentView"]||
            [event containsString:@"keyWindow=OECTuringPresentView"])return @[@"verification_window"];
+        if([event hasPrefix:@"Scene became active"])return @[@"foreground"];
+        if([event hasPrefix:@"Scene will deactivate"])return @[@"background"];
         if([event hasPrefix:@"Entered background"])return @[@"background"];
         if([event hasPrefix:@"Became active"])return [event containsString:@"GBLStreamMediaCoverView"]?
             @[@"foreground",@"stream_cover"]:@[@"foreground"];
