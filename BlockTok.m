@@ -361,36 +361,71 @@ static NSString *QBLiveConsistentInteger(id object, NSArray<NSString *> *aliases
     return result;
 }
 static char QBLiveAppearanceKey;
-static NSDictionary *QBLiveRoomSnapshot(id room) {
-    Class roomClass=NSClassFromString(@"HTSLiveRoom"),userClass=NSClassFromString(@"HTSLiveUser");
-    if(!roomClass||!userClass||![room isKindOfClass:roomClass])return nil;
-    BOOL conflict=NO;
-    NSString *roomID=QBLiveConsistentInteger(room,@[@"roomID",@"idStr"],&conflict);
-    id owner=QBGet(room,@"owner");
-    NSString *ownerID=[owner isKindOfClass:userClass]?QBLiveConsistentInteger(owner,@[@"userID",@"userIDString",@"idStr"],&conflict):nil;
-    NSString *declared=QBLiveConsistentInteger(room,@[@"ownerUserID",@"ownerUserIdStr"],&conflict);
-    if(conflict||!roomID||!ownerID||(declared&&![ownerID isEqual:declared]))return nil;
-    NSString *sec=QBConsistentID(owner,@[@"secUserID",@"secUid"]);
-    NSString *handle=QBConsistentID(owner,@[@"displayID",@"displayId"]);
-    NSDictionary *target=sec.length&&handle.length?QBLiveOwnerTarget(@{@"userID":ownerID,@"secUid":sec,@"displayID":handle}):nil;
-    return target?@{@"room":roomID,@"target":target}:nil;
-}
-static NSDictionary *QBCurrentLiveHost(UIViewController *vc) {
+static NSString *QBLiveLastCheck=@"No opened LIVE screen was detected.";
+static BOOL QBLiveOpenedSurface(UIViewController *vc) {
     Class cls=NSClassFromString(@"IESLiveRoomSlideViewController");
-    Class vmClass=NSClassFromString(@"IESLiveRoomSlideViewModel");
     UIView *root=vc.viewIfLoaded;
     UIWindow *window=root.window;
     if(!cls||![vc isKindOfClass:cls]||!window||!QBCenter(root,window)||
        UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||
-       !objc_getAssociatedObject(vc,&QBLiveAppearanceKey))return nil;
+       !objc_getAssociatedObject(vc,&QBLiveAppearanceKey))return NO;
     UIViewController *presenter=QBPresenter(window);
-    if(!presenter.isViewLoaded||[presenter isKindOfClass:UIAlertController.class]||
-       presenter.isBeingDismissed||![root isDescendantOfView:presenter.view])return nil;
+    return presenter.isViewLoaded&&![presenter isKindOfClass:UIAlertController.class]&&
+        !presenter.isBeingDismissed&&[root isDescendantOfView:presenter.view];
+}
+static id QBLiveUnwrapRoom(id value) {
+    Class roomClass=NSClassFromString(@"HTSLiveRoom");
+    if(roomClass&&[value isKindOfClass:roomClass])return value;
+    Class wrapper=NSClassFromString(@"TikTokLiveRoomModel");
+    id room=wrapper&&[value isKindOfClass:wrapper]?QBGet(value,@"roomModel"):nil;
+    return roomClass&&[room isKindOfClass:roomClass]?room:nil;
+}
+static NSDictionary *QBLiveRoomSnapshot(id room) {
+    room=QBLiveUnwrapRoom(room);
+    if(!room)return nil;
+    Class userClass=NSClassFromString(@"HTSLiveUser");
+    BOOL conflict=NO;
+    NSString *roomID=QBLiveConsistentInteger(room,@[@"roomID",@"idStr"],&conflict);
+    id owner=QBGet(room,@"owner");
+    if(!userClass||![owner isKindOfClass:userClass])owner=nil;
+    NSString *ownerID=QBLiveConsistentInteger(owner,@[@"userID",@"userIDString",@"idStr",@"id_p"],&conflict);
+    NSString *declared=QBLiveConsistentInteger(room,@[@"ownerUserID",@"ownerUserIdStr",@"ownerUserId"],&conflict);
+    if(conflict||!roomID||(declared&&ownerID&&![ownerID isEqual:declared]))return nil;
+    NSString *resolved=ownerID?:declared;
+    if(!resolved)return @{@"room":roomID};
+    NSString *sec=QBString(owner,@"secUserID")?:QBString(owner,@"secUid");
+    NSString *handle=QBString(owner,@"displayID")?:QBString(owner,@"displayId");
+    NSDictionary *target=sec.length&&handle.length?QBLiveOwnerTarget(@{@"userID":resolved,@"secUid":sec,@"displayID":handle}):nil;
+    return target?@{@"room":roomID,@"owner":resolved,@"target":target}:@{@"room":roomID,@"owner":resolved};
+}
+static NSArray *QBLiveRoomCandidates(UIViewController *vc) {
     id model=QBGet(vc,@"viewModel");
-    if(!vmClass||![model isKindOfClass:vmClass])return nil;
-    NSDictionary *current=QBLiveRoomSnapshot(QBGet(vc,@"currentRoom"));
-    NSDictionary *showing=QBLiveRoomSnapshot(QBGet(model,@"currentShowingRoom"));
-    return QBLiveSnapshotMatches(current,showing)?current:nil;
+    return @[QBGet(model,@"currentShowingRoom")?:NSNull.null,
+             QBGet(vc,@"currentRoom")?:NSNull.null,
+             QBGet(vc,@"currentLiveRoomModel")?:NSNull.null,
+             QBGet(vc,@"currentLiveRoom")?:NSNull.null];
+}
+static NSDictionary *QBCurrentLiveHost(UIViewController *vc) {
+    if(!QBLiveOpenedSurface(vc))return nil;
+    NSString *roomID=nil,*ownerID=nil;
+    NSDictionary *target=nil;
+    NSArray *candidates=QBLiveRoomCandidates(vc);
+    BOOL visibleRoom=QBLiveRoomSnapshot(candidates.firstObject)!=nil;
+    if(!visibleRoom&&!QBGetTrue(vc,NSSelectorFromString(@"roomHasLoaded"))&&
+       !QBGetTrue(vc,NSSelectorFromString(@"liveEnterRoomFullSuccess")))return nil;
+    for(id value in candidates){
+        if(!QBLiveUnwrapRoom(value))continue;
+        NSDictionary *snapshot=QBLiveRoomSnapshot(value);
+        if(!snapshot|| (roomID&&![roomID isEqual:snapshot[@"room"]]))return nil;
+        roomID=snapshot[@"room"];
+        NSString *owner=snapshot[@"owner"];
+        if(ownerID&&owner&&![ownerID isEqual:owner])return nil;
+        ownerID=owner?:ownerID;
+        NSDictionary *identity=snapshot[@"target"];
+        if(target&&identity&&![target isEqual:identity])return nil;
+        target=identity?:target;
+    }
+    return roomID&&target?@{@"room":roomID,@"target":target}:nil;
 }
 static NSString *QBCurrentDramaAccount(void) {
     id service=QBGet(NSClassFromString(@"AWEUserService"),@"sharedService");
@@ -653,6 +688,7 @@ static __weak QBController *QBActiveSearchPlayback;
     BOOL drama=supportsDrama&&QBDramaConsentMatches();
     NSString *message=[NSString stringWithFormat:@"Block confirmation: %@\nShort Drama auto-block: %@",
         confirm?@"On":@"Off",supportsDrama?(drama?@"On":@"Off"):@"Unavailable on this TikTok version"];
+    message=[message stringByAppendingFormat:@"\nLast LIVE check: %@",QBLiveLastCheck];
     UIAlertController *dialog=[UIAlertController alertControllerWithTitle:@"BlockTok Settings"
         message:message preferredStyle:UIAlertControllerStyleAlert];
     [dialog addAction:[UIAlertAction actionWithTitle:confirm?@"Turn off block confirmation":@"Turn on block confirmation"
@@ -770,7 +806,7 @@ static __weak QBController *QBActiveSearchPlayback;
     CGRect safe=root.safeAreaLayoutGuide.layoutFrame;
     if(CGRectIsEmpty(safe))return;
     CGRect movement=[self movementBoundsInView:root];
-    CGRect avatar=QBFeedAvatarFrame(root);
+    CGRect avatar=self.liveHostPlayback?CGRectNull:QBFeedAvatarFrame(root);
     CGPoint anchor=CGRectIsNull(avatar)
         ? QBClampOrigin(CGPointMake(CGRectGetMaxX(safe)-QBButtonSize-12,
                                     fmax(CGRectGetMinY(safe)+78,CGRectGetHeight(root.bounds)*0.21)),movement)
@@ -909,7 +945,7 @@ static __weak QBController *QBActiveSearchPlayback;
     if(!self.window||!QBVisible(self.feed.view))return;
     if(self.liveHostPlayback){
         NSDictionary *host=QBCurrentLiveHost(self.feed);
-        if(!host){[self feedbackNotice:@"The current LIVE host could not be verified. No block was sent."];return;}
+        if(!host){QBLiveLastCheck=@"Screen detected, but host identity was incomplete or changed.";[self feedbackNotice:@"TikTok hasn’t provided a verifiable LIVE host yet. No block was sent."];return;}
         [self blockTarget:host[@"target"] postID:host[@"room"] sender:sender automatic:NO];
         return;
     }
@@ -1381,7 +1417,7 @@ static void QBHookOpenedDramaProfile(void){
 static char QBLiveHostKey;
 static void QBRefreshLiveHost(UIViewController *vc) {
     QBController *control=objc_getAssociatedObject(vc,&QBLiveHostKey);
-    BOOL eligible=QBVerifiedDramaBuild()&&QBCurrentLiveHost(vc)!=nil;
+    BOOL eligible=QBVerifiedDramaBuild()&&QBLiveOpenedSurface(vc);
     if(!control&&eligible){
         control=[QBController new];control.feed=vc;control.window=vc.view.window;control.liveHostPlayback=YES;
         control.blockPosition=QBMakeOverlay(control,vc.view,NO);
@@ -1393,6 +1429,7 @@ static void QBRefreshLiveHost(UIViewController *vc) {
         control.button.accessibilityLabel=@"BlockTok: Block LIVE host";
         objc_setAssociatedObject(vc,&QBLiveHostKey,control,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
+    if(eligible)QBLiveLastCheck=@"Opened LIVE detected; Block button shown.";
     if(!control)return;
     control.button.hidden=!eligible;
     if(eligible){
@@ -1420,6 +1457,17 @@ static void QBHookLiveHost(void) {
             });
         }
     }),method_getTypeEncoding(am));
+    SEL update=NSSelectorFromString(@"roomDataDidUpdate:");
+    Method um=class_getInstanceMethod(cls,update);
+    NSMethodSignature *signature=um?[NSMethodSignature signatureWithObjCTypes:method_getTypeEncoding(um)]:nil;
+    if(signature.numberOfArguments==3&&signature.methodReturnType[0]=='v'&&[signature getArgumentTypeAtIndex:2][0]=='@'){
+        IMP u=method_getImplementation(um);
+        class_replaceMethod(cls,update,imp_implementationWithBlock(^(UIViewController *vc,id room){
+            ((void(*)(id,SEL,id))u)(vc,update,room);
+            __weak UIViewController *weakVC=vc;
+            dispatch_async(dispatch_get_main_queue(),^{UIViewController *current=weakVC;if(current)QBRefreshLiveHost(current);});
+        }),method_getTypeEncoding(um));
+    }
     class_replaceMethod(cls,exit,imp_implementationWithBlock(^(UIViewController *vc,BOOL animated){
         objc_setAssociatedObject(vc,&QBLiveAppearanceKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         QBRefreshLiveHost(vc);
