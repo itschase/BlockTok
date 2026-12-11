@@ -5,6 +5,7 @@
 #import <math.h>
 #import <string.h>
 #import <sys/utsname.h>
+#import <dlfcn.h>
 #import "BlockTokPlacement.h"
 
 #ifndef BLOCKTOK_VERSION
@@ -616,9 +617,25 @@ static NSIndexPath *QBLiveNextIndex(UICollectionView *list) {
         return [NSIndexPath indexPathForItem:shown.item+1 inSection:shown.section];
     return nil;
 }
+static BOOL QBLivePendingExternalOpen(void);
+static BOOL QBLivePlaybackCoverVisible(UIViewController *vc) {
+    Class cover=NSClassFromString(@"GBLStreamMediaCoverView");
+    UIView *root=vc.viewIfLoaded;
+    UIWindow *window=root.window;
+    if(!cover||!root||!window)return NO;
+    CGPoint center=CGPointMake(CGRectGetMidX(root.bounds),CGRectGetMidY(root.bounds));
+    UIView *hit=[window hitTest:[root convertPoint:center toView:window] withEvent:nil];
+    for(UIView *view=hit;view&&view!=window;view=view.superview)
+        if([view isKindOfClass:cover]&&[view isDescendantOfView:root])return YES;
+    return NO;
+}
 static BOOL QBLiveAdvanceAfterBlock(UIViewController *vc, NSString *expectedRoom, NSDictionary *target) {
     if(!vc.viewIfLoaded.window.isKeyWindow){
         QBTraceLive(@"Advance skipped: playback window does not have focus.");
+        return NO;
+    }
+    if(QBLivePendingExternalOpen()||QBLivePlaybackCoverVisible(vc)){
+        QBTraceLive(@"Advance deferred: external open pending or playback cover visible.");
         return NO;
     }
     QBTraceLiveRoom(@{@"room":expectedRoom,@"target":target});
@@ -830,12 +847,15 @@ static BOOL QBManualFeedBlockKnown(NSString *actor, NSString *target) {
     return actor.length&&target.length&&[QBConfirmedManualFeedBlocks containsObject:@[actor,target]];
 }
 static CFTimeInterval QBLastDramaAttempt;
-static const CFTimeInterval QBFeedBlockCooldown=4.0;
+static const CFTimeInterval QBFeedBlockCooldown=3.0;
 static const CFTimeInterval QBFeedProbeSpacing=0.65;
-static const int64_t QBFeedSettleMillis=250;
+static const int64_t QBFeedSettleMillis=180;
 static CFTimeInterval QBLastLiveShopAttempt;
 static NSString *QBLiveRecentExternalAccount;
 static CFTimeInterval QBLiveRecentExternalAt;
+static BOOL QBLivePendingExternalOpen(void) {
+    return QBLiveRecentExternalAccount.length&&CACurrentMediaTime()-QBLiveRecentExternalAt<=2.0;
+}
 static NSMutableSet<NSString *> *QBLiveShopAttemptedHosts;
 static NSMutableOrderedSet<NSArray<NSString *> *> *QBLiveConfirmedManualBlocks;
 static BOOL QBLiveManualBlockKnown(NSString *account, NSString *host) {
@@ -873,6 +893,33 @@ static BOOL QBHasNativeDramaCategory(id author) {
     return userClass&&[author isKindOfClass:userClass]&&
         QBIsShortDramaCategory(QBGet(author,@"category"),QBGetTrue(author,NSSelectorFromString(@"haveCategory")));
 }
+static NSMutableDictionary<NSString *,NSNumber *> *QBRecentNativeDramaCategories;
+static BOOL QBDramaCategoryConflicts(id author, NSDictionary *target) {
+    Class cls=NSClassFromString(@"AWEUserModel");
+    if(!cls||![author isKindOfClass:cls]||![target isEqual:QBDirectTarget(author)]||
+       !QBGetTrue(author,NSSelectorFromString(@"haveCategory")))return NO;
+    id category=QBGet(author,@"category");
+    return [category isKindOfClass:NSString.class]&&[category length]&&!QBIsShortDramaCategory(category,YES);
+}
+static BOOL QBDramaCategoryForBoundAuthor(id author, NSDictionary *target, BOOL allowRemembered) {
+    Class cls=NSClassFromString(@"AWEUserModel");
+    if(!cls||![author isKindOfClass:cls]||![target isEqual:QBDirectTarget(author)])return NO;
+    NSString *uid=target[@"user_id"];
+    CFTimeInterval now=CACurrentMediaTime();
+    if(QBHasNativeDramaCategory(author)){
+        if(!QBRecentNativeDramaCategories)QBRecentNativeDramaCategories=[NSMutableDictionary dictionary];
+        if(QBRecentNativeDramaCategories.count>=128&&!QBRecentNativeDramaCategories[uid])
+            [QBRecentNativeDramaCategories removeAllObjects];
+        QBRecentNativeDramaCategories[uid]=@(now);
+        return YES;
+    }
+    if(QBDramaCategoryConflicts(author,target)){
+        [QBRecentNativeDramaCategories removeObjectForKey:uid];
+        return NO;
+    }
+    NSNumber *seen=QBRecentNativeDramaCategories[uid];
+    return allowRemembered&&seen&&now-seen.doubleValue<=600.0;
+}
 static BOOL QBOrganicDramaPost(id model) {
     if(!QBPostIsRegularVideo(model))return NO;
     SEL ads=NSSelectorFromString(@"isAdsOrPseudoAds");
@@ -892,6 +939,37 @@ static BOOL QBNativeDramaAnchor(UIView *view) {
                   !strcmp(name,"_TtC21TikTokMicroSeriesImplP33_92633D17A5C65C222B1C131486CA008419DramaInfoAnchorView"));
 }
 static BOOL QBSearchContext(UIViewController *vc);
+static BOOL QBSearchBoundDramaCategory(UIView *root, id post, NSDictionary *target, NSString **reason) {
+    Class detail=NSClassFromString(@"AWEAwemeDetailCellViewController");
+    if(!detail)return NO;
+    for(UIResponder *r=root;r;r=r.nextResponder){
+        if(![r isKindOfClass:UIViewController.class])continue;
+        UIViewController *search=(UIViewController *)r;
+        if(!QBSearchContext(search))return NO;
+        NSMutableArray<UIViewController *> *children=[search.childViewControllers mutableCopy];
+        for(NSUInteger i=0;i<children.count&&i<60;i++){
+            UIViewController *owner=children[i];
+            [children addObjectsFromArray:owner.childViewControllers];
+            UIView *view=owner.viewIfLoaded;
+            if(![owner isKindOfClass:detail]||!view||![view isDescendantOfView:root]||!QBCenter(view,root))continue;
+            id model=QBModel(owner);
+            if(!QBModelsMatch(model,post)||![target isEqual:QBDirectTarget(QBAuthor(model))]){
+                if(reason)*reason=@"Search detail owner did not bind to the centered post";
+                continue;
+            }
+            NSArray *authors=@[QBGet(model,@"author")?:NSNull.null,QBGet(owner,@"authorModel")?:NSNull.null,
+                QBGet(owner,@"userModel")?:NSNull.null];
+            BOOL conflict=NO;
+            for(id author in authors)if(QBDramaCategoryConflicts(author,target)){conflict=YES;break;}
+            if(conflict)continue;
+            if(QBDramaCategoryForBoundAuthor(authors[0],target,YES)||
+               QBDramaCategoryForBoundAuthor(authors[1],target,NO)||
+               QBDramaCategoryForBoundAuthor(authors[2],target,NO))return YES;
+        }
+        return NO;
+    }
+    return NO;
+}
 // Both native signals must belong to the centered post's matching creator.
 static BOOL QBVerifiedDramaSignalDetail(id post, UIView *root, NSString **reason) {
     if(reason)*reason=@"post not verified as organic video";
@@ -903,7 +981,8 @@ static BOOL QBVerifiedDramaSignalDetail(id post, UIView *root, NSString **reason
     // 48.1.0 declares AWEAwemeModel.author as AWEUserModel and its category as NSString.
     // Do not accept alternate projections, captions, bios, or post-level categories.
     id author=QBGet(post,@"author");
-    if([target isEqual:QBDirectTarget(author)]&&QBHasNativeDramaCategory(author))return YES;
+    if(QBDramaCategoryForBoundAuthor(author,target,NO)||
+       (!QBDramaCategoryConflicts(author,target)&&QBSearchBoundDramaCategory(root,post,target,reason)))return YES;
     Class pineView=NSClassFromString(@"TTKFeedBannerTemplateView");
     Class pineModel=NSClassFromString(@"TTKFeedBannerPineDramaViewModel");
     NSMutableArray *views=[NSMutableArray array];QBViews(root,views);
@@ -1494,6 +1573,7 @@ static __weak QBController *QBActiveSearchPlayback;
         confirm?@"On":@"Off",supportsDrama?(drama?@"On":@"Off"):@"Unavailable on this TikTok version",
         supportsShop?(shop?@"On":@"Off"):@"Unavailable on this TikTok version",
         supportsDrama?(QBLiveShoppingConfigured(QBCurrentDramaAccount())?(QBLiveShoppingConsentMatches()?@"On":@"On (paused)"):@"Off"):@"Unavailable on this TikTok version"];
+    if(!supportsDrama)message=[message stringByAppendingString:@"\nLIVE host controls and automatic detectors require TikTok 48.1.0 in this preview."];
     message=[message stringByAppendingFormat:@"\nLast LIVE check: %@",QBLiveLastCheck];
     message=[message stringByAppendingFormat:@"\nLast search drama check: %@",QBLastSearchDramaCheck];
     if(QBUpdateMessage)message=[message stringByAppendingFormat:@"\n%@",QBUpdateMessage];
@@ -1627,7 +1707,8 @@ static __weak QBController *QBActiveSearchPlayback;
             handler:^(__unused UIAlertAction *action){QBPreviewReport(window,presenter,root);}]];
     }
     [dialog addAction:[UIAlertAction actionWithTitle:@"Copy diagnostics" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
-        NSString *shopStatus=QBLiveShoppingConfigured(QBCurrentDramaAccount())?(QBLiveShoppingConsentMatches()?@"On":@"On (paused)"):@"Off";
+        NSString *shopStatus=!QBVerifiedDramaBuild()?@"Unsupported":
+            (QBLiveShoppingConfigured(QBCurrentDramaAccount())?(QBLiveShoppingConsentMatches()?@"On":@"On (paused)"):@"Off");
         NSString *history=QBLiveTrace.count?[QBLiveTrace componentsJoinedByString:@"\n"]:@"No session events captured.";
         if(QBLiveEarlierEvents)history=[NSString stringWithFormat:@"Earlier events omitted: %lu\n%@",(unsigned long)QBLiveEarlierEvents,history];
         NSString *report=[NSString stringWithFormat:@"BlockTok %s session diagnostics\nShop detector: native renderer setup\nTikTok %@ | iOS %@ | Device %@\nBlock confirmation: %@ | Short Drama: %@ | For You Shop: %@\nLIVE Shop: %@ | Consecutive confirmed blocks: %lu\nPublic handles may appear; room numbers are local labels.\nLast LIVE check: %@\nLast search drama check: %@\n%@",
@@ -2298,6 +2379,11 @@ static __weak QBController *QBActiveSearchPlayback;
                 [self finish:nil];
                 return;
             }
+            if(liveAuto&&(QBLivePendingExternalOpen()||QBLivePlaybackCoverVisible(self.feed))){
+                QBTraceAction(traceScope,@"Automatic LIVE block deferred: external open pending or playback cover visible.",target);
+                [self finish:nil];
+                return;
+            }
             QBFollowState follow=QBFeedFollowState(QBAuthor(current));
             if(!self.liveHostPlayback&&follow!=QBNotFollowing){
                 QBTraceAction(traceScope,follow==QBFollowing?@"Protected: you follow this creator.":@"Protected: follow status unavailable.",target);
@@ -2398,11 +2484,13 @@ static __weak QBController *QBActiveSearchPlayback;
                     if([liveActor isEqual:QBCurrentDramaAccount()]&&QBLiveShoppingConsentMatches())
                         QBLiveCheckAfterBlock(self.feed,postID);
                     [self feedbackNotice:@"LIVE host blocked."];
-                    if([liveActor isEqual:QBCurrentDramaAccount()]&&!QBLiveAdvanceAfterBlock(self.feed,postID,target)){
+                    if([liveActor isEqual:QBCurrentDramaAccount()]&&!QBLiveShoppingPaused(liveActor)&&
+                       !QBLiveAdvanceAfterBlock(self.feed,postID,target)){
                         __weak UIViewController *weakVC=self.feed;
                         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
                             UIViewController *vc=weakVC;
-                            if(vc&&[liveActor isEqual:QBCurrentDramaAccount()]&&(!liveAuto||QBLiveShoppingConsentMatches()))QBLiveAdvanceAfterBlock(vc,postID,target);
+                            if(vc&&[liveActor isEqual:QBCurrentDramaAccount()]&&!QBLiveShoppingPaused(liveActor)&&
+                               (!liveAuto||QBLiveShoppingConsentMatches()))QBLiveAdvanceAfterBlock(vc,postID,target);
                         });
                     }
                 }
@@ -2867,6 +2955,10 @@ static void QBRefreshLiveHost(UIViewController *vc) {
                 QBSetLiveCheck(@"Shop LIVE detected; waiting for the next eligible check.");
                 return;
             }
+            if(!vc.viewIfLoaded.window.isKeyWindow||QBLivePendingExternalOpen()||QBLivePlaybackCoverVisible(vc)){
+                QBSetLiveCheck(@"Shop LIVE detected; waiting for playback to regain focus after a cover or external open.");
+                return;
+            }
             QBSetLiveCheck(@"LIVE host and Shop signal verified.");
             control.dramaCheckQueued=YES;
             __weak QBController *weakControl=control;
@@ -2946,7 +3038,7 @@ static void QBHookLiveShopSignal(void) {
         if(!account.length||CACurrentMediaTime()-openAt>2.0||
            ![account isEqual:QBCurrentDramaAccount()]||!QBLiveShoppingConfigured(account))return;
         QBSaveLivePause(NSUserDefaults.standardUserDefaults,account,YES);
-        QBSetLiveCheck(@"LIVE Shop paused after an external handoff near an automatic block.");
+        QBSetLiveCheck(@"LIVE Shop paused after an external handoff while LIVE was open.");
     }];
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *notification){
         NSString *account=QBCurrentDramaAccount();
@@ -3339,6 +3431,24 @@ static BOOL QBDiagPlaybackInteraction(UIView *view, QBController *control) {
         [view isDescendantOfView:presenter.viewIfLoaded]&&
         [root isDescendantOfView:presenter.presentingViewController.viewIfLoaded];
 }
+static NSString *QBExternalCallerKind(void) {
+    Dl_info own={0};
+    dladdr((const void *)&QBExternalCallerKind,&own);
+    NSString *bundle=[NSBundle.mainBundle.bundlePath stringByAppendingString:@"/"];
+    NSString *executable=NSBundle.mainBundle.executablePath;
+    NSArray<NSNumber *> *frames=NSThread.callStackReturnAddresses;
+    for(NSUInteger i=1;i<MIN(frames.count,12);i++){
+        Dl_info info={0};
+        if(!dladdr((const void *)(uintptr_t)frames[i].unsignedLongLongValue,&info)||!info.dli_fname||
+           (own.dli_fbase&&info.dli_fbase==own.dli_fbase))continue;
+        NSString *path=[NSString stringWithUTF8String:info.dli_fname];
+        if(!path.length||[path hasPrefix:@"/System/"]||[path hasPrefix:@"/usr/lib/"])continue;
+        if([path isEqual:executable])return @"Caller frame: app executable";
+        if([path hasPrefix:bundle])return @"Caller frame: bundled module";
+        return @"Caller frame: outside app bundle";
+    }
+    return @"Caller frame: unverified";
+}
 static void QBObserveExternalOpenRequests(void) {
     SEL selector=@selector(openURL:options:completionHandler:);
     Method method=class_getInstanceMethod(UIApplication.class,selector);
@@ -3347,16 +3457,15 @@ static void QBObserveExternalOpenRequests(void) {
     if(!QBTraceHookSignature([NSMethodSignature signatureWithObjCTypes:types],@[@"@",@"@",@"@?"]))return;
     IMP original=method_getImplementation(method);
     IMP observe=imp_implementationWithBlock(^(UIApplication *app, NSURL *url, NSDictionary *options, id completion){
-        if(NSThread.isMainThread&&QBLastLiveShopAttempt>0&&CACurrentMediaTime()-QBLastLiveShopAttempt<=3.0&&
-           QBLiveOpenedSurface(QBActiveLiveHost.feed)&&QBLiveShoppingConsentMatches()){
+        if(NSThread.isMainThread&&QBLiveOpenedSurface(QBActiveLiveHost.feed)&&QBLiveShoppingConsentMatches()){
             QBLiveRecentExternalAccount=[QBCurrentDramaAccount() copy];
             QBLiveRecentExternalAt=CACurrentMediaTime();
         }
         if(NSThread.isMainThread&&QBDeepDiagnostics()&&(QBDiagPlayback(nil)||QBLastVisibleTrace)){
             NSString *scheme=[url isKindOfClass:NSURL.class]?url.scheme.lowercaseString:nil;
             NSString *kind=([scheme isEqual:@"https"]||[scheme isEqual:@"http"])?@"web":(scheme.length?@"other scheme":@"unverified");
-            QBIncident(@"External open",[NSString stringWithFormat:@"%@ request; destination unverified | %@",
-                kind,QBInterruptionSnapshot()],nil);
+            QBIncident(@"External open",[NSString stringWithFormat:@"%@ request; destination unverified | %@ | %@",
+                kind,QBExternalCallerKind(),QBInterruptionSnapshot()],nil);
         }
         ((void(*)(id,SEL,id,id,id))original)(app,selector,url,options,completion);
     });
@@ -3446,6 +3555,10 @@ static void QBObservePlaybackActions(void) {
     }
 }
 static void QBHook(void){
+    if(!QBVerifiedDramaBuild()){
+        QBLiveLastCheck=@"LIVE host controls are unavailable on this TikTok version.";
+        QBLastSearchDramaCheck=@"Automatic Search Drama detection is unavailable on this TikTok version.";
+    }
     QBInstallUpdateObserver();
     QBObserveInterruptions();
     QBFeedbackOwners=[NSMapTable weakToStrongObjectsMapTable];

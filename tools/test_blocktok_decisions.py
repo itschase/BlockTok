@@ -231,6 +231,9 @@ int main(void) {
         check([QBReportDetails(@"interruption",@"Window became key | eventWindow=OECTuringPresentView root=OECTuringNavigationController | @synthetic sameWindow=0")
             isEqual:@[@"Separate key window",@"Window became key",@"OECTuringPresentView",@"OECTuringNavigationController"]],
             "window and controller survive without exporting arbitrary text");
+        check([QBReportDetails(@"external",@"other scheme request; destination unverified | Caller frame: bundled module | https://example.invalid/?token=synthetic")
+            isEqual:@[@"Other open requested",@"Caller frame: bundled module"]],
+            "caller category survives without exporting a path or URL");
         check(!QBRedactedReport(@[],@[],@"1.2.1",@"48.1.0",@"27.2.1"),"empty report cannot be submitted");
         check(!QBRedactedReport(@[],@[],@"1.2.1",@"48.1.0 token=private",@"27.2.1"),"text in a version is rejected");
         printf("%u BlockTok decision checks passed (no iPhone or network).\n", checks);

@@ -28,6 +28,7 @@ static NSArray<NSString *> *QBReportCodes(NSString *scope, NSString *event) {
         ])if([event containsString:pair[0]]&&![codes containsObject:pair[1]])[codes addObject:pair[1]];
         if([event containsString:@"native renderer visible but not bound"]||
            [event containsString:@"post not verified as organic video"])[codes addObject:@"not_verified"];
+        if([event containsString:@"decision at mark: Drama=unsupported"]) [codes addObject:@"not_verified"];
         return codes;
     }
     if([scope isEqual:@"interruption"]){
@@ -77,6 +78,13 @@ static NSArray<NSString *> *QBReportDetails(NSString *scope, NSString *event) {
         @[@"blockTokDialog=1",@"BlockTok presentation"],@[@"BlockTok dialog=1",@"BlockTok presentation"],
         @[@"No visible playback",@"No visible playback"],@[@"web request;",@"Web open requested"],
         @[@"other scheme request;",@"Other open requested"],@[@"callback after",@"Native block response"],
+        @[@"Caller frame: app executable",@"Caller frame: app executable"],
+        @[@"Caller frame: bundled module",@"Caller frame: bundled module"],
+        @[@"Caller frame: outside app bundle",@"Caller frame: outside app bundle"],
+        @[@"Caller frame: unverified",@"Caller frame: unverified"],
+        @[@"Search detail owner did not bind",@"Search owner mismatch"],
+        @[@"LIVE Shop paused after an external handoff",@"LIVE Shop paused after external open"],
+        @[@"decision at mark: Drama=unsupported",@"TikTok version unsupported for native detectors"],
         @[@"acceptedByController=1",@"Controller accepted reply"],@[@"declined the block",@"Native block declined"],
         @[@"post or room changed",@"Observed item changed"],@[@"Will resign active",@"Application will resign active"],
         @[@"Will enter foreground",@"Application will enter foreground"],@[@"Window became key",@"Window became key"],
@@ -84,6 +92,7 @@ static NSArray<NSString *> *QBReportDetails(NSString *scope, NSString *event) {
         @[@"Manual block requested",@"Manual block requested"],@[@"TikTok room commerce data",@"Room commerce data"],
         @[@"standard Shop detection window",@"Standard room check"],@[@"extended Shop detection window",@"Extended room check"],
         @[@"already confirmed for this host",@"Manual LIVE already confirmed"],
+        @[@"external open pending or playback cover visible",@"LIVE action deferred for cover or handoff"],
         @[@"playback window does not have focus",@"Playback window lacks focus"]
     ])if([event containsString:pair[0]])[details addObject:pair[1]];
     for(NSString *value in @[@"For You",@"Search",@"LIVE"]){
