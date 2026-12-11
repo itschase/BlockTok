@@ -22,10 +22,23 @@ FUNCTIONS = (
     + between("static NSString *QBPostID(", "static char QBCellModelKey;")
     + between("static BOOL QBModelsMatch(", "static BOOL QBCenter(")
     + between("static NSString *QBConsistentID(", "static const char *QBType(")
+    + between("static const char *QBType(", "static QBFollowState QBFeedFollowState(")
+    + between("static NSString *QBLivePositiveInteger(", "static char QBLiveAppearanceKey;")
+    + between("static NSString *const QBLiveShoppingPreferenceKey", "static BOOL QBLiveShoppingPaused(")
+    + between("static NSString *const QBUnifiedShopPreferenceKey", "static BOOL QBLiveShoppingConfigured(")
     + between("static BOOL QBExplicitStatus(", "static BOOL QBSubmitBlock(")
 )
 
 CASES = r"""
+@interface LiveNumericFixture : NSObject
+@property(nonatomic) unsigned long long roomID;
+@property(nonatomic) int rank;
+@property(nonatomic) long long followStatus;
+@property(nonatomic) BOOL following;
+@end
+@implementation LiveNumericFixture
+@end
+
 static unsigned checks;
 static void check(BOOL condition, const char *name) {
     if (!condition) { fprintf(stderr, "Failure: %s\n", name); exit(1); }
@@ -53,11 +66,102 @@ int main(void) {
         check(QBResolveVisibleModels(@[],visible,YES)==nil, "search cannot use a non-visible model alone");
         check(QBResolveVisibleModels(@[],visible,NO)==visible, "For You still supports the known direct feed");
         check(QBResolveVisibleModels(@[visible],nil,YES)==visible, "one corroborated search video is usable");
-        check(QBResolveVisibleModels(@[visible],otherPost,YES)==nil, "a different search result is rejected");
+        check(QBResolveVisibleModels(@[visible],otherPost,YES)==nil, "a conflicting direct model is rejected by the strict resolver");
+        check(QBResolveSearchPlaybackModels(@[otherPost])==otherPost, "settled search targets the new centered result independently of the launcher");
+        check(QBResolveSearchPlaybackModels(@[visible,otherPost])==nil, "two different visible search results are not actionable");
+        check(QBResolveSearchPlaybackModels(@[])==nil, "search grid or empty playback cannot produce a target");
+        check(QBMayAutoBlockDramaProfile(@"owner",@"owner",@"other",YES), "an exact categorized opened profile may qualify");
+        check(!QBMayAutoBlockDramaProfile(@"owner",@"changed",@"other",YES), "an account switch cannot authorize a profile block");
+        check(!QBMayAutoBlockDramaProfile(@"owner",@"owner",@"owner",YES), "a profile must not target the current login");
+        check(!QBMayAutoBlockDramaProfile(@"owner",@"owner",@"other",NO), "an unverified or hidden profile is not actionable");
         check(QBResolveVisibleModels(@[visible,otherAuthor],nil,YES)==nil, "different visible creators cannot be guessed");
         check(QBFeedbackPostMatches(@"1",@"1"), "native feedback remains on the original post");
         check(!QBFeedbackPostMatches(@"1",@"2"), "scrolling cancels feedback");
         check(!QBFeedbackPostMatches(@"",@"")&&!QBFeedbackPostMatches(@"1",nil), "missing post IDs cannot send feedback");
+        check(QBIsShortDramaCategory(@"Short Drama",YES), "exact trusted profile category matches independently of a card");
+        check(QBIsShortDramaCategory(@" short drama ",YES), "category ignores only case and surrounding whitespace");
+        check(!QBIsShortDramaCategory(@"Short Drama",NO), "category not populated by native author does not qualify");
+        check(!QBIsShortDramaCategory(@"Short Drama Channel",YES), "lookalike category does not qualify");
+        check(!QBIsShortDramaCategory(@"Drama",YES), "broader category does not qualify");
+        check(!QBIsShortDramaCategory(@42,YES)&&!QBIsShortDramaCategory(nil,YES), "numeric and absent payloads do not qualify");
+        check(QBMayAutoBlockDrama(@"1",@"1",@"2",@"post-a",@"post-a",YES), "verified session, creator, post, and native proof pass");
+        check(!QBMayAutoBlockDrama(@"1",@"3",@"2",@"post-a",@"post-a",YES), "account switching revokes the previous consent");
+        check(!QBMayAutoBlockDrama(@"1",@"1",@"1",@"post-a",@"post-a",YES), "automatic mode never targets the signed-in account");
+        check(!QBMayAutoBlockDrama(@"1",@"1",@"2",@"post-a",@"post-b",YES), "scrolling cancels an automatic block");
+        check(!QBMayAutoBlockDrama(@"1",@"1",@"2",@"post-a",@"post-a",NO), "without native proof no automatic block");
+        check(!QBMayAutoBlockDrama(nil,@"1",@"2",@"post-a",@"post-a",YES), "automatic mode requires explicit consent");
+        check(!QBMayAutoBlockDrama(@"1",@"1",nil,@"post-a",@"post-a",YES), "missing creator identity stops before sending");
+        NSDictionary *creator = QBDirectTarget(a);
+        NSDictionary *otherCreator = QBDirectTarget(different);
+        check(QBShopBindingMatches(creator, creator, @"1", @"1", @[@"12345"]), "current product card matches its exact creator and post");
+        check(!QBShopBindingMatches(creator, creator, @"1", @"2", @[@"12345"]), "different post cannot reuse a Shop card");
+        check(!QBShopBindingMatches(creator, otherCreator, @"1", @"1", @[@"12345"]), "different creator cannot inherit the previous Shop card");
+        check(!QBShopBindingMatches(creator, creator, @"1", @"1", @[@"TikTok Shop"]), "user-facing text is not a product identifier");
+        check(!QBShopProductIDsValid(nil)&&!QBShopProductIDsValid(@[])&&!QBShopProductIDsValid(@"123"), "missing or non-array product IDs fail closed");
+        check(!QBShopProductIDsValid(@[@0])&&!QBShopProductIDsValid(@[@"00"])&&!QBShopProductIDsValid(@[@"123", @""]), "zero, number objects, and partial lists fail closed");
+        check(QBShopExposedProductMatches(YES,YES,@"12345"), "a native exposed first-party product can match without custom UI");
+        check(!QBShopExposedProductMatches(NO,YES,@"12345"), "unrendered preload must not count as product exposure");
+        check(!QBShopExposedProductMatches(YES,NO,@"12345"), "external product links must not trigger");
+        check(!QBShopExposedProductMatches(YES,YES,@"Shop")&&!QBShopExposedProductMatches(YES,YES,nil), "labels and missing IDs are not native proof");
+        check(QBShopRendererProof(YES,YES,YES,NO,@[@"12345"],nil), "native renderer with matching closed-loop products");
+        check(QBShopRendererProof(YES,YES,NO,YES,nil,@"12345"), "typed first-party product can prove the compact renderer");
+        check(!QBShopRendererProof(NO,YES,YES,YES,@[@"12345"],@"12345"), "ads and unknown ad state must be rejected");
+        check(!QBShopRendererProof(YES,NO,YES,YES,@[@"12345"],@"12345"), "stale renderer cannot target a different post");
+        check(!QBShopRendererProof(YES,YES,NO,NO,@[@"12345"],@"12345"), "product IDs cannot prove an external link");
+        NSDictionary *liveOwner=@{@"userID":@"4321",@"idStr":@"4321",@"secUid":@"creator-A",@"displayID":@"artist.a"};
+        NSDictionary *liveTarget=QBLiveOwnerTarget(liveOwner);
+        check([liveTarget isEqual:QBDirectTarget(a)], "LIVE verified identity uses the usual block payload");
+        check(QBLiveOwnerTarget(@{@"userID":@"4321",@"idStr":@"9876",@"secUid":@"creator-A",@"displayID":@"artist.a"})==nil,
+              "conflicting LIVE host IDs fail closed");
+        check(QBLiveOwnerTarget(@{@"userID":@"4321",@"secUid":@"creator-A",@"nickname":@"artist.a"})==nil,
+              "LIVE nickname cannot stand in for a handle");
+        LiveNumericFixture *numeric=[LiveNumericFixture new];
+        numeric.roomID=18446744073709551610ULL;
+        numeric.rank=3;
+        SEL statusSelector=@selector(followStatus), followSelector=@selector(following);
+        check(QBReadNativeFollow(numeric,statusSelector,followSelector)==QBNotFollowing,"only a verified zero state allows auto-block");
+        numeric.following=YES;
+        check(QBReadNativeFollow(numeric,statusSelector,followSelector)==QBFollowing,"a positive native following flag protects the account");
+        numeric.following=NO;numeric.followStatus=2;
+        check(QBReadNativeFollow(numeric,statusSelector,followSelector)==QBFollowing,"mutual or conflicting following state protects the account");
+        numeric.followStatus=3;
+        check(QBReadNativeFollow(numeric,statusSelector,followSelector)==QBFollowUnknown,"unrecognized relationship state is not zero");
+        check(QBReadNativeFollow(numeric,@selector(roomID),followSelector)==QBFollowUnknown,"unexpected getter type cannot authorize a block");
+        check(QBReadNativeFollow(nil,statusSelector,followSelector)==QBFollowUnknown,"missing follow status cannot authorize a block");
+
+        check([QBLivePositiveInteger(numeric,@"roomID") isEqual:@"18446744073709551610"], "unsigned native room ID keeps full precision");
+        check([QBLivePositiveInteger(numeric,@"rank") isEqual:@"3"], "native integer Shopping rank is accepted");
+        numeric.rank=-1;
+        check(!QBLivePositiveInteger(numeric,@"rank"), "negative rank cannot qualify");
+        BOOL conflict=NO;
+        check(!QBLiveConsistentInteger(@{@"userID":@"12",@"idStr":@"34"}, @[@"userID",@"idStr"], &conflict)&&conflict, "conflicting scalar and string aliases reject the identity");
+        check(!QBLivePositiveInteger(@{@"id":@"01"},@"id"), "noncanonical identifiers are not accepted");
+        NSDictionary *room=@{@"room":@"3",@"target":liveTarget};
+        check(QBLiveSnapshotMatches(room,room), "same room and host match");
+        check(!QBLiveSnapshotMatches(room,@{@"room":@"4",@"target":liveTarget}), "moving to another room cancels LIVE blocking");
+        check(!QBLiveSnapshotMatches(room,@{@"room":@"3",@"target":QBDirectTarget(different)}), "changed host cancels LIVE blocking");
+        NSString *domain=[@"com.itschase.blocktok.fixture." stringByAppendingString:NSUUID.UUID.UUIDString];
+        NSUserDefaults *defaults=[[NSUserDefaults alloc] initWithSuiteName:domain];
+        check(!QBLiveShoppingSaved(defaults,@"account-a"), "LIVE Shopping starts off");
+        [defaults setObject:@{@"account-a":@YES} forKey:QBLiveShoppingPreferenceKey];
+        NSUserDefaults *reopened=[[NSUserDefaults alloc] initWithSuiteName:domain];
+        check(QBLiveShoppingSaved(reopened,@"account-a")&&!QBLiveShoppingSaved(reopened,@"account-b"), "LIVE Shopping is saved and account-scoped");
+        [reopened setObject:@{@"account-b":@YES} forKey:QBLiveShoppingPreferenceKey];
+        check(!QBLiveShoppingSaved(defaults,@"account-a")&&QBLiveShoppingSaved(defaults,@"account-b"), "turning it off preserves the other account preference");
+        QBSaveLivePause(defaults,@"account-b",YES);
+        check(QBLivePauseSaved(reopened,@"account-b")&&!QBLivePauseSaved(reopened,@"account-a"), "a foreground interruption persists only for the affected account");
+        QBSaveSeparateShop(reopened,@"account-b",YES,NO);
+        QBSaveSeparateShop(reopened,@"account-b",YES,YES);
+        check(QBLivePauseSaved(defaults,@"account-b"), "a preference toggle cannot clear an interruption");
+        QBSaveLivePause(reopened,@"account-b",NO);
+        check(!QBLivePauseSaved(defaults,@"account-b"), "explicit resume clears the stored pause");
+        check(QBLiveProbeWindow(0)==10.0&&QBLiveProbeWindow(3)==10.0,"standard LIVE detection window");
+        check(QBLiveProbeWindow(4)==16.0&&QBLiveProbeWindow(40)==16.0,"confirmed streak extends reads within a bounded window, not block retries");
+        [defaults setObject:@{@"account-a":@YES} forKey:QBUnifiedShopPreferenceKey];
+        check(QBSeparateShopSaved(reopened,@"account-a",NO)&&QBSeparateShopSaved(reopened,@"account-a",YES),"carry the explicit combined choice into the two switches");
+        QBSaveSeparateShop(defaults,@"account-a",NO,NO);
+        check(!QBSeparateShopSaved(reopened,@"account-a",NO)&&QBSeparateShopSaved(reopened,@"account-a",YES),"turning off For You Shop does not change LIVE");
+        [defaults removePersistentDomainForName:domain];
         NSInteger status = -100;
         check(QBExplicitStatus(@{@"status_code":@0}, &status) && status == 0, "explicit numeric success");
         check(QBExplicitStatus(@{@"status_code":@"0"}, &status) && status == 0, "explicit string success");
