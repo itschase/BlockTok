@@ -3931,10 +3931,8 @@ static QBController *QBDiagInteractionPlayback(UIWindow *window) {
     QBController *live=QBDiagPlayback(nil);
     return live.liveHostPlayback&&live.feed.viewIfLoaded.window.windowScene==window.windowScene?live:nil;
 }
-static NSString *QBExternalAppCallSites(void) {
-    const struct mach_header *header=_dyld_get_image_header(0);
-    if(!header||header->magic!=MH_MAGIC_64)return @"app call site unobserved";
-    const struct mach_header_64 *mainImage=(const struct mach_header_64 *)header;
+static NSString *QBExternalImageUUID(const struct mach_header_64 *mainImage) {
+    if(!mainImage||mainImage->magic!=MH_MAGIC_64)return nil;
     const uint8_t *cursor=(const uint8_t *)(mainImage+1);
     size_t remaining=mainImage->sizeofcmds;
     NSString *uuid=nil;
@@ -3948,19 +3946,36 @@ static NSString *QBExternalAppCallSites(void) {
         cursor+=command->cmdsize;
         remaining-=command->cmdsize;
     }
+    return uuid;
+}
+static NSString *QBExternalAppCallSites(void) {
+    const struct mach_header *header=_dyld_get_image_header(0);
+    NSString *core=[NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:
+        @"Frameworks/MusicallyCore.framework/MusicallyCore"];
     NSMutableArray<NSString *> *sites=[NSMutableArray array];
     NSArray<NSNumber *> *frames=NSThread.callStackReturnAddresses;
-    uintptr_t base=(uintptr_t)header;
-    for(NSUInteger i=1;i<MIN(frames.count,24)&&sites.count<4;i++){
+    const void *previousImage=NULL;
+    for(NSUInteger i=1;i<MIN(frames.count,24)&&sites.count<5;i++){
         uintptr_t pc=(uintptr_t)frames[i].unsignedLongLongValue;
         Dl_info info={0};
-        if(pc<=base||!dladdr((const void *)(pc-1),&info)||info.dli_fbase!=(const void *)header)continue;
+        if(!pc||!dladdr((const void *)(pc-1),&info)||!info.dli_fbase)continue;
+        if(info.dli_fbase!=(const void *)header){
+            NSString *image=info.dli_fname?[NSString stringWithUTF8String:info.dli_fname]:nil;
+            if(![image.stringByStandardizingPath isEqual:core.stringByStandardizingPath])continue;
+        }
+        uintptr_t base=(uintptr_t)info.dli_fbase;
+        if(pc<=base)continue;
+        if(info.dli_fbase!=previousImage){
+            if(sites.count>3)break;
+            NSString *uuid=QBExternalImageUUID(info.dli_fbase);
+            [sites addObject:[NSString stringWithFormat:@"App image UUID: %@",uuid?:@"unknown"]];
+            previousImage=info.dli_fbase;
+        }
         [sites addObject:[NSString stringWithFormat:@"App call site: f%lu +0x%llx",
             (unsigned long)i,(unsigned long long)(pc-base)]];
     }
     if(!sites.count)return @"App call site: unobserved";
-    return [NSString stringWithFormat:@"App image UUID: %@ | %@",
-        uuid?:@"unknown",[sites componentsJoinedByString:@" | "]];
+    return [sites componentsJoinedByString:@" | "];
 }
 static NSString *QBExternalCallerKind(void) {
     Dl_info own={0};
