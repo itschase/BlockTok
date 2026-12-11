@@ -1,7 +1,7 @@
 name: BlockTok public diagnostic issues
 on:
   schedule:
-    - cron: '17,47 * * * *'
+    - cron: '7,17,27,37,47,57 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -23,8 +23,9 @@ jobs:
           persist-credentials: false
       - name: Test report to issue conversion
         run: node --test tools/test-diagnostic-issues.mjs
-      - name: File opted-in public diagnostics
+      - name: File BlockTok diagnostic tickets
         env:
           ISSUE_QUEUE_KEY: ${{ secrets.BLOCKTOK_ISSUE_QUEUE_KEY }}
+          DISCORD_ISSUES_WEBHOOK: ${{ secrets.DISCORD_ISSUES_WEBHOOK }}
           GH_TOKEN: ${{ github.token }}
         run: node tools/publish-diagnostic-issues.mjs

@@ -1,38 +1,20 @@
-import { createHash } from "node:crypto";
+import { notifyIssue } from "./discord-issue-alert.mjs";
 import { pathToFileURL } from "node:url";
 
 const repo = "itschase/BlockTok";
-const queue = "https://apps.itschase.workers.dev/api/blocktok/v1/public-issue-queue";
-const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const version = /^\d{1,3}\.\d{1,3}(?:\.\d{1,3})?$/;
-const safeEvent = /^[a-z_]{1,36}$/;
-const safeDetail = /^[A-Za-z0-9 .:#'-]{1,104}$/;
+const queue = "https://apps.itschase.workers.dev/api/blocktok/v1/ticket-queue";
+const ticketId = /^[a-f0-9]{64}$/;
+export function makeIssue(marker) {
+  if(typeof marker!=="string"||!ticketId.test(marker)) return null;
+  return {title:"BlockTok diagnostic ("+marker.slice(0,12)+")",
+    body:"<!-- blocktok-diagnostic-ticket:"+marker+" -->\n"+
+      "A BlockTok diagnostic is available for maintainers to review. Its log is not public and is not included in this issue.",
+    assignees:["itschase"],labels:["bug"],type:"Bug",status:"Todo"};
+}
 
-export function makeIssue(row) {
-  const { id, report } = row ?? {};
-  if (!uuid.test(id ?? "") || report?.schema !== 3 || report.publication !== "github_public" ||
-      ![report.blocktok,report.tiktok,report.ios].every(v=>typeof v==="string"&&version.test(v)) ||
-      !Array.isArray(report.events) || report.events.length < 1 || report.events.length > 600) return null;
-  if (!report.events.every(e=>Array.isArray(e)&&e.length===5&&
-      Number.isSafeInteger(e[0])&&e[0]>=0&&e[0]<=604800000&&
-      typeof e[1]==="string"&&safeEvent.test(e[1])&&typeof e[2]==="string"&&safeEvent.test(e[2])&&
-      Number.isSafeInteger(e[3])&&e[3]>=0&&e[3]<=100000&&
-      Array.isArray(e[4])&&e[4].length<=20&&e[4].every(x=>typeof x==="string"&&safeDetail.test(x)&&
-          !x.startsWith("UI class: ")&&!x.startsWith("Native selector: ")))) return null;
-  const marker = createHash("sha256").update(id).digest("hex");
-  const body = [
-    "<!-- blocktok-public-report:"+marker+" -->",
-    "Submitted from BlockTok with explicit consent to public posting. Times are milliseconds since logging began.",
-    "",
-    "BlockTok "+report.blocktok+" | TikTok "+report.tiktok+" | iOS "+report.ios,
-    "",
-    "```text",
-    ...report.events.map(e=>[e[0],e[1],e[2],e[3]||"-",e[4].join("; ")].join(" | ")),
-    "```",
-  ].join("\n");
-  if (Buffer.byteLength(body)>62000) return null;
-  return { title:"BlockTok diagnostic ("+marker.slice(0,12)+")",body,
-    assignees:["itschase"], labels:["bug"],type:"Bug",status:"Todo" };
+export function hasExpectedFields(issue) {
+  return Boolean(issue?.assignees?.some(a=>a.login==="itschase") && issue.labels?.some(l=>l.name==="bug") &&
+    (issue.type?.name ?? issue.type)==="Bug" && String(issue.status?.name ?? issue.status).toLowerCase()==="todo");
 }
 
 async function json(url, key, request = {}) {
@@ -46,22 +28,25 @@ async function json(url, key, request = {}) {
 }
 
 export async function publish(queueKey, githubToken) {
-  if (!queueKey) { console.log("Public intake not enabled."); return; }
+  if (!queueKey) { console.log("Ticket routing not enabled."); return; }
   if (!githubToken) throw new Error("GitHub issues credential missing.");
   const base="https://api.github.com/repos/"+repo;
+  const repository = await json(base,githubToken);
+  if(repository.id!==1490406458||repository.private!==false||repository.full_name?.toLowerCase()!==repo.toLowerCase())
+    throw new Error("Refused to post: destination is not the expected BlockTok repository.");
   const ids = new Set();
   let cursor = null;
   for (let page = 0; page < 8; page++) {
     const u = new URL(queue);
     if (cursor) u.searchParams.set("cursor",cursor);
     const result = await json(u.href,queueKey);
-    if (!Array.isArray(result?.ids)||!result.ids.every(id=>typeof id==="string"&&uuid.test(id))||
+    if (!Array.isArray(result?.ids)||!result.ids.every(id=>typeof id==="string"&&ticketId.test(id))||
         (result.cursor!==null&&(typeof result.cursor!=="string"||result.cursor.length>2048))) throw new Error("Invalid issue queue.");
     for (const id of result.ids) ids.add(id);
     cursor = result.cursor;
     if(!cursor) break;
   }
-  if (!ids.size) { console.log("No opted-in reports."); return; }
+  if (!ids.size) { console.log("No new diagnostic ticket references."); return; }
   const existing = new Set();
   const since = new Date(Date.now()-8*86400000).toISOString();
   for (let page = 1; page <= 20; page++) {
@@ -69,7 +54,7 @@ export async function publish(queueKey, githubToken) {
     if (!Array.isArray(list))throw new Error("Could not verify prior issues.");
     for(const issue of list){
       if (issue.pull_request || issue.user?.login !== "github-actions[bot]") continue;
-      const marker = issue.body?.match(/^<!-- blocktok-public-report:([a-f0-9]{64}) -->/);
+      const marker = issue.body?.match(/^<!-- blocktok-diagnostic-ticket:([a-f0-9]{64}) -->/);
       if(marker) existing.add(marker[1]);
     }
     if(list.length<100)break;
@@ -77,20 +62,19 @@ export async function publish(queueKey, githubToken) {
   }
   let posted=0, metadataMissing=0;
   for (const id of ids) {
-    const marker=createHash("sha256").update(id).digest("hex");
+    const marker=id;
     if(existing.has(marker)) continue;
-    const row=await json(queue+"?id="+id,queueKey,{allowMissing:true});
-    if(!row)continue;
-    const payload=makeIssue(row);
-    if (!payload || row.id!==id) throw new Error("Refused to post an invalid opted-in report.");
+    const payload=makeIssue(id);
+    if(!payload) throw new Error("Invalid report reference.");
     const issue=await json(base+"/issues",githubToken,{method:"POST",
       headers:{"Content-Type":"application/json","Accept":"application/vnd.github+json"},body:JSON.stringify(payload)});
     if (!issue.number) throw new Error("GitHub did not confirm the issue.");
-    if (!issue.assignees?.some(a=>a.login==="itschase") || !issue.labels?.some(l=>l.name==="bug") ||
-        (issue.type?.name ?? issue.type)!=="Bug" || issue.status!=="Todo"){
+    if (!hasExpectedFields(issue)){
       metadataMissing++;
       console.log("Issue #"+issue.number+" created, but GitHub did not confirm all requested fields.");
     } else console.log("Issue #"+issue.number+" created.");
+    // GITHUB_TOKEN issues do not trigger GitHub's issues:opened workflow.
+    await notifyIssue(repo,issue.number,process.env.DISCORD_ISSUES_WEBHOOK);
     if(++posted>=4)break;
   }
   if(metadataMissing)throw new Error("One or more issues require checking the type, status, label or assignee.");
