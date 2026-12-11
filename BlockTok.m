@@ -609,12 +609,16 @@ static void QBObserveDramaRuntime(id post, NSArray<NSString *> *rendererClasses)
 static NSUInteger QBMissSequence,QBBlockTraceSequence;
 static NSUInteger QBLiveDiagBlock;
 static CFTimeInterval QBLiveDiagSent;
+static CFTimeInterval QBLiveDiagReplyAt,QBLiveDiagPagerAt,QBLiveDiagPagerResultAt;
+static CFTimeInterval QBLiveDiagPresentationAt;
+static NSString *QBLiveDiagPresentationClass;
 static __weak UIViewController *QBLiveDiagController;
 static NSString *QBLiveDiagRoom,*QBLiveDiagReply,*QBLiveDiagPager;
 static BOOL QBLiveDiagAuto;
 static void QBResetLiveDiagBlock(void) {
     QBLiveDiagBlock=0;QBLiveDiagSent=0;QBLiveDiagController=nil;
     QBLiveDiagRoom=nil;QBLiveDiagReply=nil;QBLiveDiagPager=nil;
+    QBLiveDiagReplyAt=0;QBLiveDiagPagerAt=0;QBLiveDiagPagerResultAt=0;
 }
 static char QBOwnedPresentationKey;
 #import "BlockTokUpdates.h"
@@ -790,11 +794,11 @@ static BOOL QBLiveAdvanceAfterBlock(UIViewController *vc, NSString *expectedRoom
 }
 static BOOL QBTraceLiveAdvance(UIViewController *vc, NSString *room, NSDictionary *target, NSUInteger trace) {
     BOOL observe=trace&&QBDeepDiagnostics();
-    if(observe&&trace==QBLiveDiagBlock)QBLiveDiagPager=@"calling";
+    if(observe&&trace==QBLiveDiagBlock){QBLiveDiagPager=@"calling";QBLiveDiagPagerAt=CACurrentMediaTime();QBLiveDiagPagerResultAt=0;}
     if(observe)QBTraceEvent(@"Block timing",[NSString stringWithFormat:@"#%lu LIVE | LIVE pager call started",
         (unsigned long)trace],nil);
     BOOL accepted=QBLiveAdvanceAfterBlock(vc,room,target);
-    if(observe&&trace==QBLiveDiagBlock)QBLiveDiagPager=accepted?@"accepted":@"not accepted";
+    if(observe&&trace==QBLiveDiagBlock){QBLiveDiagPager=accepted?@"accepted":@"not accepted";QBLiveDiagPagerResultAt=CACurrentMediaTime();}
     if(observe)QBTraceEvent(@"Block timing",[NSString stringWithFormat:@"#%lu LIVE | %@",
         (unsigned long)trace,accepted?@"pager accepted LIVE request":@"LIVE pager did not accept request"],nil);
     return accepted;
@@ -2655,6 +2659,7 @@ static __weak QBController *QBActiveSearchPlayback;
         if(traceID&&self.liveHostPlayback){
             QBLiveDiagBlock=traceID;QBLiveDiagController=self.feed;QBLiveDiagRoom=[postID copy];
             QBLiveDiagSent=sentAt;QBLiveDiagAuto=automatic;QBLiveDiagReply=nil;QBLiveDiagPager=nil;
+            QBLiveDiagReplyAt=0;QBLiveDiagPagerAt=0;QBLiveDiagPagerResultAt=0;
         }
         NSString *publicHandle=QBHandle(@{@"uniqueID":target[@"handle"]?:@""});
         if(deep)QBTraceEvent(@"Block timing",[NSString stringWithFormat:@"#%lu sent on %@",(unsigned long)traceID,traceScope],publicHandle);
@@ -2671,7 +2676,7 @@ static __weak QBController *QBActiveSearchPlayback;
                         (known?[NSString stringWithFormat:@"status %ld",(long)status]:@"no explicit status");
                     NSString *stage=error?@"Native reply transport error":(!known?@"Native reply missing status":
                         (success?@"Native reply confirmed":@"Native reply refused"));
-                    if(self.liveHostPlayback&&traceID==QBLiveDiagBlock)QBLiveDiagReply=stage;
+                    if(self.liveHostPlayback&&traceID==QBLiveDiagBlock){QBLiveDiagReply=stage;QBLiveDiagReplyAt=CACurrentMediaTime();}
                     BOOL current=self.busy&&self.generation==generation;
                     QBTraceEvent(@"Block timing",[NSString stringWithFormat:@"#%lu callback after %.0f ms (%@); appState=%ld acceptedByController=%d on %@ | Diag: %@%@",
                         (unsigned long)traceID,(CACurrentMediaTime()-sentAt)*1000,result,
@@ -3690,6 +3695,9 @@ static void QBTraceLiveInterruptionLink(NSString *event, NSUInteger incident, QB
     NSString *action=now-QBLastActionAt<=5.0?(QBLastActionType?:@"unknown"):@"unknown";
     NSString *prelude=[NSString stringWithFormat:@"%@ | %@ | nearby action type: %@ (timing only)",
         opening?@"Handoff prelude":@"Popup context",entry,action];
+    if(opening&&QBLiveDiagPresentationAt>0&&now-QBLiveDiagPresentationAt<=5.0)
+        prelude=[prelude stringByAppendingFormat:@" | presentation requested %.0f ms ago; visibility independent | UI class: %@",
+            (now-QBLiveDiagPresentationAt)*1000,QBLiveDiagPresentationClass];
     if(!QBLiveDiagBlock||!live||live!=control.feed||age<0||age>8.0){
         QBIncident(scope,[NSString stringWithFormat:@"#%lu | Type: observed | %@ | no nearby block send observed; reply and pager unknown | %@ | %@",
             (unsigned long)incident,event,QBLiveLabels(0),prelude],nil);
@@ -3699,6 +3707,9 @@ static void QBTraceLiveInterruptionLink(NSString *event, NSUInteger incident, QB
     NSString *relation=!room.length?@"room unverified":
         ([room isEqual:QBLiveDiagRoom]?@"same room":@"post or room changed");
     NSString *reply=QBLiveDiagReply?[NSString stringWithFormat:@" | Diag: %@",QBLiveDiagReply]:@" | busy=1";
+    if(QBLiveDiagPagerAt>0)prelude=[prelude stringByAppendingFormat:@" | pager call %.0f ms after send",(QBLiveDiagPagerAt-QBLiveDiagSent)*1000];
+    if(QBLiveDiagPagerResultAt>0)prelude=[prelude stringByAppendingFormat:@" | pager result %.0f ms after send",(QBLiveDiagPagerResultAt-QBLiveDiagSent)*1000];
+    if(QBLiveDiagReplyAt>0)prelude=[prelude stringByAppendingFormat:@" | reply observed %.0f ms after send",(QBLiveDiagReplyAt-QBLiveDiagSent)*1000];
     QBIncident(scope,[NSString stringWithFormat:@"#%lu | Type: observed | %@ | %@ | %@ | %.0f ms after send; pager %@; %@%@ | %@",
         (unsigned long)incident,event,QBLiveLabels(QBLiveDiagBlock),QBLiveDiagAuto?@"Automatic block candidate":@"Manual block requested",
         age*1000,QBLiveDiagPager?:@"request or result unobserved",relation,reply,prelude],nil);
@@ -4064,6 +4075,7 @@ static void QBObservePlaybackActions(void) {
                 if(control&&popup){
                     NSUInteger ticket=++QBPresentationSequence;
                     NSString *destination=QBDiagClass(popup);
+                    if(control.liveHostPlayback){QBLiveDiagPresentationAt=CACurrentMediaTime();QBLiveDiagPresentationClass=destination;}
                     QBIncident(@"Presentation",[NSString stringWithFormat:@"#%lu | Type: requested | %@ | %@ requested %@ | BlockTok dialog=%d",
                         (unsigned long)ticket,QBDiagSurface(control),QBDiagClass(source),destination,
                         [objc_getAssociatedObject(popup,&QBOwnedPresentationKey) boolValue]],nil);

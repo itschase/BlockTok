@@ -105,7 +105,7 @@ int main(void) {
         NSDictionary *splitEvidence=QBRedactedReport(@[
             @[@113.7821,@"External open",@"#3 | Type: success"],
             @[@113.7822,@"Block timing",@"#32 | Type: success"]],
-            @[@113.584,@"External open",@"#3 | Type: observed | Handoff prelude | LIVE labels: v26 r26 h26 prior25 b32"],
+            @[@[@113.584,@"External open",@"#3 | Type: observed | Handoff prelude | LIVE labels: v26 r26 h26 prior25 b32"],
               @[@113.5841,@"External open",@"#3 | Type: requested"]],
             @"1.2.3",@"48.1.0",@"27.2.1");
         NSArray *sequence=splitEvidence[@"events"];
