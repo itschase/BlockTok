@@ -135,7 +135,7 @@ CI builds a physical-device ARM64 dylib and tests targeting, native response han
 
 ### Public GitHub reports
 
-In builds that offer the option, choose **Send → Create public GitHub issue** and
+In builds that offer the option, choose **Send → Post publicly on GitHub** and
 confirm only if you want the redacted event timeline posted in [BlockTok Issues](https://github.com/itschase/BlockTok/issues).
 GitHub issues are public and do not expire when the seven-day inbox copy does.
 **Send privately** remains available and never creates an issue.
