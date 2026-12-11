@@ -689,21 +689,33 @@ static BOOL QBLiveShoppingPaused(NSString *account) {
     return QBLivePauseSaved(NSUserDefaults.standardUserDefaults,account);
 }
 static NSString *const QBUnifiedShopPreferenceKey=@"com.itschase.blocktok.shop-accounts.v2";
-static NSString *const QBOldFeedShopKey=@"com.itschase.blocktok.shop-opt-in-account.v1";
-static BOOL QBUnifiedShopSaved(NSUserDefaults *defaults, NSString *account) {
+static NSString *const QBFeedShopPreferenceKey=@"com.itschase.blocktok.feed-shop-accounts.v3";
+static NSString *const QBLiveShopPreferenceKey=@"com.itschase.blocktok.live-shop-accounts.v3";
+static NSString *const QBLegacyFeedShopPreferenceKey=@"com.itschase.blocktok.shop-opt-in-account.v1";
+static BOOL QBSeparateShopSaved(NSUserDefaults *defaults,NSString *account,BOOL live) {
     if(!account.length)return NO;
-    id explicit=[defaults dictionaryForKey:QBUnifiedShopPreferenceKey][account];
-    if(explicit)return [explicit isEqual:@YES];
-    return QBLiveShoppingSaved(defaults,account)&&[[defaults objectForKey:QBOldFeedShopKey] isEqual:account];
+    NSString *key=live?QBLiveShopPreferenceKey:QBFeedShopPreferenceKey;
+    id value=[defaults dictionaryForKey:key][account];
+    if(value)return [value isEqual:@YES];
+    id unified=[defaults dictionaryForKey:QBUnifiedShopPreferenceKey][account];
+    if(unified)return [unified isEqual:@YES];
+    return live?QBLiveShoppingSaved(defaults,account):[[defaults objectForKey:QBLegacyFeedShopPreferenceKey] isEqual:account];
 }
-static void QBSaveUnifiedShop(NSUserDefaults *defaults, NSString *account, BOOL enabled) {
+static void QBSaveSeparateShop(NSUserDefaults *defaults,NSString *account,BOOL live,BOOL enabled) {
     if(!account.length)return;
-    NSMutableDictionary *saved=[[defaults dictionaryForKey:QBUnifiedShopPreferenceKey] mutableCopy]?:[NSMutableDictionary dictionary];
+    NSString *key=live?QBLiveShopPreferenceKey:QBFeedShopPreferenceKey;
+    NSMutableDictionary *saved=[[defaults dictionaryForKey:key] mutableCopy]?:[NSMutableDictionary dictionary];
     saved[account]=@(enabled);
-    [defaults setObject:saved forKey:QBUnifiedShopPreferenceKey];
+    [defaults setObject:saved forKey:key];
 }
 static BOOL QBLiveShoppingConfigured(NSString *account) {
-    return QBUnifiedShopSaved(NSUserDefaults.standardUserDefaults,account);
+    return QBSeparateShopSaved(NSUserDefaults.standardUserDefaults,account,YES);
+}
+static void QBSetLiveShoppingConfigured(NSString *account, BOOL enabled) {
+    QBSaveSeparateShop(NSUserDefaults.standardUserDefaults,account,YES,enabled);
+}
+static BOOL QBFeedShoppingConfigured(NSString *account) {
+    return QBSeparateShopSaved(NSUserDefaults.standardUserDefaults,account,NO);
 }
 static BOOL QBLiveShoppingConsentMatches(void) {
     NSString *account=QBCurrentDramaAccount();
@@ -795,10 +807,14 @@ static BOOL QBVerifiedDramaSignal(id post, UIView *root) {
     return NO;
 }
 static NSString *QBShopConsentAccount;
+static BOOL QBShopPaused;
 static BOOL QBShopConsentMatches(void) {
-    if(!QBLiveShoppingConsentMatches()){QBShopConsentAccount=nil;return NO;}
-    QBShopConsentAccount=[QBCurrentDramaAccount() copy];
-    return QBShopConsentAccount.length>0;
+    if(QBShopPaused||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return NO;
+    NSString *account=QBCurrentDramaAccount();
+    if(!QBFeedShoppingConfigured(account)){QBShopConsentAccount=nil;return NO;}
+    if(QBShopConsentAccount.length&&![QBShopConsentAccount isEqual:account])return NO;
+    QBShopConsentAccount=[account copy];
+    return YES;
 }
 static BOOL QBShopSupported(void) {
     return QBVerifiedDramaBuild()&&NSClassFromString(@"TTKECFeedCustomAnchorView")&&
@@ -1055,12 +1071,11 @@ static __weak QBController *QBActiveSearchPlayback;
     BOOL supportsDrama=QBVerifiedDramaBuild();
     BOOL drama=supportsDrama&&QBDramaConsentMatches();
     BOOL supportsShop=QBShopSupported();
-    NSString *shopAccount=QBCurrentDramaAccount();
-    BOOL shopEnabled=QBLiveShoppingConfigured(shopAccount);
-    BOOL shopPaused=QBLiveShoppingPaused(shopAccount);
-    NSString *message=[NSString stringWithFormat:@"Block confirmation: %@\nShort Drama auto-block: %@\nTikTok Shop auto-block: %@",
+    BOOL shop=supportsShop&&QBFeedShoppingConfigured(QBCurrentDramaAccount());
+    NSString *message=[NSString stringWithFormat:@"Block confirmation: %@\nShort Drama auto-block: %@\nFor You Shop: %@\nLIVE Shop: %@",
         confirm?@"On":@"Off",supportsDrama?(drama?@"On":@"Off"):@"Unavailable on this TikTok version",
-        supportsShop?(shopEnabled?(shopPaused?@"On (paused)":@"On"):@"Off"):@"Unavailable on this TikTok version"];
+        supportsShop?(shop?@"On":@"Off"):@"Unavailable on this TikTok version",
+        supportsDrama?(QBLiveShoppingConfigured(QBCurrentDramaAccount())?(QBLiveShoppingConsentMatches()?@"On":@"On (paused)"):@"Off"):@"Unavailable on this TikTok version"];
     message=[message stringByAppendingFormat:@"\nLast LIVE check: %@",QBLiveLastCheck];
     message=[message stringByAppendingFormat:@"\nLast search drama check: %@",QBLastSearchDramaCheck];
     UIAlertController *dialog=[UIAlertController alertControllerWithTitle:@"BlockTok Settings"
@@ -1101,36 +1116,65 @@ static __weak QBController *QBActiveSearchPlayback;
                 }]];
         }
     }
+    NSString *shopAccount=QBCurrentDramaAccount();
     if(supportsShop&&shopAccount.length){
-        NSString *title=shopEnabled&&!shopPaused?@"Turn off TikTok Shop auto-block":@"Turn on TikTok Shop auto-block";
-        [dialog addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
-            if(![shopAccount isEqual:QBCurrentDramaAccount()])return;
-            if(shopEnabled&&!shopPaused){
-                QBSaveUnifiedShop(NSUserDefaults.standardUserDefaults,shopAccount,NO);
-                QBShopConsentAccount=nil;
-                QBTraceAction(@"Settings",@"TikTok Shop auto-block turned off for For You and LIVE.",nil);
-                return;
-            }
+        [dialog addAction:[UIAlertAction actionWithTitle:shop?@"Turn off For You Shop auto-block":@"Turn on For You Shop auto-block"
+            style:shop?UIAlertActionStyleDefault:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action){
+                if(shop){
+                    if(![shopAccount isEqual:QBCurrentDramaAccount()])return;
+                    QBSaveSeparateShop(NSUserDefaults.standardUserDefaults,shopAccount,NO,NO);
+                    QBShopConsentAccount=nil;
+                    QBShopPaused=YES;
+                    return;
+                }
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+                    UIViewController *activePresenter=QBPresenter(self.window);
+                    if(!activePresenter||[activePresenter isKindOfClass:UIAlertController.class]||
+                       ![shopAccount isEqualToString:QBCurrentDramaAccount()])return;
+                    UIAlertController *confirmShop=[UIAlertController alertControllerWithTitle:@"Auto-block TikTok Shop creators?"
+                        message:@"Block creators when a verified TikTok Shop product card appears on their For You post. This blocks the account, not just the post. Ads and unverified cards are skipped."
+                        preferredStyle:UIAlertControllerStyleAlert];
+                    [confirmShop addAction:[UIAlertAction actionWithTitle:@"Turn on auto-blocking" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *confirmation){
+                        if(![shopAccount isEqualToString:QBCurrentDramaAccount()])return;
+                        QBSaveSeparateShop(NSUserDefaults.standardUserDefaults,shopAccount,NO,YES);
+                        QBShopConsentAccount=[shopAccount copy];
+                        QBShopPaused=NO;
+                        [self considerShop];
+                    }]];
+                    [confirmShop addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+                    [activePresenter presentViewController:confirmShop animated:YES completion:nil];
+                });
+            }]];
+    }
+    if(supportsDrama&&QBCurrentDramaAccount().length){
+        NSString *account=[QBCurrentDramaAccount() copy];
+        BOOL enabled=QBLiveShoppingConfigured(account), paused=QBLiveShoppingPaused(account);
+        NSString *item=enabled?(paused?@"LIVE Shop: Paused":@"LIVE Shop: On"):@"LIVE Shop: Off";
+        [dialog addAction:[UIAlertAction actionWithTitle:item style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
                 UIViewController *p=QBPresenter(self.window);
-                if(!p||[p isKindOfClass:UIAlertController.class]||![shopAccount isEqual:QBCurrentDramaAccount()])return;
-                NSString *help=shopPaused?@"Check Blocked accounts before turning this on again. If TikTok asks for verification, complete that first.":
-                    @"Blocks creators of verified TikTok Shop posts and LIVE streams. Creators you follow are skipped.";
-                UIAlertController *change=[UIAlertController alertControllerWithTitle:@"TikTok Shop auto-block"
-                    message:help preferredStyle:UIAlertControllerStyleAlert];
-                [change addAction:[UIAlertAction actionWithTitle:@"Turn on" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *enable){
-                    if(![shopAccount isEqual:QBCurrentDramaAccount()]||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
-                    if(shopPaused)QBSaveLivePause(NSUserDefaults.standardUserDefaults,shopAccount,NO);
-                    else if(QBLiveShoppingPaused(shopAccount))return;
-                    QBSaveUnifiedShop(NSUserDefaults.standardUserDefaults,shopAccount,YES);
-                    QBTraceAction(@"Settings",@"TikTok Shop auto-block turned on for For You and LIVE.",nil);
-                    [self considerShop];
-                }]];
-                if(shopEnabled)[change addAction:[UIAlertAction actionWithTitle:@"Turn off" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *disable){
-                    if([shopAccount isEqual:QBCurrentDramaAccount()])QBSaveUnifiedShop(NSUserDefaults.standardUserDefaults,shopAccount,NO);
-                }]];
-                [change addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-                [p presentViewController:change animated:YES completion:nil];
+                if(!p||[p isKindOfClass:UIAlertController.class]||![account isEqualToString:QBCurrentDramaAccount()])return;
+                NSString *help=paused?@"BlockTok still checks each LIVE, but automatic blocks are paused from an earlier interruption or unconfirmed request. Check Blocked accounts before turning it on again. If TikTok is asking for verification, complete that first.":
+                    @"Automatically block the host of a verified TikTok Shop LIVE. Creators you follow or whose follow status is unknown are skipped.";
+                UIAlertController *liveSettings=[UIAlertController alertControllerWithTitle:@"LIVE Shop" message:help preferredStyle:UIAlertControllerStyleAlert];
+                if(!enabled||paused){
+                    [liveSettings addAction:[UIAlertAction actionWithTitle:paused?@"Turn on again":@"Turn on auto-block"
+                        style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *enable){
+                            if(![account isEqualToString:QBCurrentDramaAccount()]||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
+                            if(paused){
+                                QBSaveLivePause(NSUserDefaults.standardUserDefaults,account,NO);
+                                QBSetLiveCheck(@"LIVE Shop turned on again in Settings.");
+                            }else if(QBLiveShoppingPaused(account))return;
+                            QBSetLiveShoppingConfigured(account,YES);
+                        }]];
+                }
+                if(enabled){
+                    [liveSettings addAction:[UIAlertAction actionWithTitle:@"Turn off auto-block" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *disable){
+                        if([account isEqualToString:QBCurrentDramaAccount()])QBSetLiveShoppingConfigured(account,NO);
+                    }]];
+                }
+                [liveSettings addAction:[UIAlertAction actionWithTitle:@"Done" style:UIAlertActionStyleCancel handler:nil]];
+                [p presentViewController:liveSettings animated:YES completion:nil];
             });
         }]];
     }
@@ -1138,11 +1182,11 @@ static __weak QBController *QBActiveSearchPlayback;
         NSString *shopStatus=QBLiveShoppingConfigured(QBCurrentDramaAccount())?(QBLiveShoppingConsentMatches()?@"On":@"On (paused)"):@"Off";
         NSString *history=QBLiveTrace.count?[QBLiveTrace componentsJoinedByString:@"\n"]:@"No session events captured.";
         if(QBLiveEarlierEvents)history=[NSString stringWithFormat:@"Earlier events omitted: %lu\n%@",(unsigned long)QBLiveEarlierEvents,history];
-        NSString *report=[NSString stringWithFormat:@"BlockTok %s session diagnostics\nTikTok %@ | iOS %@ | Device %@\nBlock confirmation: %@ | Short Drama: %@ | TikTok Shop: %@\nLIVE consecutive confirmed blocks: %lu\nPublic handles may appear; room numbers are local labels.\nLast LIVE check: %@\nLast search drama check: %@\n%@",
+        NSString *report=[NSString stringWithFormat:@"BlockTok %s session diagnostics\nTikTok %@ | iOS %@ | Device %@\nBlock confirmation: %@ | Short Drama: %@ | For You Shop: %@\nLIVE Shop: %@ | Consecutive confirmed blocks: %lu\nPublic handles may appear; room numbers are local labels.\nLast LIVE check: %@\nLast search drama check: %@\n%@",
             BLOCKTOK_VERSION,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"?",
             UIDevice.currentDevice.systemVersion,QBLiveDeviceModel(),QBConfirmBlock()?@"On":@"Off",
             !QBVerifiedDramaBuild()?@"Unsupported":([NSUserDefaults.standardUserDefaults boolForKey:QBDramaDisabledKey]?@"Off":(QBDramaConsentAccount.length?@"On":(QBDramaDefaultConsumed?@"Paused":@"On by default"))),
-            !QBShopSupported()?@"Unsupported":shopStatus,(unsigned long)QBLiveShopConfirmedStreak,QBLiveLastCheck,QBLastSearchDramaCheck,history];
+            !QBShopSupported()?@"Unsupported":(QBShopPaused?@"Paused":(QBShopConsentAccount.length?@"On":@"Off or not yet verified")),shopStatus,(unsigned long)QBLiveShopConfirmedStreak,QBLiveLastCheck,QBLastSearchDramaCheck,history];
         [UIPasteboard.generalPasteboard setItems:@[@{@"public.utf8-plain-text":report}]
             options:@{UIPasteboardOptionLocalOnly:@YES}];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
@@ -1408,7 +1452,7 @@ static __weak QBController *QBActiveSearchPlayback;
     if(pan!=self.searchScroll.panGestureRecognizer)return;
     if(pan.state==UIGestureRecognizerStateBegan){
         self.searchRefreshTicket++;
-        self.button.hidden=YES;
+        self.button.enabled=NO;
         return;
     }
     if(pan.state!=UIGestureRecognizerStateEnded&&pan.state!=UIGestureRecognizerStateCancelled&&
@@ -1557,7 +1601,7 @@ static __weak QBController *QBActiveSearchPlayback;
 }
 - (void)considerShop {
     if(self.shopCheckQueued||!QBShopSupported()||self!=QBActiveFeed||self.searchPlayback||
-       !QBLiveShoppingConfigured(QBCurrentDramaAccount())||
+       !QBFeedShoppingConfigured(QBCurrentDramaAccount())||
        UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
     CFTimeInterval now=CACurrentMediaTime();
     if(now<self.nextShopProbeAt)return;
@@ -1608,7 +1652,7 @@ static __weak QBController *QBActiveSearchPlayback;
          (automatic?(shop?@"For You · Shop":@"For You · Short Drama"):@"For You · Block"));
     QBTraceAction(traceScope,automatic?@"Automatic block candidate.":@"Manual block requested.",target);
     NSString *liveActor=self.liveHostPlayback?[QBCurrentDramaAccount() copy]:nil;
-    NSString *shopActor=shop?[QBCurrentDramaAccount() copy]:nil;
+    NSString *feedShopActor=shop?[QBCurrentDramaAccount() copy]:nil;
     if(self.liveHostPlayback&&(!liveActor.length||[liveActor isEqual:target[@"user_id"]])){
         if(!automatic)[self feedbackNotice:@"Could not verify a different LIVE host account. No block was sent."];
         return;
@@ -1617,8 +1661,9 @@ static __weak QBController *QBActiveSearchPlayback;
     NSString *reason=liveAuto?@"Shopping Ranking":(shop?@"TikTok Shop":@"Drama");
     void (^pauseAutomatic)(NSString *)=^(NSString *message){
         if(shop){
-            QBSaveLivePause(NSUserDefaults.standardUserDefaults,shopActor,YES);
+            QBShopPaused=YES;
             QBShopConsentAccount=nil;
+            QBSaveSeparateShop(NSUserDefaults.standardUserDefaults,feedShopActor,NO,NO);
         }else if(liveAuto){
             QBSaveLivePause(NSUserDefaults.standardUserDefaults,liveActor,YES);
             QBSetLiveCheck(@"Shop block was not confirmed; automatic blocks paused.");
@@ -1902,7 +1947,12 @@ static void QBRefreshSearchOverlay(UIViewController *vc){
         QBController *winner=QBActiveSearchPlayback;
         if(eligible&&winner&&winner!=existing&&winner.button.window==root.window&&
            QBVisible(winner.button)&&[winner stableSearchPlayback])eligible=NO;
-        existing.button.hidden=!eligible;
+        BOOL transitioning=!eligible&&surface&&existing.searchScroll&&winner==existing&&
+            [existing.searchScroll isDescendantOfView:root]&&
+            (existing.searchScroll.dragging||existing.searchScroll.decelerating||existing.searchScroll.tracking||
+             (!scroll||![existing stableSearchPlayback]));
+        existing.button.hidden=!(eligible||transitioning);
+        existing.button.enabled=eligible&&!existing.busy;
         if(eligible){
             QBActiveSearchPlayback=existing;
             [existing updatePlacement];
@@ -1941,7 +1991,7 @@ static void QBHookCellMethod(Class cls,SEL sel,IMP hook,IMP *original,BOOL objec
 static IMP QBShopAnchorUpdateOrig;
 static void QBShopAnchorUpdate(UIView *card, SEL sel, id model) {
     ((void(*)(id,SEL,id))QBShopAnchorUpdateOrig)(card,sel,model);
-    if(!NSThread.isMainThread||!QBLiveShoppingConfigured(QBCurrentDramaAccount()))return;
+    if(!NSThread.isMainThread||!QBFeedShoppingConfigured(QBCurrentDramaAccount()))return;
     QBController *controller=QBActiveFeed;
     UIView *root=controller.feed.viewIfLoaded;
     if(root&&[card isDescendantOfView:root])[controller considerShop];
