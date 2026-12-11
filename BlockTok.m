@@ -405,8 +405,49 @@ static NSArray *QBLiveRoomCandidates(UIViewController *vc) {
              QBGet(vc,@"currentLiveRoomModel")?:NSNull.null,
              QBGet(vc,@"currentLiveRoom")?:NSNull.null];
 }
+static UICollectionView *QBLiveCollection(UIViewController *vc) {
+    id value=QBGet(vc,@"collectionView");
+    return [value isKindOfClass:UICollectionView.class]&&QBVisible(value)&&
+        [(UICollectionView *)value isDescendantOfView:vc.viewIfLoaded]?value:nil;
+}
+static BOOL QBLiveIsMoving(UIViewController *vc) {
+    UICollectionView *list=QBLiveCollection(vc);
+    return list.dragging||list.tracking||list.decelerating;
+}
+static NSIndexPath *QBLiveNextIndex(UICollectionView *list) {
+    CGPoint center=CGPointMake(CGRectGetMidX(list.bounds),CGRectGetMidY(list.bounds));
+    NSIndexPath *shown=nil;
+    for(NSIndexPath *path in list.indexPathsForVisibleItems){
+        UICollectionViewCell *cell=[list cellForItemAtIndexPath:path];
+        if(!cell||!CGRectContainsPoint(cell.frame,center))continue;
+        if(shown)return nil;
+        shown=path;
+    }
+    if(!shown||shown.section>=list.numberOfSections)return nil;
+    if(shown.item+1<[list numberOfItemsInSection:shown.section])
+        return [NSIndexPath indexPathForItem:shown.item+1 inSection:shown.section];
+    return nil;
+}
+static BOOL QBLiveAdvanceAfterBlock(UIViewController *vc, NSString *expectedRoom, NSDictionary *target) {
+    if(!QBLiveOpenedSurface(vc)||QBLiveIsMoving(vc))return NO;
+    // Do not advance if TikTok already moved or a swipe replaced this room.
+    NSString *present=nil;
+    for(id value in QBLiveRoomCandidates(vc)){
+        NSDictionary *snapshot=QBLiveRoomSnapshot(value);
+        if(!snapshot)continue;
+        if(![expectedRoom isEqual:snapshot[@"room"]]||
+           (snapshot[@"owner"]&&![target[@"user_id"] isEqual:snapshot[@"owner"]]))return NO;
+        present=snapshot[@"room"];
+    }
+    if(!present)return NO;
+    UICollectionView *list=QBLiveCollection(vc);
+    NSIndexPath *next=QBLiveNextIndex(list);
+    if(!next)return NO;
+    [list scrollToItemAtIndexPath:next atScrollPosition:UICollectionViewScrollPositionCenteredVertically animated:YES];
+    return YES;
+}
 static NSDictionary *QBCurrentLiveHost(UIViewController *vc) {
-    if(!QBLiveOpenedSurface(vc))return nil;
+    if(!QBLiveOpenedSurface(vc)||QBLiveIsMoving(vc))return nil;
     NSString *roomID=nil,*ownerID=nil;
     NSDictionary *target=nil;
     NSArray *candidates=QBLiveRoomCandidates(vc);
@@ -1105,7 +1146,10 @@ static __weak QBController *QBActiveSearchPlayback;
                     if(sig.numberOfArguments==2&&sig.methodReturnType[0]=='v')((void(*)(id,SEL))objc_msgSend)(self.feed,next);
                 }
                 [self finish:nil];
-                if(self.liveHostPlayback)[self feedbackNotice:@"LIVE host blocked."];
+                if(self.liveHostPlayback){
+                    [self feedbackNotice:@"LIVE host blocked."];
+                    if([liveActor isEqual:QBCurrentDramaAccount()])QBLiveAdvanceAfterBlock(self.feed,postID,target);
+                }
                 else if(automatic)[self feedbackNotice:@"Short Drama creator blocked."];
                 UINotificationFeedbackGenerator *feedback=[UINotificationFeedbackGenerator new];[feedback notificationOccurred:UINotificationFeedbackTypeSuccess];
             });
