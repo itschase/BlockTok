@@ -56,7 +56,7 @@ BlockTok is a **dylib**, not a standalone app. It does not include TikTok. Youâ€
 
 ### Update a preview build
 
-Numbered previews check a separate feed. Open **BlockTok Settings > Updates > Check for updates**.
+Numbered previews check a separate feed. With foreground checks turned on, a newer build is announced once on For You. Tap the notice, or open **BlockTok Settings > BlockTok updates > Check for updates**.
 If a newer preview is offered, download and export the verified files. Stable builds stay on
 the stable release channel. A downloaded dylib cannot replace the installed one on stock iOS:
 use the same signing and install flow above, with the same bundle ID.

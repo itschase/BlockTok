@@ -85,6 +85,10 @@ static inline NSDictionary *QBUpdateCandidate(id json, NSString *installed) {
     return QBUpdateCandidateForBuild(json,installed,0);
 }
 
+static inline BOOL QBUpdateNoticeEligible(BOOL optedIn, NSString *candidate, NSString *lastShown) {
+    return optedIn&&candidate.length>0&&![candidate isEqualToString:lastShown];
+}
+
 static BOOL QBUpdateChecksumMatches(NSData *binary, NSData *manifest) {
     if(!binary.length||binary.length>QBUpdateBinaryLimit||!manifest.length||manifest.length>QBUpdateChecksumLimit)return NO;
     NSString *line=[[NSString alloc] initWithData:manifest encoding:NSASCIIStringEncoding];

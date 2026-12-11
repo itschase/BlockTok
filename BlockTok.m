@@ -2644,6 +2644,54 @@ static QBOverlayPosition *QBMakeOverlay(QBController *c, UIView *root, BOOL feed
     [c restorePosition:position];
     return position;
 }
+// Passive banner on the verified For You surface only; never presents a modal by itself.
+static void QBMaybeShowUpdateNotice(void) {
+    NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
+    NSString *version=QBAvailableUpdate[@"version"];
+    if(!QBUpdateNoticeEligible([defaults boolForKey:QBUpdateOptIn],version,[defaults stringForKey:QBUpdateLastNotice]))return;
+    QBController *control=QBActiveFeed;
+    UIView *root=control.feed.viewIfLoaded;
+    UIWindow *window=root.window;
+    UIViewController *presenter=QBPresenter(window);
+    if(!control||control.busy||control.feedbackActive||!QBVerifiedForYou(control.feed)||
+       !QBUpdateCanPresent(window,presenter,root)||![root isDescendantOfView:presenter.viewIfLoaded]||
+       !QBCenter(root,window)||[presenter isKindOfClass:UIAlertController.class])return;
+    NSString *title=[NSString stringWithFormat:@"BlockTok %@ available",version];
+    UIButton *notice=[UIButton buttonWithType:UIButtonTypeSystem];
+    [notice setTitle:title forState:UIControlStateNormal];
+    [notice setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    notice.titleLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+    notice.titleLabel.adjustsFontForContentSizeCategory=YES;
+    notice.titleLabel.adjustsFontSizeToFitWidth=YES;
+    notice.backgroundColor=[UIColor colorWithWhite:0.13 alpha:0.95];
+    notice.layer.cornerRadius=10;
+    notice.accessibilityHint=@"Opens BlockTok updates";
+    notice.translatesAutoresizingMaskIntoConstraints=NO;
+    __weak UIWindow *weakWindow=window;
+    __weak UIView *weakRoot=root;
+    __weak UIButton *weakNotice=notice;
+    [notice addAction:[UIAction actionWithHandler:^(__unused UIAction *action){
+        [weakNotice removeFromSuperview];
+        UIWindow *currentWindow=weakWindow;
+        UIView *currentRoot=weakRoot;
+        UIViewController *currentPresenter=QBPresenter(currentWindow);
+        if(QBUpdateCanPresent(currentWindow,currentPresenter,currentRoot)&&
+           [currentRoot isDescendantOfView:currentPresenter.viewIfLoaded])
+            QBShowUpdates(currentWindow,currentPresenter,currentRoot);
+    }] forControlEvents:UIControlEventTouchUpInside];
+    [root addSubview:notice];
+    UILayoutGuide *safe=root.safeAreaLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [notice.topAnchor constraintEqualToAnchor:safe.topAnchor constant:10],
+        [notice.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:18],
+        [notice.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-18],
+        [notice.heightAnchor constraintGreaterThanOrEqualToConstant:44]
+    ]];
+    [defaults setObject:version forKey:QBUpdateLastNotice];
+    UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,title);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,6500*NSEC_PER_MSEC),dispatch_get_main_queue(),^{[weakNotice removeFromSuperview];});
+}
+
 static void QBInstall(UIViewController *vc, BOOL searchPlayback){
     if(!vc.isViewLoaded||!vc.view.window)return;
     QBController *existing=objc_getAssociatedObject(vc,&QBKey);
@@ -2656,6 +2704,7 @@ static void QBInstall(UIViewController *vc, BOOL searchPlayback){
             [existing restorePosition:existing.feedbackPosition];
         }
         [existing updatePlacement];
+        if(!searchPlayback)QBMaybeShowUpdateNotice();
         return;
     }
     QBController *c=[QBController new];c.feed=vc;c.window=vc.view.window;c.searchPlayback=searchPlayback;
@@ -2665,6 +2714,7 @@ static void QBInstall(UIViewController *vc, BOOL searchPlayback){
     if(!searchPlayback){c.feedbackPosition=QBMakeOverlay(c,vc.view,YES);QBActiveFeed=c;}
     objc_setAssociatedObject(vc,&QBKey,c,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [c updatePlacement];
+    if(!searchPlayback)QBMaybeShowUpdateNotice();
 }
 static BOOL QBIsClassNamed(id obj, NSArray<NSString *> *names){
     for(Class c=[obj class];c;c=class_getSuperclass(c))if([names containsObject:NSStringFromClass(c)])return YES;

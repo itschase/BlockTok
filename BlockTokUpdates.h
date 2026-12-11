@@ -58,6 +58,8 @@ static void QBUpdateGet(NSString *url, NSString *etag, NSUInteger limit, QBUpdat
 }
 
 static NSString *const QBUpdateOptIn=@"com.itschase.blocktok.update-opt-in";
+static NSString *const QBUpdateLastNotice=@"com.itschase.blocktok.update-last-notice";
+static void QBMaybeShowUpdateNotice(void);
 static NSString *const QBUpdateLastAuto=@"com.itschase.blocktok.update-last-auto";
 static NSString *const QBUpdateRetry=@"com.itschase.blocktok.update-retry";
 static NSString *const QBUpdateFailures=@"com.itschase.blocktok.update-failures";
@@ -113,6 +115,7 @@ static void QBUpdateCheck(BOOL manual, void (^done)(void)) {
             QBUpdateMessage=@"Update check failed. Try again later.";
         }
         QBUpdateBusy=NO;
+        if(!manual&&candidate.count)QBMaybeShowUpdateNotice();
         if(done)done();
     });
 }

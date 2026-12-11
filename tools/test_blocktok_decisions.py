@@ -225,6 +225,9 @@ int main(void) {
         check(!QBUpdateCandidate(@{@"message":@"API error"},@"1.2.1"),"failed API response cannot advertise an update");
         check(!QBUpdateVersion(@"1.02.0")&&!QBUpdateVersion(@"1.2.0-rc.1"),"strict stable version");
         check(QBUpdateEndpoint.length>0,"metadata endpoint is fixed");
+        check(QBUpdateNoticeEligible(YES,@"1.2.1-preview.2",@"1.2.1-preview.1"),"show a newer preview notice");
+        check(!QBUpdateNoticeEligible(YES,@"1.2.1-preview.2",@"1.2.1-preview.2"),"notice shown only once per version");
+        check(!QBUpdateNoticeEligible(NO,@"1.2.1-preview.2",nil)&&!QBUpdateNoticeEligible(YES,nil,nil),"no shared state without opt-in or update");
         check([QBPreviewEndpoint hasPrefix:@"https://apps.itschase.workers.dev/"],"preview metadata origin is fixed");
         NSString *previewTag=@"v1.2.1-preview.24";
         NSMutableArray *previewAssets=[NSMutableArray array];
