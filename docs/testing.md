@@ -65,6 +65,8 @@ The macOS build runs the same identity and reply checks used by the tweak agains
 
 - During or shortly after a LIVE Shop block, leave TikTok for the Home Screen. Return and check for **On (paused)**; open a different Shop LIVE while paused and verify diagnostics reports the Shop signal without requesting a block; do not trigger or bypass a CAPTCHA for this test. Restart TikTok and verify the pause persists until **Resume LIVE Shop auto-block** is explicitly confirmed.
 
+- Follow a qualifying Shop LIVE host and a qualifying Shop or Short Drama creator. Verify auto-block leaves them alone, the LIVE diagnostic says the host was protected, and manual Block still works. Repeat with missing follow data and verify no automatic action. Unfollow a controlled test host and verify a fresh room read can become eligible.
+
 ## Report
 
 After a missed Shop LIVE, leave the stream without opening another, then hold the gray × on For You and select **Copy LIVE diagnostics**. The copy includes public host handles, per-launch room labels, device model, versions, pager outcomes, pause state, and chain count. It does not export raw IDs, unique device identifiers, verification links, or network data.

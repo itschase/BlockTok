@@ -349,6 +349,26 @@ static BOOL QBShopBindingMatches(NSDictionary *target, NSDictionary *boundTarget
 static const char *QBType(const char *type){while(type&&*type&&strchr("rnNoORV",*type))type++;return type;}
 // 48.1.0: match the room slide controller's room against its visible model,
 // not against a feed preview, a guest, or a user listed in a ranking.
+typedef NS_ENUM(NSInteger,QBFollowState){QBFollowUnknown=-1,QBNotFollowing=0,QBFollowing=1};
+static QBFollowState QBReadNativeFollow(id subject, SEL statusSelector, SEL followSelector) {
+    if(!subject||!statusSelector||!followSelector)return QBFollowUnknown;
+    @try{
+        NSMethodSignature *f=[subject methodSignatureForSelector:followSelector];
+        if(!f||f.numberOfArguments!=2||strcmp(QBType(f.methodReturnType),@encode(BOOL)))return QBFollowUnknown;
+        if(((BOOL(*)(id,SEL))objc_msgSend)(subject,followSelector))return QBFollowing;
+        NSMethodSignature *n=[subject methodSignatureForSelector:statusSelector];
+        if(!n||n.numberOfArguments!=2||strcmp(QBType(n.methodReturnType),@encode(long long)))return QBFollowUnknown;
+        long long value=((long long(*)(id,SEL))objc_msgSend)(subject,statusSelector);
+        if(value==0)return QBNotFollowing;
+        if(value==1||value==2)return QBFollowing;
+    }@catch(__unused NSException *exception){}
+    return QBFollowUnknown;
+}
+static QBFollowState QBFeedFollowState(id user) {
+    Class model=NSClassFromString(@"AWEUserModel");
+    if(!model||![user isKindOfClass:model])return QBFollowUnknown;
+    return QBReadNativeFollow(user,NSSelectorFromString(@"followStatus"),NSSelectorFromString(@"following"));
+}
 static NSString *QBLivePositiveInteger(id object, NSString *name) {
     id value=QBGet(object,name);
     if([object isKindOfClass:NSDictionary.class]||value){
@@ -561,6 +581,28 @@ static NSDictionary *QBCurrentLiveHost(UIViewController *vc) {
     return roomID&&target?@{@"room":roomID,@"target":target}:nil;
 }
 // Only inspect commerce metadata bound to the currently visible room owner.
+static QBFollowState QBLiveFollowState(UIViewController *vc, NSDictionary *host) {
+    BOOL confirmedNotFollowing=NO;
+    Class nativeUser=NSClassFromString(@"HTSLiveUser"), infoClass=NSClassFromString(@"HTSLiveUser_FollowInfo");
+    if(!nativeUser||!infoClass)return QBFollowUnknown;
+    for(id value in QBLiveRoomCandidates(vc)){
+        id room=QBLiveUnwrapRoom(value);
+        NSDictionary *snapshot=QBLiveRoomSnapshot(room);
+        if(![host[@"room"] isEqual:snapshot[@"room"]]||
+           ![host[@"target"][@"user_id"] isEqual:snapshot[@"owner"]])continue;
+        id owner=QBGet(room,@"owner");
+        if(![owner isKindOfClass:nativeUser])continue;
+        if(QBGetTrue(owner,NSSelectorFromString(@"isFollow"))||
+           QBGetTrue(owner,NSSelectorFromString(@"isFollowing")))return QBFollowing;
+        if(!QBGetTrue(owner,NSSelectorFromString(@"hasFollowInfo")))continue;
+        id info=QBGet(owner,@"followInfo");
+        if(![info isKindOfClass:infoClass])continue;
+        QBFollowState state=QBReadNativeFollow(info,NSSelectorFromString(@"followStatus"),NSSelectorFromString(@"isFollow"));
+        if(state==QBFollowing)return state;
+        if(state==QBNotFollowing)confirmedNotFollowing=YES;
+    }
+    return confirmedNotFollowing?QBNotFollowing:QBFollowUnknown;
+}
 static NSMapTable<UIView *,NSDictionary *> *QBLiveShoppingBagViews;
 static BOOL QBLiveShoppingEvidence(UIViewController *vc, NSDictionary *host) {
     for(UIView *bag in QBLiveShoppingBagViews.keyEnumerator){
@@ -1559,9 +1601,11 @@ static __weak QBController *QBActiveSearchPlayback;
         }
         if(QBDirectSelector(manager)!=sel){[self finish:automatic?nil:@"Native transport changed. No block was sent."];return;}
         if(automatic){
+            if(!self.liveHostPlayback&&QBFeedFollowState(QBAuthor(current))!=QBNotFollowing){[self finish:nil];return;}
             NSString *account=QBCurrentDramaAccount(),*uid=target[@"user_id"];
             BOOL approved=liveAuto?
                 (QBLiveShoppingConsentMatches()&&
+                 QBLiveFollowState(self.feed,@{@"room":postID,@"target":target})==QBNotFollowing&&
                  QBMayAutoBlockDramaProfile(liveActor,account,uid,
                     QBLiveShoppingEvidence(self.feed,@{@"room":postID,@"target":target}))):
                 ([self verifiedDramaSurface]&&(!shop||!self.searchPlayback)&&
@@ -1883,6 +1927,7 @@ static NSDictionary *QBVerifiedOpenDramaProfile(UIViewController *vc) {
     NSDictionary *target=QBDirectTarget(user);
     UIViewController *visibleProfile=QBProfile(window,nil,@[]);
     if(!target||!QBHasNativeDramaCategory(user)||!visibleProfile||
+       QBFeedFollowState(user)!=QBNotFollowing||QBFeedFollowState(QBProfileUser(visibleProfile))!=QBNotFollowing||
        ![target isEqual:QBDirectTarget(QBProfileUser(visibleProfile))])return nil;
     for(NSString *key in @[@"user",@"userModel",@"profileUser",@"targetUser",@"userInfo"]){
         id other=QBGet(vc,key);
@@ -2006,6 +2051,12 @@ static void QBRefreshLiveHost(UIViewController *vc) {
             }
             if(!shopDetected){
                 QBSetLiveCheck(@"LIVE host verified; no Shop signal for this room yet.");
+                return;
+            }
+            QBFollowState follow=QBLiveFollowState(vc,first);
+            if(follow!=QBNotFollowing){
+                QBSetLiveCheck(follow==QBFollowing?@"Shop LIVE skipped: you follow this host.":
+                    @"Shop LIVE skipped: TikTok did not verify whether you follow this host.");
                 return;
             }
             if(QBLastLiveShopAttempt>0&&now-QBLastLiveShopAttempt<2.0){

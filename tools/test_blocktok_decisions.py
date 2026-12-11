@@ -22,7 +22,8 @@ FUNCTIONS = (
     + between("static NSString *QBPostID(", "static char QBCellModelKey;")
     + between("static BOOL QBModelsMatch(", "static BOOL QBCenter(")
     + between("static NSString *QBConsistentID(", "static const char *QBType(")
-    + between("static const char *QBType(", "static char QBLiveAppearanceKey;")
+    + between("static const char *QBType(", "static QBFollowState QBFeedFollowState(")
+    + between("static NSString *QBLivePositiveInteger(", "static char QBLiveAppearanceKey;")
     + between("static NSString *const QBLiveShoppingPreferenceKey", "static BOOL QBLiveShoppingPaused(")
     + between("static BOOL QBExplicitStatus(", "static BOOL QBSubmitBlock(")
 )
@@ -31,6 +32,8 @@ CASES = r"""
 @interface LiveNumericFixture : NSObject
 @property(nonatomic) unsigned long long roomID;
 @property(nonatomic) int rank;
+@property(nonatomic) long long followStatus;
+@property(nonatomic) BOOL following;
 @end
 @implementation LiveNumericFixture
 @end
@@ -105,6 +108,17 @@ int main(void) {
         LiveNumericFixture *numeric=[LiveNumericFixture new];
         numeric.roomID=18446744073709551610ULL;
         numeric.rank=3;
+        SEL statusSelector=@selector(followStatus), followSelector=@selector(following);
+        check(QBReadNativeFollow(numeric,statusSelector,followSelector)==QBNotFollowing,"only a verified zero state allows auto-block");
+        numeric.following=YES;
+        check(QBReadNativeFollow(numeric,statusSelector,followSelector)==QBFollowing,"a positive native following flag protects the account");
+        numeric.following=NO;numeric.followStatus=2;
+        check(QBReadNativeFollow(numeric,statusSelector,followSelector)==QBFollowing,"mutual or conflicting following state protects the account");
+        numeric.followStatus=3;
+        check(QBReadNativeFollow(numeric,statusSelector,followSelector)==QBFollowUnknown,"unrecognized relationship state is not zero");
+        check(QBReadNativeFollow(numeric,@selector(roomID),followSelector)==QBFollowUnknown,"unexpected getter type cannot authorize a block");
+        check(QBReadNativeFollow(nil,statusSelector,followSelector)==QBFollowUnknown,"missing follow status cannot authorize a block");
+
         check([QBLivePositiveInteger(numeric,@"roomID") isEqual:@"18446744073709551610"], "unsigned native room ID keeps full precision");
         check([QBLivePositiveInteger(numeric,@"rank") isEqual:@"3"], "native integer Shopping rank is accepted");
         numeric.rank=-1;
