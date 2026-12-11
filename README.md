@@ -14,7 +14,7 @@ Add **Block** and **Not interested** buttons to TikTok’s For You feed on iPhon
 
 ## 1.2.0 development preview
 
-Hold the gray x for about five seconds (even if you drag it first) to open **BlockTok Settings**. Block confirmation is on by default and can be turned off. A separate, opt-in Short Drama mode is limited to creators with the Short Drama profile category when TikTok supplies it in For You, or posts with TikTok’s built-in drama card (48.1.0) and expires when you switch accounts or restart TikTok. The preview still needs device testing, and it does not yet support **Not interested** for LIVE.
+Hold the gray x for about five seconds (even if you drag it first) to open **BlockTok Settings**. Block confirmation is on by default and can be turned off. Short Drama auto-block is on by default on the 48.1.0 preview and can be turned off in Settings. It only acts on For You creators with TikTok’s exact Short Drama profile category or built-in drama card. Turning it off survives restart; switching accounts mid-session pauses it. The preview still needs device testing, and it does not yet support **Not interested** for LIVE.
 
 ## Why I built BlockTok
 

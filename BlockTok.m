@@ -12,6 +12,7 @@
 
 static NSString *const QBPlacementKey = @"com.itschase.blocktok.position.v1";
 static NSString *const QBFeedbackPlacementKey = @"com.itschase.blocktok.feedback-position.v1";
+static NSString *const QBDramaDisabledKey = @"com.itschase.blocktok.drama-disabled.v1";
 static NSString *const QBConfirmBlockKey = @"com.itschase.blocktok.confirm-block.v1";
 static BOOL QBConfirmBlock(void) {
     id value=[NSUserDefaults.standardUserDefaults objectForKey:QBConfirmBlockKey];
@@ -311,10 +312,24 @@ static NSString *QBCurrentDramaAccount(void) {
     return QBDirectTarget(QBGet(service,@"currentLoginUser"))[@"user_id"];
 }
 static NSString *QBDramaConsentAccount;
+static BOOL QBDramaDefaultConsumed;
 static NSMutableSet<NSString *> *QBDramaAttemptedAccounts;
 static CFTimeInterval QBLastDramaAttempt;
 static BOOL QBDramaConsentMatches(void) {
-    if(!QBDramaConsentAccount.length)return NO;
+    if(!QBDramaConsentAccount.length){
+        if(QBDramaDefaultConsumed)return NO;
+        if([NSUserDefaults.standardUserDefaults boolForKey:QBDramaDisabledKey]){
+            QBDramaDefaultConsumed=YES;
+            return NO;
+        }
+        NSString *account=QBCurrentDramaAccount();
+        if(!account.length)return NO;
+        // Default-on applies only to the first confirmed sign-in in this process.
+        // Account changes and uncertain outcomes never silently re-arm it.
+        QBDramaDefaultConsumed=YES;
+        QBDramaConsentAccount=[account copy];
+        return YES;
+    }
     if([QBDramaConsentAccount isEqualToString:QBCurrentDramaAccount()])return YES;
     QBDramaConsentAccount=nil;
     return NO;
@@ -446,6 +461,7 @@ static __weak QBController *QBActiveFeed;
 @property(nonatomic) BOOL searchPlayback;
 @property(nonatomic) BOOL dragging;
 @property(nonatomic) BOOL dramaCheckQueued;
+@property(nonatomic) CFTimeInterval nextDramaProbeAt;
 - (void)considerDrama;
 - (void)blockTarget:(NSDictionary *)target postID:(NSString *)postID sender:(UIButton *)sender automatic:(BOOL)automatic;
 @property(nonatomic) BOOL dragMoved;
@@ -534,28 +550,37 @@ static __weak QBController *QBActiveFeed;
        (presenter!=window.rootViewController&&![root isDescendantOfView:presenter.view]))return NO;
     self.window=window;
     BOOL confirm=QBConfirmBlock();
+    BOOL supportsDrama=QBVerifiedDramaBuild();
+    BOOL drama=supportsDrama&&QBDramaConsentMatches();
+    NSString *message=[NSString stringWithFormat:@"Block confirmation: %@\nShort Drama auto-block: %@",
+        confirm?@"On":@"Off",supportsDrama?(drama?@"On":@"Off"):@"Unavailable on this TikTok version"];
     UIAlertController *dialog=[UIAlertController alertControllerWithTitle:@"BlockTok Settings"
-        message:confirm?@"Block confirmation is on.":@"Block confirmation is off." preferredStyle:UIAlertControllerStyleAlert];
+        message:message preferredStyle:UIAlertControllerStyleAlert];
     [dialog addAction:[UIAlertAction actionWithTitle:confirm?@"Turn off block confirmation":@"Turn on block confirmation"
         style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
             [NSUserDefaults.standardUserDefaults setBool:!confirm forKey:QBConfirmBlockKey];
         }]];
-    if(QBVerifiedDramaBuild()){
+    if(supportsDrama){
         NSString *account=QBCurrentDramaAccount();
-        BOOL drama=QBDramaConsentMatches();
         if(drama||account.length){
             [dialog addAction:[UIAlertAction actionWithTitle:drama?@"Turn off auto-blocking dramas":@"Turn on auto-blocking dramas"
                 style:drama?UIAlertActionStyleDefault:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action){
-                    if(drama){QBDramaConsentAccount=nil;return;}
+                    if(drama){
+                        [NSUserDefaults.standardUserDefaults setBool:YES forKey:QBDramaDisabledKey];
+                        QBDramaConsentAccount=nil;
+                        return;
+                    }
                     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
                         UIViewController *confirmPresenter=QBPresenter(self.window);
                         if(!confirmPresenter||[confirmPresenter isKindOfClass:UIAlertController.class]||
                            ![account isEqualToString:QBCurrentDramaAccount()])return;
                         UIAlertController *confirmDrama=[UIAlertController alertControllerWithTitle:@"Auto-block Short Drama?"
-                            message:@"BlockTok will block creators whose TikTok profile category is Short Drama, or whose post has TikTok’s built-in drama card, when shown on For You. This is an account block, not a hide. It ends when you switch accounts or restart TikTok."
+                            message:@"BlockTok will block creators whose TikTok profile category is Short Drama, or whose post has TikTok’s built-in drama card, when shown on For You. This is an account block, not a hide. This session pauses on account switch or an unconfirmed block."
                             preferredStyle:UIAlertControllerStyleAlert];
-                        [confirmDrama addAction:[UIAlertAction actionWithTitle:@"Enable for this session" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *confirmAction){
+                        [confirmDrama addAction:[UIAlertAction actionWithTitle:@"Turn on auto-blocking" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *confirmAction){
                             if([account isEqualToString:QBCurrentDramaAccount()]){
+                                [NSUserDefaults.standardUserDefaults setBool:NO forKey:QBDramaDisabledKey];
+                                QBDramaDefaultConsumed=YES;
                                 QBDramaConsentAccount=[account copy];
                                 [self considerDrama];
                             }
@@ -806,7 +831,13 @@ static __weak QBController *QBActiveFeed;
     return YES;
 }
 - (void)considerDrama {
-    if(self.dramaCheckQueued||!QBDramaConsentAccount.length)return;
+    if(self.dramaCheckQueued||(!QBDramaConsentAccount.length&&QBDramaDefaultConsumed)||
+       !QBVerifiedDramaBuild()||self!=QBActiveFeed||self.searchPlayback||
+       UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
+    CFTimeInterval now=CACurrentMediaTime();
+    if(now<self.nextDramaProbeAt)return;
+    self.nextDramaProbeAt=now+1.25;
+    if(!QBVerifiedForYou(self.feed)||!QBDramaConsentMatches())return;
     self.dramaCheckQueued=YES;
     __weak QBController *weakSelf=self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,450*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
@@ -1039,7 +1070,7 @@ static void QBViewDidAppear(UIViewController *self,SEL cmd,BOOL animated){
 }
 static IMP QBCellConfigOrig,QBCellConfigureOrig,QBCellReuseOrig;
 static void QBConsiderDramaCell(id cell){
-    if(!QBDramaConsentAccount.length||![cell isKindOfClass:UIView.class])return;
+    if((!QBDramaConsentAccount.length&&QBDramaDefaultConsumed)||![cell isKindOfClass:UIView.class])return;
     QBController *controller=QBActiveFeed;
     UIView *root=controller.feed.viewIfLoaded;
     if(root&&[(UIView *)cell isDescendantOfView:root])[controller considerDrama];
