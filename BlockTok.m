@@ -1975,30 +1975,41 @@ static void QBRefreshLiveHost(UIViewController *vc) {
             control.livePagePan=pan;
             [pan addTarget:control action:@selector(livePageSwiped:)];
         }
-        if(!QBLiveShoppingConsentMatches()){
-            QBSetLiveCheck(@"LIVE Shop auto-block is off or paused.");
+        NSString *account=QBCurrentDramaAccount();
+        if(!QBLiveShoppingConfigured(account)){
+            QBSetLiveCheck(@"LIVE Shop is off.");
             return;
         }
-        if(QBLiveShopAttemptsSinceGesture>=8){
-            QBSetLiveCheck(@"Auto-block paused after eight consecutive attempts; swipe to continue.");
-            return;
-        }
-        if(!control.busy&&!control.dragging&&!QBLiveIsMoving(vc)&&
-           (QBLastLiveShopAttempt<=0||CACurrentMediaTime()-QBLastLiveShopAttempt>=2.0)){
-            // A layout pass may occur frequently. Queue at most one settled
-            // check per second, and never pursue a room after navigation.
+        if(!control.busy&&!control.dragging&&!QBLiveIsMoving(vc)){
             CFTimeInterval now=CACurrentMediaTime();
             if(now<control.nextDramaProbeAt||control.dramaCheckQueued)return;
             control.nextDramaProbeAt=now+0.45;
             NSDictionary *first=QBCurrentLiveHost(vc);
             QBTraceLiveRoom(first);
             if(!first){QBSetLiveCheck(@"Waiting for a stable LIVE host.");return;}
+            BOOL shopDetected=QBLiveShoppingEvidence(vc,first);
+            // Detection is local and independent of permission to send.
+            // Opening a different host does not clear an interrupted request.
+            if(!QBLiveShoppingConsentMatches()){
+                QBSetLiveCheck(shopDetected?@"Shop LIVE detected; automatic blocks are paused. No block sent.":
+                    @"LIVE checked; no Shop signal yet. Automatic blocks are paused.");
+                return;
+            }
+            if(QBLiveShopAttemptsSinceGesture>=8){
+                QBSetLiveCheck(shopDetected?@"Shop LIVE detected; eight-attempt pause. Swipe to continue.":
+                    @"No Shop signal for this room; eight-attempt pause. Swipe to continue.");
+                return;
+            }
             if([QBLiveShopAttemptedHosts containsObject:first[@"target"][@"user_id"]]){
                 QBSetLiveCheck(@"This LIVE host already had a block attempt.");
                 return;
             }
-            if(!QBLiveShoppingEvidence(vc,first)){
+            if(!shopDetected){
                 QBSetLiveCheck(@"LIVE host verified; no Shop signal for this room yet.");
+                return;
+            }
+            if(QBLastLiveShopAttempt>0&&now-QBLastLiveShopAttempt<2.0){
+                QBSetLiveCheck(@"Shop LIVE detected; waiting for the next eligible check.");
                 return;
             }
             QBSetLiveCheck(@"LIVE host and Shop signal verified.");
@@ -2073,6 +2084,12 @@ static void QBHookLiveShopSignal(void) {
         if(!recent&&!QBActiveLiveHost.busy)return;
         QBSaveLivePause(NSUserDefaults.standardUserDefaults,actor,YES);
         QBSetLiveCheck(@"TikTok left the foreground during a LIVE Shop sequence. Auto-block paused until you resume.");
+    }];
+    [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *notification){
+        NSString *account=QBCurrentDramaAccount();
+        if(!QBLiveShoppingConfigured(account)||!QBLiveShoppingPaused(account))return;
+        UIViewController *vc=QBActiveLiveHost.feed;
+        if(QBLiveOpenedSurface(vc))QBRecheckSettledLive(vc);
     }];
     QBLiveShoppingBagViews=[NSMapTable weakToStrongObjectsMapTable];
     Class fragment=NSClassFromString(@"ECLiveShoppingBagAudienceItemFragment");
