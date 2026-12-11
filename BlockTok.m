@@ -381,6 +381,28 @@ static NSString *QBLiveConsistentInteger(id object, NSArray<NSString *> *aliases
 }
 static char QBLiveAppearanceKey;
 static NSString *QBLiveLastCheck=@"No opened LIVE screen was detected.";
+// Fixed diagnostic events only. No identity, payload, URL or response body.
+static NSMutableArray<NSString *> *QBLiveTrace;
+static NSString *QBLivePreviousTraceEvent;
+static CFTimeInterval QBLiveTraceEpoch,QBLivePreviousTraceTime;
+static void QBTraceLive(NSString *event) {
+    if(!NSThread.isMainThread||!event.length)return;
+    CFTimeInterval now=CACurrentMediaTime();
+    if(!QBLiveTrace){
+        QBLiveTrace=[NSMutableArray array];
+        QBLiveTraceEpoch=now;
+    }
+    if([event isEqual:QBLivePreviousTraceEvent]&&now-QBLivePreviousTraceTime<2.0)return;
+    QBLivePreviousTraceEvent=event;
+    QBLivePreviousTraceTime=now;
+    [QBLiveTrace addObject:[NSString stringWithFormat:@"+%.1fs %@",now-QBLiveTraceEpoch,event]];
+    if(QBLiveTrace.count>28)[QBLiveTrace removeObjectAtIndex:0];
+}
+static void QBSetLiveCheck(NSString *status) {
+    QBLiveLastCheck=status;
+    QBTraceLive(status);
+}
+
 static void QBLiveCheckAfterBlock(UIViewController *vc, NSString *previousRoom);
 static void QBRecheckSettledLive(UIViewController *vc);
 static BOOL QBLiveOpenedSurface(UIViewController *vc) {
@@ -1022,6 +1044,18 @@ static __weak QBController *QBActiveSearchPlayback;
                 });
             }]];
     }
+    [dialog addAction:[UIAlertAction actionWithTitle:@"Copy LIVE diagnostics" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
+        NSString *shopStatus=QBLiveShoppingConfigured(QBCurrentDramaAccount())?(QBLiveShoppingConsentMatches()?@"On":@"On (paused)"):@"Off";
+        NSString *history=QBLiveTrace.count?[QBLiveTrace componentsJoinedByString:@"\n"]:@"No LIVE events captured.";
+        NSString *report=[NSString stringWithFormat:@"BlockTok %s LIVE diagnostics\nTikTok %@ | iOS %@\nLIVE Shop: %@ | Chain: %lu/8\nLast LIVE check: %@\n%@",
+            BLOCKTOK_VERSION,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"?",
+            UIDevice.currentDevice.systemVersion,shopStatus,(unsigned long)QBLiveShopAttemptsSinceGesture,QBLiveLastCheck,history];
+        [UIPasteboard.generalPasteboard setItems:@[@{@"public.utf8-plain-text":report}]
+            options:@{UIPasteboardOptionLocalOnly:@YES}];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+            [self feedbackNotice:@"LIVE diagnostics copied."];
+        });
+    }]];
     [dialog addAction:[UIAlertAction actionWithTitle:@"Done" style:UIAlertActionStyleCancel handler:nil]];
     [presenter presentViewController:dialog animated:YES completion:nil];
     return YES;
@@ -1241,7 +1275,7 @@ static __weak QBController *QBActiveSearchPlayback;
     if(!self.window||!QBVisible(self.feed.view))return;
     if(self.liveHostPlayback){
         NSDictionary *host=QBCurrentLiveHost(self.feed);
-        if(!host){QBLiveLastCheck=@"Screen detected, but host identity was incomplete or changed.";[self feedbackNotice:@"TikTok hasn’t provided a verifiable LIVE host yet. No block was sent."];return;}
+        if(!host){QBSetLiveCheck(@"Screen detected, but host identity was incomplete or changed.");[self feedbackNotice:@"TikTok hasn’t provided a verifiable LIVE host yet. No block was sent."];return;}
         [self blockTarget:host[@"target"] postID:host[@"room"] sender:sender automatic:NO];
         return;
     }
@@ -1258,6 +1292,7 @@ static __weak QBController *QBActiveSearchPlayback;
     // Reopen the app's own consecutive-attempt budget only. A platform
     // challenge or uncertain block still keeps the account-level pause.
     QBLiveShopAttemptsSinceGesture=0;
+    QBTraceLive(@"Manual page swipe reset the chain.");
     self.nextDramaProbeAt=0;
     QBRecheckSettledLive(self.feed);
 }
@@ -1424,6 +1459,7 @@ static __weak QBController *QBActiveSearchPlayback;
         }else if(liveAuto){
             if(!QBLiveShoppingPausedAccounts)QBLiveShoppingPausedAccounts=[NSMutableSet set];
             [QBLiveShoppingPausedAccounts addObject:liveActor];
+            QBSetLiveCheck(@"Shop block was not confirmed; automatic blocks paused.");
         }
         else QBDramaConsentAccount=nil;
         [self feedbackNotice:[NSString stringWithFormat:@"%@ auto-block paused. %@",reason,message]];
@@ -1466,6 +1502,7 @@ static __weak QBController *QBActiveSearchPlayback;
                 if(!QBLiveShopAttemptedHosts)QBLiveShopAttemptedHosts=[NSMutableSet set];
                 [QBLiveShopAttemptedHosts addObject:uid];
                 QBLiveShopAttemptsSinceGesture++;
+                QBSetLiveCheck(@"Verified Shop host; automatic block requested.");
                 QBLastLiveShopAttempt=CACurrentMediaTime();
             }else{
                 if(!QBDramaAttemptedAccounts)QBDramaAttemptedAccounts=[NSMutableSet set];
@@ -1499,7 +1536,7 @@ static __weak QBController *QBActiveSearchPlayback;
                 }
                 [self finish:nil];
                 if(self.liveHostPlayback){
-                    if(liveAuto)QBLiveLastCheck=@"Shop block confirmed. Checking for the next LIVE.";
+                    if(liveAuto)QBSetLiveCheck(@"Shop block confirmed. Checking for the next LIVE.");
                     if([liveActor isEqual:QBCurrentDramaAccount()]&&QBLiveShoppingConsentMatches())
                         QBLiveCheckAfterBlock(self.feed,postID);
                     [self feedbackNotice:@"LIVE host blocked."];
@@ -1832,6 +1869,7 @@ static void QBRefreshLiveHost(UIViewController *vc) {
     QBController *control=objc_getAssociatedObject(vc,&QBLiveHostKey);
     BOOL eligible=QBVerifiedDramaBuild()&&QBLiveOpenedSurface(vc);
     if(!control&&eligible){
+        QBTraceLive(@"Opened LIVE; installed host controls.");
         control=[QBController new];control.feed=vc;control.window=vc.view.window;control.liveHostPlayback=YES;
         control.blockPosition=QBMakeOverlay(control,vc.view,NO);
         control.blockPosition.key=@"com.itschase.blocktok.live-position.v1";
@@ -1842,7 +1880,7 @@ static void QBRefreshLiveHost(UIViewController *vc) {
         control.button.accessibilityLabel=@"BlockTok: Block LIVE host";
         objc_setAssociatedObject(vc,&QBLiveHostKey,control,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    if(eligible&&QBLiveLastCheck.length==0)QBLiveLastCheck=@"Opened LIVE detected; Block button shown.";
+    if(eligible&&QBLiveLastCheck.length==0)QBSetLiveCheck(@"Opened LIVE detected; Block button shown.");
     if(!control)return;
     control.button.hidden=!eligible;
     if(eligible){
@@ -1856,11 +1894,11 @@ static void QBRefreshLiveHost(UIViewController *vc) {
             [pan addTarget:control action:@selector(livePageSwiped:)];
         }
         if(!QBLiveShoppingConsentMatches()){
-            QBLiveLastCheck=@"LIVE Shop auto-block is off or paused.";
+            QBSetLiveCheck(@"LIVE Shop auto-block is off or paused.");
             return;
         }
         if(QBLiveShopAttemptsSinceGesture>=8){
-            QBLiveLastCheck=@"Auto-block paused after eight consecutive attempts; swipe to continue.";
+            QBSetLiveCheck(@"Auto-block paused after eight consecutive attempts; swipe to continue.");
             return;
         }
         if(!control.busy&&!control.dragging&&!QBLiveIsMoving(vc)&&
@@ -1871,16 +1909,16 @@ static void QBRefreshLiveHost(UIViewController *vc) {
             if(now<control.nextDramaProbeAt||control.dramaCheckQueued)return;
             control.nextDramaProbeAt=now+0.45;
             NSDictionary *first=QBCurrentLiveHost(vc);
-            if(!first){QBLiveLastCheck=@"Waiting for a stable LIVE host.";return;}
+            if(!first){QBSetLiveCheck(@"Waiting for a stable LIVE host.");return;}
             if([QBLiveShopAttemptedHosts containsObject:first[@"target"][@"user_id"]]){
-                QBLiveLastCheck=@"This LIVE host already had a block attempt.";
+                QBSetLiveCheck(@"This LIVE host already had a block attempt.");
                 return;
             }
             if(!QBLiveShoppingEvidence(vc,first)){
-                QBLiveLastCheck=@"LIVE host verified; no Shop signal for this room yet.";
+                QBSetLiveCheck(@"LIVE host verified; no Shop signal for this room yet.");
                 return;
             }
-            QBLiveLastCheck=@"LIVE host and Shop signal verified.";
+            QBSetLiveCheck(@"LIVE host and Shop signal verified.");
             control.dramaCheckQueued=YES;
             __weak QBController *weakControl=control;
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW,900*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
@@ -1909,12 +1947,12 @@ static void QBLiveCheckAfterBlock(UIViewController *vc, NSString *previousRoom) 
                !QBLiveOpenedSurface(current)||!QBLiveShoppingConsentMatches())return;
             NSDictionary *room=QBCurrentLiveHost(current);
             if([previousRoom isEqual:room[@"room"]]){
-                if(delay.doubleValue>=12)QBLiveLastCheck=@"Shop block confirmed, but TikTok still shows the same room.";
+                if(delay.doubleValue>=12)QBSetLiveCheck(@"Shop block confirmed, but TikTok still shows the same room.");
                 return;
             }
             QBRefreshLiveHost(current);
             if(!room&&delay.doubleValue>=12)
-                QBLiveLastCheck=@"After blocking, TikTok did not expose a stable next LIVE host.";
+                QBSetLiveCheck(@"After blocking, TikTok did not expose a stable next LIVE host.");
         });
     }
 }
@@ -2016,6 +2054,7 @@ static void QBHookLiveHost(void) {
         ((void(*)(id,SEL,BOOL))a)(vc,appear,animated);
         if(!objc_getAssociatedObject(vc,&QBLiveOpenBudgetKey)){
             QBLiveShopAttemptsSinceGesture=0;
+            QBTraceLive(@"New LIVE session reset the chain.");
             objc_setAssociatedObject(vc,&QBLiveOpenBudgetKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
         NSObject *ticket=[NSObject new];
