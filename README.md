@@ -22,7 +22,7 @@ This development preview targets TikTok 48.1.0 and still needs device testing. T
 | **Search playback** | Swipe between opened search videos without losing the red button. It waits for the next visible creator to settle before it can act. |
 | **TikTok Shop auto-block** | Optional and off by default. Blocks the current creator when a verified native TikTok Shop product card is visible on For You. A cart drawn into a post, a Shopping & Retail category, and a verified business badge don't count. |
 | **LIVE host block** | The red button can block the verified host of an opened livestream. It does not block guests or other accounts in the room. |
-| **LIVE Shop auto-block** | Separate switch, off by default. Your choice is saved per TikTok account. It can auto-block the opened host only when TikTok's room or ranking data confirms a Shop LIVE for that host. It doesn't block the leaderboard as a batch. |
+| **LIVE Shop auto-block** | Controlled by the same **TikTok Shop auto-block** switch as For You. Your choice is saved per TikTok account. It can auto-block the opened host only when TikTok's room or ranking data confirms a Shop LIVE for that host. It doesn't block the leaderboard as a batch. |
 | **Short Drama auto-block** | Blocks verified creators with TikTok's exact **Short Drama** account category or a native drama episode card in For You or full-screen search playback. An intentionally opened profile can qualify through the same exact category. |
 
 Short Drama auto-block starts on in the preview and can be turned off in Settings. That choice survives a restart. It blocks **accounts**, not individual posts. Search terms, results-grid tiles, captions, bios, and unverified creators never trigger it.

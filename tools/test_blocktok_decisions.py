@@ -25,6 +25,7 @@ FUNCTIONS = (
     + between("static const char *QBType(", "static QBFollowState QBFeedFollowState(")
     + between("static NSString *QBLivePositiveInteger(", "static char QBLiveAppearanceKey;")
     + between("static NSString *const QBLiveShoppingPreferenceKey", "static BOOL QBLiveShoppingPaused(")
+    + between("static NSString *const QBUnifiedShopPreferenceKey", "static BOOL QBLiveShoppingConfigured(")
     + between("static BOOL QBExplicitStatus(", "static BOOL QBSubmitBlock(")
 )
 
@@ -133,16 +134,20 @@ int main(void) {
         NSString *domain=[@"com.itschase.blocktok.fixture." stringByAppendingString:NSUUID.UUID.UUIDString];
         NSUserDefaults *defaults=[[NSUserDefaults alloc] initWithSuiteName:domain];
         check(!QBLiveShoppingSaved(defaults,@"account-a"), "LIVE Shopping starts off");
-        QBSaveLiveShopping(defaults,@"account-a",YES);
+        [defaults setObject:@{@"account-a":@YES} forKey:QBLiveShoppingPreferenceKey];
         NSUserDefaults *reopened=[[NSUserDefaults alloc] initWithSuiteName:domain];
         check(QBLiveShoppingSaved(reopened,@"account-a")&&!QBLiveShoppingSaved(reopened,@"account-b"), "LIVE Shopping is saved and account-scoped");
-        QBSaveLiveShopping(reopened,@"account-b",YES);
-        QBSaveLiveShopping(reopened,@"account-a",NO);
+        [reopened setObject:@{@"account-b":@YES} forKey:QBLiveShoppingPreferenceKey];
         check(!QBLiveShoppingSaved(defaults,@"account-a")&&QBLiveShoppingSaved(defaults,@"account-b"), "turning it off preserves the other account preference");
+        check(!QBUnifiedShopSaved(defaults,@"account-b"),"split legacy preferences cannot silently enable both surfaces");
+        [defaults setObject:@"account-b" forKey:QBOldFeedShopKey];
+        check(QBUnifiedShopSaved(defaults,@"account-b"),"agreed old preferences are preserved");
+        QBSaveUnifiedShop(defaults,@"account-b",NO);
+        check(!QBUnifiedShopSaved(reopened,@"account-b"),"a single saved Off overrides both legacy settings");
         QBSaveLivePause(defaults,@"account-b",YES);
         check(QBLivePauseSaved(reopened,@"account-b")&&!QBLivePauseSaved(reopened,@"account-a"), "a foreground interruption persists only for the affected account");
-        QBSaveLiveShopping(reopened,@"account-b",NO);
-        QBSaveLiveShopping(reopened,@"account-b",YES);
+        QBSaveUnifiedShop(reopened,@"account-b",NO);
+        QBSaveUnifiedShop(reopened,@"account-b",YES);
         check(QBLivePauseSaved(defaults,@"account-b"), "a preference toggle cannot clear an interruption");
         QBSaveLivePause(reopened,@"account-b",NO);
         check(!QBLivePauseSaved(defaults,@"account-b"), "explicit resume clears the stored pause");
