@@ -99,6 +99,10 @@ int main(void) {
         check(!QBShopBindingMatches(creator, creator, @"1", @"1", @[@"TikTok Shop"]), "user-facing text is not a product identifier");
         check(!QBShopProductIDsValid(nil)&&!QBShopProductIDsValid(@[])&&!QBShopProductIDsValid(@"123"), "missing or non-array product IDs fail closed");
         check(!QBShopProductIDsValid(@[@0])&&!QBShopProductIDsValid(@[@"00"])&&!QBShopProductIDsValid(@[@"123", @""]), "zero, number objects, and partial lists fail closed");
+        check(QBShopExposedProductMatches(YES,YES,@"12345"), "a native exposed first-party product can match without custom UI");
+        check(!QBShopExposedProductMatches(NO,YES,@"12345"), "unrendered preload must not count as product exposure");
+        check(!QBShopExposedProductMatches(YES,NO,@"12345"), "external product links must not trigger");
+        check(!QBShopExposedProductMatches(YES,YES,@"Shop")&&!QBShopExposedProductMatches(YES,YES,nil), "labels and missing IDs are not native proof");
         NSDictionary *liveOwner=@{@"userID":@"4321",@"idStr":@"4321",@"secUid":@"creator-A",@"displayID":@"artist.a"};
         NSDictionary *liveTarget=QBLiveOwnerTarget(liveOwner);
         check([liveTarget isEqual:QBDirectTarget(a)], "LIVE verified identity uses the usual block payload");

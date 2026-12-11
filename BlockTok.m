@@ -345,6 +345,9 @@ static BOOL QBShopBindingMatches(NSDictionary *target, NSDictionary *boundTarget
     return target.count&&[target isEqualToDictionary:boundTarget]&&QBFeedbackPostMatches(postID,boundPostID)&&
         QBShopProductIDsValid(productIDs);
 }
+static BOOL QBShopExposedProductMatches(BOOL exposed,BOOL firstParty,id productID) {
+    return exposed&&firstParty&&productID&&QBShopProductIDsValid(@[productID]);
+}
 static const char *QBType(const char *type){while(type&&*type&&strchr("rnNoORV",*type))type++;return type;}
 // 48.1.0: match the room slide controller's room against its visible model,
 // not against a feed preview, a guest, or a user listed in a ranking.
@@ -830,8 +833,9 @@ static BOOL QBShopConsentMatches(void) {
     return YES;
 }
 static BOOL QBShopSupported(void) {
-    return QBVerifiedDramaBuild()&&NSClassFromString(@"TTKECFeedCustomAnchorView")&&
-        NSClassFromString(@"TTKECECommerceAnchorViewModel")&&NSClassFromString(@"TikTokFeedAnchorContext");
+    return QBVerifiedDramaBuild()&&(NSClassFromString(@"AWEI18nAnchorModel")||
+        (NSClassFromString(@"TTKECFeedCustomAnchorView")&&NSClassFromString(@"TTKECECommerceAnchorViewModel")&&
+         NSClassFromString(@"TikTokFeedAnchorContext")));
 }
 static BOOL QBShopNativeFlag(id model, NSString *key, BOOL expected) {
     SEL selector=NSSelectorFromString(key);
@@ -917,6 +921,26 @@ static BOOL QBShopCardVisible(UIView *card, UIView *cell) {
     }
     return NO;
 }
+// Photo and video posts can present product links through the generic anchor
+// stack. Require TikTok's own product exposure flag and a first-party product
+// ID from the current post's typed anchor, never its displayed text or icon.
+static BOOL QBShopPostExposure(id post,NSDictionary *target) {
+    if(!QBShopNativeFlag(post,@"didTrackExposeProductAnchorShow",YES))return NO;
+    Class cls=NSClassFromString(@"AWEI18nAnchorModel");
+    id anchors=QBGet(post,@"i18nAnchors");
+    if(cls&&[anchors isKindOfClass:NSArray.class]&&[anchors count]<=32){
+        for(id anchor in anchors){
+            if(![anchor isKindOfClass:cls])continue;
+            if(QBShopExposedProductMatches(YES,QBShopNativeFlag(anchor,@"isThirdPartAnchor",NO),
+                                           QBGet(anchor,@"mostRelevantProductId"))){
+                QBTraceAction(@"For You · Shop",@"Native product exposure and first-party post anchor matched.",target);
+                return YES;
+            }
+        }
+    }
+    QBTraceAction(@"For You · Shop",@"TikTok exposed a product link; first-party product ID was not verified.",target);
+    return NO;
+}
 static BOOL QBVerifiedShopSignal(id post, UIView *root) {
     if(!QBShopSupported()||!QBOrganicDramaPost(post)||!root.window||
        !QBShopNativeFlag(post,@"isAdsOrPseudoAds",NO)||!QBShopNativeFlag(post,@"isAds",NO))return NO;
@@ -928,6 +952,7 @@ static BOOL QBVerifiedShopSignal(id post, UIView *root) {
     NSDictionary *target=QBDirectTarget(QBGet(post,@"author"));
     NSString *postID=QBPostID(post);
     if(!target||!postID.length)return NO;
+    if(QBShopPostExposure(post,target))return YES;
     NSDictionary *native=QBShopPostBindings[postID];
     if(QBShopBindingMatches(target,native[@"target"],postID,native[@"post"],native[@"products"])){
         QBTraceAction(@"For You · Shop",@"Native Shop product configuration matched the current post.",target);
@@ -950,12 +975,12 @@ static BOOL QBVerifiedShopSignal(id post, UIView *root) {
     if(!centeredCell)return NO;
     BOOL matched=NO;
     for(UIView *card in views){
-        if(object_getClass(card)!=viewClass||![card isDescendantOfView:centeredCell]||
+        if(![card isKindOfClass:viewClass]||![card isDescendantOfView:centeredCell]||
            !QBShopCardVisible(card,centeredCell))continue;
         id model=QBGet(card,@"viewModel"), context=QBGet(card,@"context");
         // Exact 48.1.0 commerce classes only. "Closed loop" excludes external
         // product destinations; no rendered labels, links or heuristics count.
-        if(object_getClass(model)!=modelClass||object_getClass(context)!=contextClass)continue;
+        if(![model isKindOfClass:modelClass]||![context isKindOfClass:contextClass])continue;
         if(!QBShopNativeFlag(model,@"isFullClosedLoop",YES)||!QBShopNativeFlag(model,@"isAd",NO))return NO;
         id boundPost=QBGet(context,@"awemeModel");
         id modelContext=QBGet(model,@"context"), modelPost=QBGet(modelContext,@"awemeModel");
@@ -1010,6 +1035,23 @@ static void QBHookNativeCommerceAndDrama(void) {
     for(NSString *name in @[@"anchorWillShowAsSingleAnchorOnSuperview",
                             @"anchorWillShowAsSingleAnchorWithAnchorView:",@"primaryAnchorWillShow:"]){
         QBHookFeedShopPresentation(shopClass,name);
+    }
+
+    Class postClass=NSClassFromString(@"AWEAwemeModel");
+    SEL exposed=NSSelectorFromString(@"setDidTrackExposeProductAnchorShow:");
+    Method em=postClass?class_getInstanceMethod(postClass,exposed):NULL;
+    const char *types=em?method_getTypeEncoding(em):NULL;
+    NSMethodSignature *es=types?[NSMethodSignature signatureWithObjCTypes:types]:nil;
+    if(es.numberOfArguments==3&&es.methodReturnType[0]=='v'&&
+       strcmp([es getArgumentTypeAtIndex:2],@encode(BOOL))==0){
+        IMP original=method_getImplementation(em);
+        class_replaceMethod(postClass,exposed,imp_implementationWithBlock(^(id owner,BOOL value){
+            ((void(*)(id,SEL,BOOL))original)(owner,exposed,value);
+            if(value&&NSThread.isMainThread&&QBFeedShoppingConfigured(QBCurrentDramaAccount())){
+                NSString *postID=QBPostID(owner);
+                if(postID.length)QBRecheckPresentedShopPost(postID);
+            }
+        }),types);
     }
 
 }
