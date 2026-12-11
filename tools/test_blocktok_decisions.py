@@ -86,6 +86,17 @@ int main(void) {
         check(!QBShopBindingMatches(creator, creator, @"1", @"1", @[@"TikTok Shop"]), "user-facing text is not a product identifier");
         check(!QBShopProductIDsValid(nil)&&!QBShopProductIDsValid(@[])&&!QBShopProductIDsValid(@"123"), "missing or non-array product IDs fail closed");
         check(!QBShopProductIDsValid(@[@0])&&!QBShopProductIDsValid(@[@"00"])&&!QBShopProductIDsValid(@[@"123", @""]), "zero, number objects, and partial lists fail closed");
+        NSDictionary *liveOwner=@{@"userID":@"4321",@"idStr":@"4321",@"secUid":@"creator-A",@"displayID":@"artist.a"};
+        NSDictionary *liveTarget=QBLiveOwnerTarget(liveOwner);
+        check([liveTarget isEqual:QBDirectTarget(a)], "LIVE verified identity uses the usual block payload");
+        check(QBLiveOwnerTarget(@{@"userID":@"4321",@"idStr":@"9876",@"secUid":@"creator-A",@"displayID":@"artist.a"})==nil,
+              "conflicting LIVE host IDs fail closed");
+        check(QBLiveOwnerTarget(@{@"userID":@"4321",@"secUid":@"creator-A",@"nickname":@"artist.a"})==nil,
+              "LIVE nickname cannot stand in for a handle");
+        NSDictionary *room=@{@"room":@"3",@"target":liveTarget};
+        check(QBLiveSnapshotMatches(room,room), "same room and host match");
+        check(!QBLiveSnapshotMatches(room,@{@"room":@"4",@"target":liveTarget}), "moving to another room cancels LIVE blocking");
+        check(!QBLiveSnapshotMatches(room,@{@"room":@"3",@"target":QBDirectTarget(different)}), "changed host cancels LIVE blocking");
         NSInteger status = -100;
         check(QBExplicitStatus(@{@"status_code":@0}, &status) && status == 0, "explicit numeric success");
         check(QBExplicitStatus(@{@"status_code":@"0"}, &status) && status == 0, "explicit string success");

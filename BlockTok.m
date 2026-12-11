@@ -308,6 +308,17 @@ static BOOL QBIsShortDramaCategory(id category, BOOL hasCategory) {
     NSString *name=[(NSString *)category stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     return [name compare:@"Short Drama" options:NSCaseInsensitiveSearch|NSLiteralSearch]==NSOrderedSame;
 }
+static NSDictionary *QBLiveOwnerTarget(id owner) {
+    NSString *uid=QBConsistentID(owner,@[@"userID",@"userIDString",@"idStr"]);
+    NSString *sec=QBConsistentID(owner,@[@"secUserID",@"secUid"]);
+    NSString *handle=QBConsistentID(owner,@[@"displayID",@"displayId"]);
+    if(!uid.length||!sec.length||!handle.length)return nil;
+    return QBDirectTarget(@{@"userID":uid,@"secUid":sec,@"uniqueID":handle});
+}
+static BOOL QBLiveSnapshotMatches(NSDictionary *expected, NSDictionary *current) {
+    return expected[@"room"]&&expected[@"target"]&&
+        [expected[@"room"] isEqual:current[@"room"]]&&[expected[@"target"] isEqual:current[@"target"]];
+}
 static BOOL QBMayAutoBlockDramaProfile(NSString *consentAccount, NSString *activeAccount, NSString *targetAccount, BOOL verifiedProfile) {
     return verifiedProfile&&consentAccount.length&&[consentAccount isEqualToString:activeAccount]&&
         targetAccount.length&&![targetAccount isEqualToString:activeAccount];
@@ -335,6 +346,40 @@ static BOOL QBShopBindingMatches(NSDictionary *target, NSDictionary *boundTarget
         QBShopProductIDsValid(productIDs);
 }
 static const char *QBType(const char *type){while(type&&*type&&strchr("rnNoORV",*type))type++;return type;}
+// 48.1.0: match the room slide controller's room against its visible model,
+// not against a feed preview, a guest, or a user listed in a ranking.
+static NSDictionary *QBLiveRoomSnapshot(id room) {
+    Class roomClass=NSClassFromString(@"HTSLiveRoom"),userClass=NSClassFromString(@"HTSLiveUser");
+    if(!roomClass||!userClass||![room isKindOfClass:roomClass]||
+       !QBGetTrue(room,NSSelectorFromString(@"hasOwner")))return nil;
+    NSString *roomID=QBConsistentID(room,@[@"roomID",@"idStr"]);
+    if(!roomID.length||[roomID isEqual:@"0"]||roomID.length>32||
+       [roomID rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet.invertedSet].location!=NSNotFound)return nil;
+    id owner=QBGet(room,@"owner");
+    NSDictionary *target=[owner isKindOfClass:userClass]?QBLiveOwnerTarget(owner):nil;
+    NSString *roomOwner=QBConsistentID(room,@[@"ownerUserID",@"ownerUserIdStr"]);
+    if(!target||![roomOwner isEqual:target[@"user_id"]])return nil;
+    return @{@"room":roomID,@"target":target};
+}
+static NSDictionary *QBCurrentLiveHost(UIViewController *vc) {
+    Class cls=NSClassFromString(@"IESLiveRoomSlideViewController");
+    Class vmClass=NSClassFromString(@"IESLiveRoomSlideViewModel");
+    UIView *root=vc.viewIfLoaded;
+    UIWindow *window=root.window;
+    if(!cls||![vc isKindOfClass:cls]||!window||!QBCenter(root,window)||
+       UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||
+       !QBGetTrue(vc,NSSelectorFromString(@"viewDidAppear"))||
+       !QBGetTrue(vc,NSSelectorFromString(@"didEnterRoom"))||
+       QBGetTrue(vc,NSSelectorFromString(@"didDisappear")))return nil;
+    UIViewController *presenter=QBPresenter(window);
+    if(!presenter.isViewLoaded||[presenter isKindOfClass:UIAlertController.class]||
+       presenter.isBeingDismissed||![root isDescendantOfView:presenter.view])return nil;
+    id model=QBGet(vc,@"viewModel");
+    if(!vmClass||![model isKindOfClass:vmClass])return nil;
+    NSDictionary *current=QBLiveRoomSnapshot(QBGet(vc,@"currentRoom"));
+    NSDictionary *showing=QBLiveRoomSnapshot(QBGet(model,@"currentShowingRoom"));
+    return QBLiveSnapshotMatches(current,showing)?current:nil;
+}
 static NSString *QBCurrentDramaAccount(void) {
     id service=QBGet(NSClassFromString(@"AWEUserService"),@"sharedService");
     if(!QBGetTrue(service,NSSelectorFromString(@"isLogin")))return nil;
@@ -580,6 +625,7 @@ static __weak QBController *QBActiveSearchPlayback;
 @property(nonatomic,copy) NSString *feedbackPostID;
 - (void)nativeFeedbackObserved:(NSString *)postID;
 @property(nonatomic) BOOL searchPlayback;
+@property(nonatomic) BOOL liveHostPlayback;
 @property(nonatomic,weak) UIScrollView *searchScroll;
 @property(nonatomic) NSUInteger searchRefreshTicket;
 - (void)searchScrollChanged:(UIPanGestureRecognizer *)pan;
@@ -611,7 +657,7 @@ static __weak QBController *QBActiveSearchPlayback;
 - (void)finish:(NSString *)message{
     self.generation++;self.busy=NO;self.button.enabled=YES;self.confirmedHandle=nil;
     [self.button setImage:QBBlockGlyph() forState:UIControlStateNormal];
-    self.button.accessibilityLabel=@"BlockTok: Block account";
+    self.button.accessibilityLabel=self.liveHostPlayback?@"BlockTok: Block LIVE host":@"BlockTok: Block account";
     if(message)[self status:message];
 }
 - (void)waitFor:(BOOL(^)(void))condition then:(void(^)(void))completion failure:(NSString *)failure remaining:(NSInteger)remaining generation:(NSInteger)generation{
@@ -970,6 +1016,12 @@ static __weak QBController *QBActiveSearchPlayback;
     if(self.busy||self.feedbackActive||self.dragging||(self.searchPlayback&&![self stableSearchPlayback]))return;
     self.window=self.feed.view.window;
     if(!self.window||!QBVisible(self.feed.view))return;
+    if(self.liveHostPlayback){
+        NSDictionary *host=QBCurrentLiveHost(self.feed);
+        if(!host){[self feedbackNotice:@"The current LIVE host could not be verified. No block was sent."];return;}
+        [self blockTarget:host[@"target"] postID:host[@"room"] sender:sender automatic:NO];
+        return;
+    }
     id post=QBCurrentPost(self.feed,self.searchPlayback);
     NSDictionary *target=QBDirectTarget(QBAuthor(post));
     NSString *postID=QBPostID(post);
@@ -1139,9 +1191,13 @@ static __weak QBController *QBActiveSearchPlayback;
     self.confirmedHandle=target[@"handle"];self.profile=nil;
     NSInteger generation=self.generation;
     void (^sendVerifiedBlock)(void)=^{
-        id current=QBCurrentPost(self.feed,self.searchPlayback);
-        if(![postID isEqual:QBPostID(current)]||![target isEqual:QBDirectTarget(QBAuthor(current))]){
-            [self finish:@"The visible post changed. No block was sent."];return;
+        id current=self.liveHostPlayback?nil:QBCurrentPost(self.feed,self.searchPlayback);
+        BOOL same=self.liveHostPlayback?
+            QBLiveSnapshotMatches(@{@"room":postID,@"target":target},QBCurrentLiveHost(self.feed)):
+            [postID isEqual:QBPostID(current)]&&[target isEqual:QBDirectTarget(QBAuthor(current))];
+        if(!same){
+            [self finish:self.liveHostPlayback?@"The LIVE room or host changed. No block was sent.":
+                @"The visible post changed. No block was sent."];return;
         }
         if(QBDirectSelector(manager)!=sel){[self finish:automatic?nil:@"Native transport changed. No block was sent."];return;}
         if(automatic){
@@ -1172,16 +1228,17 @@ static __weak QBController *QBActiveSearchPlayback;
                     return;
                 }
                 // Never advance a different post that appeared during the request.
-                id visible=QBCurrentPost(self.feed,self.searchPlayback);
+                id visible=self.liveHostPlayback?nil:QBCurrentPost(self.feed,self.searchPlayback);
                 BOOL canAutoAdvance=!automatic||((shop?QBShopConsentMatches():QBDramaConsentMatches())&&
                     UIApplication.sharedApplication.applicationState==UIApplicationStateActive&&
                     ![QBPresenter(self.window) isKindOfClass:UIAlertController.class]);
-                if(canAutoAdvance&&!self.searchPlayback&&[postID isEqual:QBPostID(visible)]&&[target isEqual:QBDirectTarget(QBAuthor(visible))]){
+                if(canAutoAdvance&&!self.liveHostPlayback&&!self.searchPlayback&&[postID isEqual:QBPostID(visible)]&&[target isEqual:QBDirectTarget(QBAuthor(visible))]){
                     SEL next=NSSelectorFromString(@"scrollToNextVideo");NSMethodSignature *sig=[self.feed methodSignatureForSelector:next];
                     if(sig.numberOfArguments==2&&sig.methodReturnType[0]=='v')((void(*)(id,SEL))objc_msgSend)(self.feed,next);
                 }
                 [self finish:nil];
-                if(automatic)[self feedbackNotice:shop?@"TikTok Shop creator blocked.":@"Short Drama creator blocked."];
+                if(self.liveHostPlayback)[self feedbackNotice:@"LIVE host blocked."];
+                else if(automatic)[self feedbackNotice:shop?@"TikTok Shop creator blocked.":@"Short Drama creator blocked."];
                 UINotificationFeedbackGenerator *feedback=[UINotificationFeedbackGenerator new];[feedback notificationOccurred:UINotificationFeedbackTypeSuccess];
             });
         });
@@ -1497,6 +1554,41 @@ static void QBHookOpenedDramaProfile(void){
         QBConsiderOpenedDramaProfile(vc);
     }),method_getTypeEncoding(lm));
 }
+static char QBLiveHostKey;
+static void QBRefreshLiveHost(UIViewController *vc) {
+    QBController *control=objc_getAssociatedObject(vc,&QBLiveHostKey);
+    BOOL eligible=QBVerifiedDramaBuild()&&QBCurrentLiveHost(vc)!=nil;
+    if(!control&&eligible){
+        control=[QBController new];control.feed=vc;control.window=vc.view.window;control.liveHostPlayback=YES;
+        control.blockPosition=QBMakeOverlay(control,vc.view,NO);
+        control.button=control.blockPosition.button;
+        control.button.accessibilityIdentifier=@"BlockTok.live.block";
+        control.button.accessibilityLabel=@"BlockTok: Block LIVE host";
+        objc_setAssociatedObject(vc,&QBLiveHostKey,control,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if(!control)return;
+    control.button.hidden=!eligible;
+    if(eligible){
+        if(vc.view.subviews.lastObject!=control.button)[vc.view bringSubviewToFront:control.button];
+        [control updatePlacement];
+    }
+}
+static void QBHookLiveHost(void) {
+    Class cls=NSClassFromString(@"IESLiveRoomSlideViewController");
+    if(!cls||![cls isSubclassOfClass:UIViewController.class]||!QBVerifiedDramaBuild())return;
+    SEL appear=@selector(viewDidAppear:),layout=@selector(viewDidLayoutSubviews);
+    Method am=class_getInstanceMethod(cls,appear),lm=class_getInstanceMethod(cls,layout);
+    if(!am||!lm)return;
+    IMP a=method_getImplementation(am),l=method_getImplementation(lm);
+    class_replaceMethod(cls,appear,imp_implementationWithBlock(^(UIViewController *vc,BOOL animated){
+        ((void(*)(id,SEL,BOOL))a)(vc,appear,animated);
+        QBRefreshLiveHost(vc);
+    }),method_getTypeEncoding(am));
+    class_replaceMethod(cls,layout,imp_implementationWithBlock(^(UIViewController *vc){
+        ((void(*)(id,SEL))l)(vc,layout);
+        QBRefreshLiveHost(vc);
+    }),method_getTypeEncoding(lm));
+}
 static void QBHookFeedbackOwner(NSString *className,NSMapTable<id,NSString *> *owners){
     Class cls=NSClassFromString(className);
     SEL sel=NSSelectorFromString(@"updateWithModel:");
@@ -1550,6 +1642,7 @@ static void QBHook(void){
     }
     QBHookSearchPlayback();
     QBHookOpenedDramaProfile();
+    QBHookLiveHost();
     Class cls=NSClassFromString(@"AWENewFeedTableViewController");
     if(!cls){NSLog(@"[BlockTok] Feed class missing; disabled");return;}
     SEL sel=@selector(viewDidAppear:);Method m=class_getInstanceMethod(cls,sel);if(!m)return;
