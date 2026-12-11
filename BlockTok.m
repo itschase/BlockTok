@@ -3909,7 +3909,7 @@ static void QBObserveExternalOpenRequests(void) {
         }
         NSUInteger observedOperation=0;
         if(NSThread.isMainThread&&QBDeepDiagnostics()&&(QBDiagPlayback(nil)||QBLastVisibleTrace)){
-            BOOL overlapping=QBExternalTraceOperation&&CACurrentMediaTime()-QBExternalTraceRequestedAt<=2.0;
+            BOOL overlapping=QBExternalTraceRequestedAt>0&&CACurrentMediaTime()-QBExternalTraceRequestedAt<=2.0;
             observedOperation=++QBExternalTraceSequence;
             QBExternalTraceOperation=overlapping?0:observedOperation;
             QBExternalTraceRequestedAt=CACurrentMediaTime();
@@ -3917,8 +3917,8 @@ static void QBObserveExternalOpenRequests(void) {
             QBExternalTraceBackgrounded=NO;
             NSString *scheme=[url isKindOfClass:NSURL.class]?url.scheme.lowercaseString:nil;
             NSString *kind=([scheme isEqual:@"https"]||[scheme isEqual:@"http"])?@"web":(scheme.length?@"other scheme":@"unverified");
-            QBIncident(@"External open",[NSString stringWithFormat:@"#%lu | Type: requested | %@ request; destination unverified | %@ | %@",
-                (unsigned long)observedOperation,kind,QBExternalCallerKind(),QBInterruptionSnapshot()],nil);
+            QBIncident(@"External open",[NSString stringWithFormat:@"#%lu | Type: requested | %@ request; destination unverified | lifecycle attribution %@ | %@ | %@",
+                (unsigned long)observedOperation,kind,overlapping?@"ambiguous":@"unconfirmed",QBExternalCallerKind(),QBInterruptionSnapshot()],nil);
             QBTraceLiveInterruptionLink([kind isEqual:@"web"]?@"web request;":
                 ([kind isEqual:@"other scheme"]?@"other scheme request;":@"external request;"),
                 observedOperation,QBDiagPlayback(nil));
