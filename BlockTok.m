@@ -839,6 +839,71 @@ static BOOL QBShopNativeFlag(id model, NSString *key, BOOL expected) {
     @try{return ((BOOL(*)(id,SEL))objc_msgSend)(model,selector)==expected;}
     @catch(__unused NSException *exception){return NO;}
 }
+// TikTok can populate the aggregate IDs after the compact anchor first appears.
+static NSArray *QBShopNativeProductIDs(id model) {
+    id ids=QBGet(model,@"productIds");
+    if(QBShopProductIDsValid(ids))return ids;
+    id items=QBGet(model,@"commodityModels");
+    if(![items isKindOfClass:NSArray.class]||[items count]==0||[items count]>32)return nil;
+    Class commodity=NSClassFromString(@"ECCommodityModel"), international=NSClassFromString(@"ECICommodityModel");
+    NSMutableArray *products=[NSMutableArray array];
+    for(id item in items){
+        if(![item isKindOfClass:commodity]&&![item isKindOfClass:international])return nil;
+        id product=QBGet(item,@"productId");
+        if(![product isKindOfClass:NSString.class])return nil;
+        [products addObject:product];
+    }
+    return QBShopProductIDsValid(products)?products:nil;
+}
+static void QBRecheckPresentedShopPost(NSString *postID);
+static void QBCaptureFeedShopBinding(id model, id sourceContext, BOOL reconfigured) {
+    if(!NSThread.isMainThread)return;
+    Class modelClass=NSClassFromString(@"TTKECECommerceAnchorViewModel");
+    Class contextClass=NSClassFromString(@"TikTokFeedAnchorContext");
+    if(![sourceContext isKindOfClass:contextClass])return;
+    id aweme=QBGet(sourceContext,@"awemeModel");
+    NSString *postID=QBPostID(aweme);
+    NSDictionary *target=QBDirectTarget(QBAuthor(aweme));
+    if(!postID.length||!target||!QBOrganicDramaPost(aweme))return;
+    if(reconfigured)[QBShopPostBindings removeObjectForKey:postID];
+    if(![model isKindOfClass:modelClass]||!QBShopNativeFlag(model,@"isFullClosedLoop",YES)||
+       !QBShopNativeFlag(model,@"isAd",NO))return;
+    id modelContext=QBGet(model,@"context");
+    id boundPost=[modelContext isKindOfClass:contextClass]?QBGet(modelContext,@"awemeModel"):nil;
+    NSArray *products=QBShopNativeProductIDs(model);
+    if(!QBShopBindingMatches(target,QBDirectTarget(QBAuthor(boundPost)),postID,QBPostID(boundPost),products))return;
+    if(QBShopPostBindings.count>=48&&!QBShopPostBindings[postID])[QBShopPostBindings removeAllObjects];
+    BOOL presented=!reconfigured;
+    BOOL firstPresentation=presented&&![QBShopPostBindings[postID][@"presented"] boolValue];
+    QBShopPostBindings[postID]=@{@"post":postID,@"target":target,@"products":[products copy],
+                                 @"presented":@(presented)};
+    if(firstPresentation)QBRecheckPresentedShopPost(postID);
+}
+static void QBHookFeedShopPresentation(Class shopClass, NSString *selectorName) {
+    if(!shopClass)return;
+    SEL selector=NSSelectorFromString(selectorName);
+    Method method=class_getInstanceMethod(shopClass,selector);
+    if(!method)return;
+    const char *types=method_getTypeEncoding(method);
+    NSMethodSignature *sig=[NSMethodSignature signatureWithObjCTypes:types];
+    NSUInteger count=sig.numberOfArguments;
+    if(sig.methodReturnType[0]!='v'||(count!=2&&count!=3)||
+       (count==3&&[sig getArgumentTypeAtIndex:2][0]!='@'))return;
+    IMP original=method_getImplementation(method);
+    void (^capture)(id)=^(id owner){
+        id model=QBGet(owner,@"viewModel");
+        id context=QBGet(model,@"context");
+        QBCaptureFeedShopBinding(model,context,NO);
+    };
+    IMP hook=count==2?imp_implementationWithBlock(^(id owner){
+        ((void(*)(id,SEL))original)(owner,selector);
+        capture(owner);
+    }):imp_implementationWithBlock(^(id owner,id arg){
+        ((void(*)(id,SEL,id))original)(owner,selector,arg);
+        capture(owner);
+    });
+    class_replaceMethod(shopClass,selector,hook,types);
+}
 static BOOL QBShopCardVisible(UIView *card, UIView *cell) {
     if(!QBVisible(card))return NO;
     CGRect rect=[card convertRect:card.bounds toView:card.window];
@@ -897,7 +962,7 @@ static BOOL QBVerifiedShopSignal(id post, UIView *root) {
         BOOL bothAgree=modelContext==context||([modelContext isKindOfClass:contextClass]&&QBModelsMatch(boundPost,modelPost));
         if(![boundPost isKindOfClass:awemeClass]||!bothAgree||
            !QBShopBindingMatches(target,QBDirectTarget(QBGet(boundPost,@"author")),postID,QBPostID(boundPost),
-                                 QBGet(model,@"productIds")))return NO;
+                                 QBShopNativeProductIDs(model)))return NO;
         matched=YES;
     }
     return matched;
@@ -939,22 +1004,14 @@ static void QBHookNativeCommerceAndDrama(void) {
         IMP original=method_getImplementation(sm);
         class_replaceMethod(shopClass,configure,imp_implementationWithBlock(^(id owner,id context){
             ((void(*)(id,SEL,id))original)(owner,configure,context);
-            if(!NSThread.isMainThread||![context isKindOfClass:shopContext])return;
-            id aweme=QBGet(context,@"awemeModel"), model=QBGet(owner,@"viewModel");
-            NSString *postID=QBPostID(aweme);
-            NSDictionary *target=QBDirectTarget(QBAuthor(aweme));
-            if(!postID.length||!target)return;
-            [QBShopPostBindings removeObjectForKey:postID];
-            if(![model isKindOfClass:vmClass]||!QBShopNativeFlag(model,@"isFullClosedLoop",YES)||
-               !QBShopNativeFlag(model,@"isAd",NO))return;
-            id modelContext=QBGet(model,@"context");
-            id boundPost=[modelContext isKindOfClass:shopContext]?QBGet(modelContext,@"awemeModel"):nil;
-            id products=QBGet(model,@"productIds");
-            if(!QBShopBindingMatches(target,QBDirectTarget(QBAuthor(boundPost)),postID,QBPostID(boundPost),products))return;
-            if(QBShopPostBindings.count>=48)[QBShopPostBindings removeAllObjects];
-            QBShopPostBindings[postID]=@{@"post":postID,@"target":target,@"products":[products copy]};
+            QBCaptureFeedShopBinding(QBGet(owner,@"viewModel"),context,YES);
         }),method_getTypeEncoding(sm));
     }
+    for(NSString *name in @[@"anchorWillShowAsSingleAnchorOnSuperview",
+                            @"anchorWillShowAsSingleAnchorWithAnchorView:",@"primaryAnchorWillShow:"]){
+        QBHookFeedShopPresentation(shopClass,name);
+    }
+
 }
 static id QBDirectManager(void){
     for(NSString *name in @[@"TTNetworkManagerChromium",@"TTNetworkManager"]){
@@ -1694,7 +1751,7 @@ static __weak QBController *QBActiveSearchPlayback;
         NSDictionary *target=QBDirectTarget(QBAuthor(post));
         NSString *uid=target[@"user_id"];
         BOOL shopDetected=QBVerifiedShopSignal(post,controller.feed.viewIfLoaded);
-        QBTraceAction(@"For You · Shop",shopDetected?@"Native Shop product card verified.":(target?@"No qualifying native Shop card.":@"No verified post or creator."),target);
+        QBTraceAction(@"For You · Shop",shopDetected?@"Native Shop product card verified.":(target?@"No native Shop product binding for the current post.":@"No verified post or creator."),target);
         if(!uid.length||[QBDramaAttemptedAccounts containsObject:uid]||
            !QBMayAutoBlockDrama(QBShopConsentAccount,QBCurrentDramaAccount(),uid,postID,postID,shopDetected)){
             controller.shopCheckQueued=NO;
@@ -2062,13 +2119,31 @@ static void QBHookCellMethod(Class cls,SEL sel,IMP hook,IMP *original,BOOL objec
     *original=method_getImplementation(m);
     if(!class_addMethod(cls,sel,hook,method_getTypeEncoding(m)))method_setImplementation(m,hook);
 }
+// Presentation can arrive inside the normal probe cooldown. Give the same
+// settled post a single later opportunity; never carry it over to the next one.
+static void QBRecheckPresentedShopPost(NSString *postID) {
+    QBController *c=QBActiveFeed;
+    if(!c||c.searchPlayback||!QBFeedShoppingConfigured(QBCurrentDramaAccount())||
+       !QBFeedbackPostMatches(postID,QBPostID(QBCurrentPost(c.feed,NO))))return;
+    __weak QBController *weakController=c;
+    NSInteger generation=c.generation;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,1350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+        QBController *active=weakController;
+        if(!active||active!=QBActiveFeed||active.generation!=generation||
+           !QBFeedbackPostMatches(postID,QBPostID(QBCurrentPost(active.feed,NO))))return;
+        [active considerShop];
+    });
+}
 static IMP QBShopAnchorUpdateOrig;
 static void QBShopAnchorUpdate(UIView *card, SEL sel, id model) {
     ((void(*)(id,SEL,id))QBShopAnchorUpdateOrig)(card,sel,model);
     if(!NSThread.isMainThread||!QBFeedShoppingConfigured(QBCurrentDramaAccount()))return;
     QBController *controller=QBActiveFeed;
     UIView *root=controller.feed.viewIfLoaded;
-    if(root&&[card isDescendantOfView:root])[controller considerShop];
+    if(root&&[card isDescendantOfView:root]){
+        QBCaptureFeedShopBinding(model,QBGet(card,@"context"),NO);
+        [controller considerShop];
+    }
 }
 static void QBHookSearchPlayback(void){
     NSArray *names=@[@"AWENewAwemeDetailTableViewController",@"AWEFeedCollectionViewForSearchController",
