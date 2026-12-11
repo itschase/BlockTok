@@ -193,6 +193,13 @@ static NSArray<NSString *> *QBReportDetails(NSString *scope, NSString *event) {
         if([event containsString:value])[details addObject:value];
     }
     if([scope isEqual:@"live"]&&![details containsObject:@"LIVE"])[details addObject:@"LIVE"];
+    for(NSString *piece in [event componentsSeparatedByString:@" | "]){
+        if(details.count>=20)break;
+        if([piece hasPrefix:@"Diag: "]){
+            NSString *stage=[piece substringFromIndex:6];
+            if(QBReportKnownStage(stage))[details addObject:stage];
+        }
+    }
     if([event containsString:@"UI class: "]||[event containsString:@"Native selector: "]){
         NSRegularExpression *syntax=[NSRegularExpression regularExpressionWithPattern:
             @"\\A(?:UI class: [A-Za-z_$][A-Za-z0-9_.$]{0,159}|Native selector: [A-Za-z_][A-Za-z0-9_:]{0,119})\\z"
@@ -200,13 +207,6 @@ static NSArray<NSString *> *QBReportDetails(NSString *scope, NSString *event) {
         for(NSString *piece in [event componentsSeparatedByString:@" | "]){
             if(details.count>=20)break;
             if([syntax numberOfMatchesInString:piece options:0 range:NSMakeRange(0,piece.length)]==1)[details addObject:piece];
-        }
-    }
-    for(NSString *piece in [event componentsSeparatedByString:@" | "]){
-        if(details.count>=20)break;
-        if([piece hasPrefix:@"Diag: "]){
-            NSString *stage=[piece substringFromIndex:6];
-            if(QBReportKnownStage(stage))[details addObject:stage];
         }
     }
     NSArray *values=details.array;

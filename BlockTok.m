@@ -3572,14 +3572,21 @@ static NSString *QBInterruptionSnapshot(void) {
     if(presenter.viewIfLoaded&&![root isDescendantOfView:presenter.view])
         cover=QBDiagClass(presenter);
     NSString *center=@"unavailable";
+    NSMutableOrderedSet<NSString *> *uiClasses=[NSMutableOrderedSet orderedSet];
+    if(control.feed)[uiClasses addObject:QBDiagClass(control.feed)];
+    if(presenter)[uiClasses addObject:QBDiagClass(presenter)];
+    if(window)[uiClasses addObject:QBDiagClass(window)];
     double alpha=0;
     // Observe the hit target without delivering a touch. Do not dismiss or hide anything.
     if(UIApplication.sharedApplication.applicationState==UIApplicationStateActive&&window){
         CGPoint point=CGPointMake(CGRectGetMidX(window.bounds),CGRectGetMidY(window.bounds));
         UIView *hit=[window hitTest:point withEvent:nil];
         NSMutableArray *layers=[NSMutableArray array];
-        for(UIView *v=hit;v&&v!=window&&layers.count<6;v=v.superview)
-            [layers addObject:QBDiagClass(v)];
+        for(UIView *v=hit;v&&v!=window&&layers.count<6;v=v.superview){
+            NSString *name=QBDiagClass(v);
+            [layers addObject:name];
+            [uiClasses addObject:name];
+        }
         center=layers.count?[layers componentsJoinedByString:@">"]:QBDiagClass(hit);
         alpha=hit?hit.alpha:0;
     }
@@ -3590,6 +3597,10 @@ static NSString *QBInterruptionSnapshot(void) {
         QBDiagClass(control.feed),QBDiagClass(presenter),[objc_getAssociatedObject(presenter,&QBOwnedPresentationKey) boolValue],cover,center,alpha,
         QBDiagClass(keyWindow),keyWindow==window,control.button.hidden,control.busy,control.dramaCheckQueued,control.shopCheckQueued,
         control.liveHostPlayback?(QBLiveTraceContext?:@"room unverified"):@"feed"];
+    if(keyWindow)[uiClasses addObject:QBDiagClass(keyWindow)];
+    if(keyWindow.rootViewController)[uiClasses addObject:QBDiagClass(keyWindow.rootViewController)];
+    for(NSString *name in uiClasses)
+        snapshot=[snapshot stringByAppendingFormat:@" | UI class: %@",name];
     if(UIApplication.sharedApplication.applicationState==UIApplicationStateActive)
         QBLastVisibleTrace=@{@"time":@(CACurrentMediaTime()),@"summary":snapshot};
     return snapshot;
@@ -3615,9 +3626,11 @@ static void QBObserveInterruptions(void) {
     NSNotificationCenter *center=NSNotificationCenter.defaultCenter;
     NSArray *names=@[UIApplicationWillResignActiveNotification,UIApplicationDidEnterBackgroundNotification,
         UIApplicationWillEnterForegroundNotification,UIApplicationDidBecomeActiveNotification,
-        UIWindowDidBecomeKeyNotification,UIWindowDidResignKeyNotification];
+        UIWindowDidBecomeKeyNotification,UIWindowDidResignKeyNotification,
+        UISceneDidActivateNotification,UISceneWillDeactivateNotification];
     NSArray *labels=@[@"Will resign active",@"Entered background; destination not known",@"Will enter foreground",
-        @"Became active",@"Window became key",@"Window resigned key"];
+        @"Became active",@"Window became key",@"Window resigned key",
+        @"Scene became active | Diag: Scene changed",@"Scene will deactivate | Diag: Scene changed"];
     for(NSUInteger i=0;i<names.count;i++){
         NSString *label=labels[i];
         [center addObserverForName:names[i] object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
@@ -3626,6 +3639,8 @@ static void QBObserveInterruptions(void) {
             NSString *windowDetails=changed?[NSString stringWithFormat:@" | eventWindow=%@ root=%@ level=%.1f",
                 QBDiagClass(changed),QBDiagClass(changed.rootViewController),changed.windowLevel]:@"";
             NSString *snapshot=QBInterruptionSnapshot();
+            if(changed)windowDetails=[windowDetails stringByAppendingFormat:@" | UI class: %@ | UI class: %@",
+                QBDiagClass(changed),QBDiagClass(changed.rootViewController)];
             QBIncident(@"Interruption",[NSString stringWithFormat:@"%@%@ | %@",label,windowDetails,snapshot],nil);
             QBTraceExternalLifecycle(note.name,snapshot);
         }];
