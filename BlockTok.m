@@ -6,6 +6,8 @@
 #import <string.h>
 #import <sys/utsname.h>
 #import <dlfcn.h>
+#import <mach-o/dyld.h>
+#import <mach-o/loader.h>
 #import "BlockTokPlacement.h"
 
 #ifndef BLOCKTOK_VERSION
@@ -3929,6 +3931,37 @@ static QBController *QBDiagInteractionPlayback(UIWindow *window) {
     QBController *live=QBDiagPlayback(nil);
     return live.liveHostPlayback&&live.feed.viewIfLoaded.window.windowScene==window.windowScene?live:nil;
 }
+static NSString *QBExternalAppCallSites(void) {
+    const struct mach_header *header=_dyld_get_image_header(0);
+    if(!header||header->magic!=MH_MAGIC_64)return @"app call site unobserved";
+    const struct mach_header_64 *mainImage=(const struct mach_header_64 *)header;
+    const uint8_t *cursor=(const uint8_t *)(mainImage+1);
+    size_t remaining=mainImage->sizeofcmds;
+    NSString *uuid=nil;
+    for(uint32_t i=0;i<mainImage->ncmds&&remaining>=sizeof(struct load_command);i++){
+        const struct load_command *command=(const struct load_command *)cursor;
+        if(command->cmdsize<sizeof(*command)||command->cmdsize>remaining)break;
+        if(command->cmd==LC_UUID&&command->cmdsize>=sizeof(struct uuid_command)){
+            uuid=[[[NSUUID alloc] initWithUUIDBytes:((const struct uuid_command *)command)->uuid] UUIDString];
+            break;
+        }
+        cursor+=command->cmdsize;
+        remaining-=command->cmdsize;
+    }
+    NSMutableArray<NSString *> *sites=[NSMutableArray array];
+    NSArray<NSNumber *> *frames=NSThread.callStackReturnAddresses;
+    uintptr_t base=(uintptr_t)header;
+    for(NSUInteger i=1;i<MIN(frames.count,24)&&sites.count<4;i++){
+        uintptr_t pc=(uintptr_t)frames[i].unsignedLongLongValue;
+        Dl_info info={0};
+        if(pc<=base||!dladdr((const void *)(pc-1),&info)||info.dli_fbase!=(const void *)header)continue;
+        [sites addObject:[NSString stringWithFormat:@"frame %lu return offset +0x%llx",
+            (unsigned long)i,(unsigned long long)(pc-base)]];
+    }
+    if(!sites.count)return @"app call site unobserved in synchronous stack";
+    return [NSString stringWithFormat:@"app executable UUID %@; %@",
+        uuid?:@"unknown",[sites componentsJoinedByString:@", "]];
+}
 static NSString *QBExternalCallerKind(void) {
     Dl_info own={0};
     dladdr((const void *)&QBExternalCallerKind,&own);
@@ -3977,8 +4010,9 @@ static void QBObserveExternalOpenRequests(void) {
             QBExternalTraceBackgrounded=NO;
             NSString *scheme=[url isKindOfClass:NSURL.class]?url.scheme.lowercaseString:nil;
             NSString *kind=([scheme isEqual:@"https"]||[scheme isEqual:@"http"])?@"web":(scheme.length?@"other scheme":@"unverified");
-            QBIncident(@"External open",[NSString stringWithFormat:@"#%lu | Type: requested | %@ request; destination unverified | lifecycle attribution %@ | %@ | %@",
-                (unsigned long)observedOperation,kind,overlapping?@"ambiguous":@"unconfirmed",QBExternalCallerKind(),QBInterruptionSnapshot()],nil);
+            QBIncident(@"External open",[NSString stringWithFormat:@"#%lu | Type: requested | %@ request; destination unverified | lifecycle attribution %@ | %@ | %@ | %@",
+                (unsigned long)observedOperation,kind,overlapping?@"ambiguous":@"unconfirmed",
+                QBExternalCallerKind(),QBExternalAppCallSites(),QBInterruptionSnapshot()],nil);
             QBTraceLiveInterruptionLink([kind isEqual:@"web"]?@"web request;":
                 ([kind isEqual:@"other scheme"]?@"other scheme request;":@"external request;"),
                 observedOperation,QBDiagPlayback(nil));
