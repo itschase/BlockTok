@@ -90,6 +90,11 @@ static id QBResolveVisibleModels(NSArray *visible, id direct, BOOL visibleRequir
     for(id model in visible)if(!QBModelsMatch(first,model))return nil;
     return direct&&!QBModelsMatch(first,direct)?nil:first;
 }
+static id QBResolveSearchPlaybackModels(NSArray *centered) {
+    // The search launcher can retain the first result after playback has advanced.
+    // Only an unambiguous model on the currently centered surface may be targeted.
+    return QBResolveVisibleModels(centered,nil,YES);
+}
 static BOOL QBCenter(UIView *v,UIView *root){
     if(!QBVisible(v))return NO;
     CGRect r=[v convertRect:v.bounds toView:root];
@@ -105,9 +110,11 @@ static id QBCurrentPost(UIViewController *feed, BOOL search){
         if((!feedCell&&!searchDetail)||!QBCenter(v,feed.view))continue;
         id m=QBModel(QBGet(v,@"viewController"))?:QBModel(QBGet(v,@"yy_viewController"))?:QBModel(v);
         id captured=objc_getAssociatedObject(v,&QBCellModelKey);
+        if(search&&m&&captured&&!QBModelsMatch(m,captured))return nil;
         if(QBAuthor(captured)&&(!m||QBModelsMatch(m,captured)))m=captured;
         if(m&&![models containsObject:m])[models addObject:m];
     }
+    if(search&&models.count)return QBResolveSearchPlaybackModels(models);
     // Resolve models on visible cell and interaction controllers, not preloaded cells.
     NSMutableArray *pending=[NSMutableArray arrayWithArray:feed.childViewControllers];
     for(NSUInteger idx=0;idx<pending.count&&idx<100;idx++){
@@ -132,7 +139,7 @@ static id QBCurrentPost(UIViewController *feed, BOOL search){
         }else continue;
         id m=QBModel(owner);if(m&&![models containsObject:m])[models addObject:m];
     }
-    return QBResolveVisibleModels(models,QBModel(feed),search);
+    return search?QBResolveSearchPlaybackModels(models):QBResolveVisibleModels(models,QBModel(feed),NO);
 }
 static void QBControllers(UIViewController *vc,NSMutableArray *out){
     if(!vc || [out containsObject:vc])return;
@@ -433,9 +440,12 @@ static BOOL QBSubmitBlock(id manager,SEL sel,NSDictionary *target,void(^callback
 @implementation QBOverlayPosition
 @end
 
+static BOOL QBSearchContext(UIViewController *vc);
+static void QBRefreshSearchOverlay(UIViewController *vc);
 @class QBController;
 static __weak QBController *QBPendingFeedback;
 static __weak QBController *QBActiveFeed;
+static __weak QBController *QBActiveSearchPlayback;
 @interface QBController:NSObject
 @property(nonatomic,weak) UIViewController *feed;
 @property(nonatomic,weak) UIWindow *window;
@@ -459,6 +469,11 @@ static __weak QBController *QBActiveFeed;
 @property(nonatomic,copy) NSString *feedbackPostID;
 - (void)nativeFeedbackObserved:(NSString *)postID;
 @property(nonatomic) BOOL searchPlayback;
+@property(nonatomic,weak) UIScrollView *searchScroll;
+@property(nonatomic) NSUInteger searchRefreshTicket;
+- (void)searchScrollChanged:(UIPanGestureRecognizer *)pan;
+- (BOOL)stableSearchPlayback;
+- (BOOL)verifiedDramaSurface;
 @property(nonatomic) BOOL dragging;
 @property(nonatomic) BOOL dramaCheckQueued;
 @property(nonatomic) CFTimeInterval nextDramaProbeAt;
@@ -805,7 +820,7 @@ static __weak QBController *QBActiveFeed;
 }
 
 - (void)tap:(UIButton *)sender{
-    if(self.busy||self.feedbackActive||self.dragging)return;
+    if(self.busy||self.feedbackActive||self.dragging||(self.searchPlayback&&![self stableSearchPlayback]))return;
     self.window=self.feed.view.window;
     if(!self.window||!QBVisible(self.feed.view))return;
     id post=QBCurrentPost(self.feed,self.searchPlayback);
@@ -814,10 +829,46 @@ static __weak QBController *QBActiveFeed;
     if(!target||!postID.length){[self status:@"This post did not expose a verifiable account ID and username. No block was sent."];return;}
     [self blockTarget:target postID:postID sender:sender automatic:NO];
 }
+- (void)searchScrollChanged:(UIPanGestureRecognizer *)pan {
+    if(pan!=self.searchScroll.panGestureRecognizer)return;
+    if(pan.state==UIGestureRecognizerStateBegan){
+        self.searchRefreshTicket++;
+        self.button.hidden=YES;
+        return;
+    }
+    if(pan.state!=UIGestureRecognizerStateEnded&&pan.state!=UIGestureRecognizerStateCancelled&&
+       pan.state!=UIGestureRecognizerStateFailed)return;
+    NSUInteger ticket=++self.searchRefreshTicket;
+    __weak QBController *weakSelf=self;
+    for(NSNumber *wait in @[@0.08,@0.24,@0.48,@0.90]){
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(wait.doubleValue*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+            QBController *controller=weakSelf;
+            if(controller&&controller.searchRefreshTicket==ticket&&controller.feed.viewIfLoaded.window)
+                QBRefreshSearchOverlay(controller.feed);
+        });
+    }
+}
+- (BOOL)stableSearchPlayback {
+    if(!self.searchPlayback||!self.searchScroll||!QBSearchContext(self.feed))return NO;
+    UIScrollView *scroll=self.searchScroll;
+    for(UIViewController *vc=self.feed;vc;vc=vc.parentViewController){
+        UINavigationController *nav=vc.navigationController;
+        if(nav&&[nav.viewControllers containsObject:vc]&&nav.topViewController!=vc)return NO;
+    }
+    if(scroll.tracking||scroll.dragging||scroll.decelerating)return NO;
+    CALayer *shown=scroll.layer.presentationLayer;
+    return !shown||CGPointEqualToPoint(shown.bounds.origin,scroll.layer.bounds.origin);
+}
+- (BOOL)verifiedDramaSurface {
+    if(self.searchPlayback)return self==QBActiveSearchPlayback&&!self.button.hidden&&[self stableSearchPlayback];
+    if(self!=QBActiveFeed||!QBVerifiedForYou(self.feed))return NO;
+    QBController *search=QBActiveSearchPlayback;
+    return !search||!QBVisible(search.feed.viewIfLoaded);
+}
 - (BOOL)readyForDramaCheck {
-    if(self!=QBActiveFeed||self.searchPlayback||self.busy||self.dragging||self.feedbackActive||
+    if(![self verifiedDramaSurface]||self.busy||self.dragging||self.feedbackActive||
        UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||!QBVerifiedDramaBuild()||
-       !QBDramaConsentMatches()||!QBVerifiedForYou(self.feed)||QBDramaAttemptedAccounts.count>=8||
+       !QBDramaConsentMatches()||QBDramaAttemptedAccounts.count>=8||
        (QBLastDramaAttempt>0&&CACurrentMediaTime()-QBLastDramaAttempt<12.0))return NO;
     UIView *root=self.feed.viewIfLoaded;
     UIViewController *presenter=QBPresenter(root.window);
@@ -832,18 +883,18 @@ static __weak QBController *QBActiveFeed;
 }
 - (void)considerDrama {
     if(self.dramaCheckQueued||(!QBDramaConsentAccount.length&&QBDramaDefaultConsumed)||
-       !QBVerifiedDramaBuild()||self!=QBActiveFeed||self.searchPlayback||
+       !QBVerifiedDramaBuild()||![self verifiedDramaSurface]||
        UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
     CFTimeInterval now=CACurrentMediaTime();
     if(now<self.nextDramaProbeAt)return;
     self.nextDramaProbeAt=now+1.25;
-    if(!QBVerifiedForYou(self.feed)||!QBDramaConsentMatches())return;
+    if(!QBDramaConsentMatches())return;
     self.dramaCheckQueued=YES;
     __weak QBController *weakSelf=self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,450*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
         QBController *controller=weakSelf;
         if(![controller readyForDramaCheck]){controller.dramaCheckQueued=NO;return;}
-        id post=QBCurrentPost(controller.feed,NO);
+        id post=QBCurrentPost(controller.feed,controller.searchPlayback);
         NSString *postID=[QBPostID(post) copy];
         NSDictionary *target=QBDirectTarget(QBAuthor(post));
         NSString *uid=target[@"user_id"];
@@ -856,7 +907,7 @@ static __weak QBController *QBActiveFeed;
             QBController *currentController=weakSelf;
             currentController.dramaCheckQueued=NO;
             if(![currentController readyForDramaCheck])return;
-            id current=QBCurrentPost(currentController.feed,NO);
+            id current=QBCurrentPost(currentController.feed,currentController.searchPlayback);
             if(![target isEqual:QBDirectTarget(QBAuthor(current))]||
                !QBMayAutoBlockDrama(QBDramaConsentAccount,QBCurrentDramaAccount(),uid,postID,QBPostID(current),
                   QBVerifiedDramaSignal(current,currentController.feed.viewIfLoaded)))return;
@@ -886,7 +937,7 @@ static __weak QBController *QBActiveFeed;
             NSString *account=QBCurrentDramaAccount(),*uid=target[@"user_id"];
             if(!QBMayAutoBlockDrama(QBDramaConsentAccount,account,uid,postID,QBPostID(current),
                 QBVerifiedDramaSignal(current,self.feed.viewIfLoaded))||[QBDramaAttemptedAccounts containsObject:uid]||
-                !QBVerifiedForYou(self.feed)||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive){
+                ![self verifiedDramaSurface]||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive){
                 [self finish:nil];return;
             }
             if(!QBDramaAttemptedAccounts)QBDramaAttemptedAccounts=[NSMutableSet set];
@@ -1033,11 +1084,33 @@ static BOOL QBSearchContext(UIViewController *vc){
     }
     return NO;
 }
+static UIScrollView *QBSearchPlaybackScroll(UIViewController *vc, UIView *root) {
+    for(NSString *key in @[@"tableView",@"collectionView",@"scrollView"]){
+        id candidate=QBGet(vc,key);
+        if([candidate isKindOfClass:UIScrollView.class]&&[(UIView *)candidate isDescendantOfView:root]&&QBCenter(candidate,root))
+            return candidate;
+    }
+    NSMutableArray *views=[NSMutableArray array];QBViews(root,views);
+    UIScrollView *match=nil;
+    for(UIView *view in views){
+        if(![view isKindOfClass:UITableView.class]&&![view isKindOfClass:UICollectionView.class])continue;
+        if(!QBCenter(view,root))continue;
+        if(match&&![view isDescendantOfView:match]&&![match isDescendantOfView:view])return nil;
+        if(!match||[match isDescendantOfView:view])match=(UIScrollView *)view;
+    }
+    return match;
+}
 static void QBRefreshSearchOverlay(UIViewController *vc){
     QBController *existing=objc_getAssociatedObject(vc,&QBKey);
     UIView *root=vc.viewIfLoaded;
-    BOOL eligible=QBVisible(root)&&QBCenter(root,root.window)&&QBSearchContext(vc)&&
-        QBDirectTarget(QBAuthor(QBCurrentPost(vc,YES)))!=nil;
+    BOOL surface=QBVisible(root)&&QBCenter(root,root.window)&&QBSearchContext(vc);
+    UIScrollView *scroll=surface?QBSearchPlaybackScroll(vc,root):nil;
+    BOOL eligible=surface&&scroll!=nil;
+    if(eligible&&existing&&existing.searchScroll!=scroll){
+        [existing.searchScroll.panGestureRecognizer removeTarget:existing action:@selector(searchScrollChanged:)];
+        existing.searchScroll=scroll;
+        [scroll.panGestureRecognizer addTarget:existing action:@selector(searchScrollChanged:)];
+    }
     if(eligible){
         // The first eligible visible owner wins; do not stack controls across
         // parent/child playback controllers of the same screen.
@@ -1051,11 +1124,20 @@ static void QBRefreshSearchOverlay(UIViewController *vc){
     if(eligible&&!existing){
         NSMutableArray *views=[NSMutableArray array];QBViews(root,views);
         for(UIView *v in views)if([v.accessibilityIdentifier isEqualToString:@"BlockTok.search.block"]){eligible=NO;break;}
-        if(eligible){QBInstall(vc,YES);existing=objc_getAssociatedObject(vc,&QBKey);}
+        if(eligible){
+            QBInstall(vc,YES);existing=objc_getAssociatedObject(vc,&QBKey);
+            existing.searchScroll=scroll;
+            [scroll.panGestureRecognizer addTarget:existing action:@selector(searchScrollChanged:)];
+        }
     }
     if(existing.searchPlayback){
+        eligible=eligible&&[existing stableSearchPlayback]&&QBDirectTarget(QBAuthor(QBCurrentPost(vc,YES)))!=nil;
         existing.button.hidden=!eligible;
-        if(eligible)[existing updatePlacement];
+        if(eligible){
+            QBActiveSearchPlayback=existing;
+            [existing updatePlacement];
+            [existing considerDrama];
+        }
     }
 }
 static IMP QBOrig,QBLayoutOrig;

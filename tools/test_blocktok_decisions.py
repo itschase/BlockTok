@@ -53,7 +53,10 @@ int main(void) {
         check(QBResolveVisibleModels(@[],visible,YES)==nil, "search cannot use a non-visible model alone");
         check(QBResolveVisibleModels(@[],visible,NO)==visible, "For You still supports the known direct feed");
         check(QBResolveVisibleModels(@[visible],nil,YES)==visible, "one corroborated search video is usable");
-        check(QBResolveVisibleModels(@[visible],otherPost,YES)==nil, "a different search result is rejected");
+        check(QBResolveVisibleModels(@[visible],otherPost,YES)==nil, "a conflicting direct model is rejected by the strict resolver");
+        check(QBResolveSearchPlaybackModels(@[otherPost])==otherPost, "settled search targets the new centered result independently of the launcher");
+        check(QBResolveSearchPlaybackModels(@[visible,otherPost])==nil, "two different visible search results are not actionable");
+        check(QBResolveSearchPlaybackModels(@[])==nil, "search grid or empty playback cannot produce a target");
         check(QBResolveVisibleModels(@[visible,otherAuthor],nil,YES)==nil, "different visible creators cannot be guessed");
         check(QBFeedbackPostMatches(@"1",@"1"), "native feedback remains on the original post");
         check(!QBFeedbackPostMatches(@"1",@"2"), "scrolling cancels feedback");
