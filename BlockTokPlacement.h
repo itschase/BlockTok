@@ -1,6 +1,12 @@
 #pragma once
 #include <CoreGraphics/CoreGraphics.h>
 #include <math.h>
+#include <stdbool.h>
+#include <stddef.h>
+
+static inline bool QBSettingsHoldIsCurrent(size_t armed, size_t current, bool feedbackDrag, bool activeTouch) {
+    return armed == current && feedbackDrag && activeTouch;
+}
 
 static inline CGFloat QBClamp(CGFloat value, CGFloat lower, CGFloat upper) {
     return fmin(upper, fmax(lower, value));

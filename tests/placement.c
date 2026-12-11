@@ -5,6 +5,10 @@
 static void near(CGFloat a, CGFloat b) { assert(fabs(a-b) < 0.0001); }
 
 int main(void) {
+    assert(QBSettingsHoldIsCurrent(7,7,true,true));
+    assert(!QBSettingsHoldIsCurrent(7,8,true,true));
+    assert(!QBSettingsHoldIsCurrent(7,7,true,false));
+    assert(!QBSettingsHoldIsCurrent(7,7,false,true));
     CGRect travel = QBPlacementBounds(CGRectMake(0,59,390,720),CGSizeMake(36,36));
     CGPoint edge = QBClampOrigin(CGPointMake(-100,10000),travel);
     near(edge.x,6); near(edge.y,737);

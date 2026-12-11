@@ -17,6 +17,8 @@ static BOOL QBConfirmBlock(void) {
     id value=[NSUserDefaults.standardUserDefaults objectForKey:QBConfirmBlockKey];
     return ![value isKindOfClass:NSNumber.class]||CFGetTypeID((__bridge CFTypeRef)value)!=CFBooleanGetTypeID()||[value boolValue];
 }
+static const NSTimeInterval QBDragHoldDelay = 0.30;
+static const NSTimeInterval QBSettingsHoldDuration = 5.0;
 static const CGFloat QBButtonSize = 36.0; // Keep touch and drag geometry unchanged.
 static const CGFloat QBButtonFaceSize = 26.0;
 
@@ -419,7 +421,7 @@ static BOOL QBSubmitBlock(id manager,SEL sel,NSDictionary *target,void(^callback
 @class QBController;
 static __weak QBController *QBPendingFeedback;
 static __weak QBController *QBActiveFeed;
-@interface QBController:NSObject<UIGestureRecognizerDelegate>
+@interface QBController:NSObject
 @property(nonatomic,weak) UIViewController *feed;
 @property(nonatomic,weak) UIWindow *window;
 @property(nonatomic,strong) UIButton *button;
@@ -433,10 +435,8 @@ static __weak QBController *QBActiveFeed;
 @property(nonatomic,strong) QBOverlayPosition *draggedPosition;
 - (void)updatePlacement;
 - (void)tapFeedback:(UIButton *)sender;
-- (void)settingsHold:(UILongPressGestureRecognizer *)gesture;
 - (BOOL)accessibilitySettings:(UIAccessibilityCustomAction *)action;
-@property(nonatomic,weak) UIGestureRecognizer *settingsRecognizer;
-@property(nonatomic,weak) UIGestureRecognizer *feedbackDragRecognizer;
+@property(nonatomic) NSUInteger dragTicket;
 @property(nonatomic) NSInteger generation;
 @property(nonatomic) BOOL busy;
 @property(nonatomic) BOOL feedbackActive;
@@ -525,10 +525,14 @@ static __weak QBController *QBActiveFeed;
 - (BOOL)resetFeedbackPosition:(__unused UIAccessibilityCustomAction *)action{return [self resetOverlay:self.feedbackPosition];}
 - (BOOL)presentBlockTokSettings {
     UIView *root=self.feed.viewIfLoaded;
-    if(self.busy||self.feedbackActive||self.searchPlayback||!QBVisible(root)||!QBCenter(root,root.window))return NO;
-    UIViewController *presenter=QBPresenter(root.window);
+    UIWindow *window=root.window;
+    if(self.busy||self.feedbackActive||self.searchPlayback||!QBVisible(root)||!QBVisible(self.feedbackPosition.button)||
+       UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return NO;
+    UIViewController *presenter=QBPresenter(window);
     if(!presenter||[presenter isKindOfClass:UIAlertController.class]||presenter.isBeingDismissed||
-       !presenter.isViewLoaded||![root isDescendantOfView:presenter.view])return NO;
+       presenter.viewIfLoaded.window!=window||
+       (presenter!=window.rootViewController&&![root isDescendantOfView:presenter.view]))return NO;
+    self.window=window;
     BOOL confirm=QBConfirmBlock();
     UIAlertController *dialog=[UIAlertController alertControllerWithTitle:@"BlockTok Settings"
         message:confirm?@"Block confirmation is on.":@"Block confirmation is off." preferredStyle:UIAlertControllerStyleAlert];
@@ -569,18 +573,31 @@ static __weak QBController *QBActiveFeed;
 - (BOOL)accessibilitySettings:(__unused UIAccessibilityCustomAction *)action {
     return !self.dragging&&[self presentBlockTokSettings];
 }
-- (BOOL)gestureRecognizer:(UIGestureRecognizer *)one shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
-    return (one==self.settingsRecognizer&&other==self.feedbackDragRecognizer)||
-        (one==self.feedbackDragRecognizer&&other==self.settingsRecognizer);
-}
-- (void)settingsHold:(UILongPressGestureRecognizer *)gesture {
-    if(gesture.state!=UIGestureRecognizerStateBegan||gesture!=self.settingsRecognizer||
-       !self.dragging||self.dragMoved||self.draggedPosition!=self.feedbackPosition)return;
-    if([self presentBlockTokSettings]){
-        self.dragging=NO;
-        self.draggedPosition=nil;
-        self.feedbackPosition.button.highlighted=NO;
-    }
+// Drag and Settings share one continuous touch; movement does not restart it.
+- (void)armSettingsForGesture:(UILongPressGestureRecognizer *)gesture ticket:(NSUInteger)ticket {
+    __weak QBController *weakSelf=self;
+    __weak UILongPressGestureRecognizer *weakGesture=gesture;
+    const NSTimeInterval remaining=QBSettingsHoldDuration-QBDragHoldDelay;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(remaining*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+        QBController *controller=weakSelf;
+        UILongPressGestureRecognizer *held=weakGesture;
+        if(!controller||!held)return;
+        BOOL active=(held.state==UIGestureRecognizerStateBegan||held.state==UIGestureRecognizerStateChanged)&&held.numberOfTouches==1;
+        QBOverlayPosition *position=controller.feedbackPosition;
+        BOOL feedbackDrag=controller.dragging&&controller.draggedPosition==position&&held.view==position.button;
+        if(!QBSettingsHoldIsCurrent(ticket,controller.dragTicket,feedbackDrag,active))return;
+        UIView *root=controller.feed.viewIfLoaded;
+        if(![controller presentBlockTokSettings])return;
+        if(controller.dragMoved&&root.window&&!CGRectIsEmpty(root.safeAreaLayoutGuide.layoutFrame)){
+            [root layoutIfNeeded];
+            [controller rememberPosition:position origin:position.button.frame.origin movement:[controller movementBoundsInView:root]];
+        }
+        controller.dragTicket++;
+        controller.dragging=NO;
+        controller.draggedPosition=nil;
+        position.button.highlighted=NO;
+        [controller updatePlacement];
+    });
 }
 - (void)moveButton:(UILongPressGestureRecognizer *)gesture{
     UIView *root=self.feed.viewIfLoaded;
@@ -597,6 +614,8 @@ static __weak QBController *QBActiveFeed;
         position.button.highlighted=NO;
         self.dragStartPoint=[gesture locationInView:root];
         self.dragStartOrigin=position.button.frame.origin;
+        NSUInteger ticket=++self.dragTicket;
+        if(position==self.feedbackPosition)[self armSettingsForGesture:gesture ticket:ticket];
         return;
     }
     if(!self.dragging||self.draggedPosition!=position)return;
@@ -616,6 +635,7 @@ static __weak QBController *QBActiveFeed;
             [self rememberPosition:position origin:origin movement:movement];
         }
     }else if(gesture.state!=UIGestureRecognizerStateCancelled&&gesture.state!=UIGestureRecognizerStateFailed)return;
+    self.dragTicket++;
     self.dragging=NO;
     self.draggedPosition=nil;
     [self updatePlacement];
@@ -918,24 +938,17 @@ static QBOverlayPosition *QBMakeOverlay(QBController *c, UIView *root, BOOL feed
     b.adjustsImageWhenHighlighted=NO;
     b.adjustsImageWhenDisabled=NO;
     b.accessibilityLabel=feedback?@"BlockTok: Not interested":@"BlockTok: Block account";
-    b.accessibilityHint=feedback?@"Mark this post not interested. Hold still for ten seconds to open settings, or hold and drag to move.":@"Block this account. Touch and hold, then drag to move.";
+    b.accessibilityHint=feedback?@"Mark this post not interested. Hold for five seconds to open settings. Dragging does not cancel the hold.":@"Block this account. Touch and hold, then drag to move.";
     SEL reset=feedback?@selector(resetFeedbackPosition:):@selector(resetPosition:);
     b.accessibilityCustomActions=@[[[UIAccessibilityCustomAction alloc] initWithName:@"Reset button position" target:c selector:reset]];
     [b addTarget:c action:(feedback?@selector(tapFeedback:):@selector(tap:)) forControlEvents:UIControlEventTouchUpInside];
     UILongPressGestureRecognizer *drag=[[UILongPressGestureRecognizer alloc] initWithTarget:c action:@selector(moveButton:)];
-    drag.minimumPressDuration=0.30;
+    drag.minimumPressDuration=QBDragHoldDelay;
+    drag.numberOfTouchesRequired=1;
     drag.allowableMovement=12;
     drag.cancelsTouchesInView=YES;
     [b addGestureRecognizer:drag];
     if(feedback){
-        UILongPressGestureRecognizer *hold=[[UILongPressGestureRecognizer alloc] initWithTarget:c action:@selector(settingsHold:)];
-        hold.minimumPressDuration=10.0;
-        hold.allowableMovement=4.0;
-        hold.cancelsTouchesInView=YES;
-        c.settingsRecognizer=hold;
-        c.feedbackDragRecognizer=drag;
-        hold.delegate=c;
-        [b addGestureRecognizer:hold];
         b.accessibilityCustomActions=[b.accessibilityCustomActions arrayByAddingObject:
             [[UIAccessibilityCustomAction alloc] initWithName:@"BlockTok Settings" target:c selector:@selector(accessibilitySettings:)]];
     }
