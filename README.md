@@ -1,27 +1,33 @@
 # BlockTok
 
-**Auto-block Short Drama and TikTok Shop accounts.** BlockTok is an iPhone tweak that adds account blocking and one-tap **Not interested** to TikTok, without sending you to the creator's profile or opening the Share sheet.
+**Auto-block TikTok Shop and Short Drama accounts on iPhone.** BlockTok also puts **Block** and **Not interested** right on the feed, so you can act without opening a profile or the Share sheet.
 
-[Download BlockTok 1.2.0](https://github.com/itschase/BlockTok/releases/download/v1.2.0/BlockTok.dylib) · [Install](#install-with-sideloadly) · [How detection works](#how-detection-works) · [Release notes](https://github.com/itschase/BlockTok/releases/tag/v1.2.0)
+**[Download BlockTok 1.2.0](https://github.com/itschase/BlockTok/releases/download/v1.2.0/BlockTok.dylib)** · [Installation](#install-with-sideloadly) · [Detection details](#how-detection-works) · [Release notes](https://github.com/itschase/BlockTok/releases/tag/v1.2.0)
 
-<img src="docs/blocktok-preview.webp" width="100%" alt="BlockTok's red Block button on TikTok's For You feed" />
+## Auto-blocking
 
-## What it does
+### For You TikTok Shop Content
 
-| Auto-block option | What it looks for |
-| --- | --- |
-| **Short Drama** | Accounts TikTok identifies as **Short Drama**, or posts with a native drama episode card. This catches some of the TV and movie snippets, reposts, and AI-generated mini-dramas that show up in the feed. It is **not** a general AI, TV, or movie detector. |
-| **For You Shop** | TikTok Shop product links on supported For You videos and photo carousels, including the compact orange-cart pill. You don't have to open the product card. |
-| **LIVE Shop** | The verified host of an opened Shop LIVE. BlockTok can advance to the next LIVE after a confirmed block; it leaves a regular LIVE alone. |
+Block creators whose videos or photo carousels have a verified TikTok Shop product link. The little orange cart is a common example. Leave the card unopened; BlockTok checks the post on its own.
 
-Auto-blocking blocks the **account**, not just the post. It skips creators you follow and creators whose follow status it can't verify. **Short Drama** starts on for the first verified account; **For You Shop** and **LIVE Shop** are separate opt-ins, off by default.
+### TikTok Shop Livestreams
 
-### Manual controls
+Block the host of a verified Shop LIVE and advance when TikTok has another stream ready. Regular livestreams are left alone.
 
-- **Red Block button:** Block the current creator on For You or in supported full-screen search playback, or the host of an opened LIVE. Search results grids and LIVE guests aren't targets. Manual blocking asks for confirmation by default.
-- **Gray × Not interested:** Send TikTok's own feedback on For You. When TikTok confirms it, BlockTok advances if the original post is still on screen and the app supports paging. It doesn't block the creator, doesn't open Share, and doesn't change LIVE recommendations.
-- **Drag to move:** Hold and drag either button to move it independently. BlockTok remembers each position. VoiceOver can reset button position.
-- **Open Settings:** On For You, hold the gray × for about five seconds. The hold still counts if you're dragging. Use **BlockTok Settings** to change confirmation or auto-block preferences, or choose **Copy diagnostics**. There's also a VoiceOver settings action.
+### Short Drama TV & Movie Clips
+
+Block accounts TikTok labels **Short Drama** or creators whose posts carry a recognized drama episode card. This includes some of the AI-generated mini-dramas and recycled clips people call **AI slop**. Detection is based on TikTok's labels and cards, not whether a clip looks AI-generated.
+
+**Defaults:** Short Drama starts on for the first verified account. For You Shop and LIVE Shop are separate settings, both off by default. All three modes block **accounts**, not individual posts, and skip creators you follow or whose follow status is unknown.
+
+## Manual controls & settings
+
+<img src="docs/blocktok-preview.webp" width="100%" alt="BlockTok's red Block button shown on TikTok's For You feed" />
+
+- **Red Block:** Block the visible creator on For You or in supported full-screen search playback, or block the host of an opened LIVE. Confirmation is on by default.
+- **Gray × Not interested:** Send TikTok's native feedback on For You. BlockTok can advance after TikTok confirms it, without blocking the creator or changing LIVE recommendations.
+- **Move either button:** Hold and drag. Each button remembers its own position; VoiceOver can reset it.
+- **Open Settings:** Hold the gray × on For You for about five seconds, even if you drag during the hold. Change the confirmation and auto-block options or select **Copy diagnostics**. VoiceOver also has a **BlockTok Settings** action.
 
 ## Why I built it
 
@@ -47,19 +53,19 @@ Use an iPhone, your Apple Account, [Sideloadly](https://sideloadly.io/), your ow
 
 BlockTok reads TikTok's native iOS views and models on supported builds. It doesn't classify pixels, transcribe videos, or guess from a creator's handle. The same screenshot can look shoppable to you while TikTok exposes different data to the tweak; unsupported or ambiguous cases are left alone.
 
-### Short Drama: author category and episode links
+### Short Drama: account category and episode links
 
 - **Category:** Match TikTok's own populated **Short Drama** category exactly, ignoring case and surrounding whitespace. The source is the native author of the centered post or the account on a profile you intentionally opened. BlockTok does not open or fetch profiles to classify them.
 - **Episode UI:** Recognize native drama episode controls and PineDrama banners associated with the current post and creator. A title or overlay can appear after playback starts, so checks may be repeated as the post settles.
 - **Search:** Applies to opened full-screen playback only. Checks use the centered result, not the first result the search launcher retains. Search terms, captions, profiles' bios, repost text, and the results grid don't trigger a block.
 
-### For You Shop: the native product binding
+### For You TikTok Shop: the native product link
 
 - **Read at setup and display:** Observe the native e-commerce renderer (`TikTokFeedAnchorECommerceConfig`) when TikTok configures its compact product UI or presents it. This supports the orange-cart layout without requiring a product tap. A separate native Shop card/configuration path and TikTok's own product exposure signal cover other supported layouts.
 - **Prove the product and owner:** Match the renderer, native product IDs, current post, and creator. Accept verified in-app commerce or typed first-party product data, not generic links. A prepared card for a neighboring post cannot target the visible creator.
 - **Ignore lookalikes:** A drawn cart, product title or caption, Featured Shop Creator badge, verified business badge, retail category, or unrelated link is not enough. Content recognized as a paid ad stays out of the compact renderer path. If the post, creator, or native signal is unclear, no automatic block is sent.
 
-### LIVE Shop: the opened room and its owner
+### TikTok Shop Livestreams: the opened room and its host
 
 - **Verify the host:** Resolve the visible room and canonical owner, not the guest list, a preview tile, or another row in Shopping Ranking.
 - **Match commerce to that room:** Look for native room commerce data, a shopping bag or showcase with matching room and goods, or native Shopping Ranking data tied to the same room and host. A ranking label alone isn't enough.
