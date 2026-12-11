@@ -91,6 +91,27 @@ int main(void) {
         check(!QBMayNavigateInFlight(YES,YES,NO,NO,YES), "background playback never pages early");
         check(!QBMayNavigateInFlight(YES,NO,YES,NO,YES), "manual transaction still waits for confirmation");
         check(!QBMayNavigateInFlight(YES,YES,YES,NO,NO), "replaced controller transaction cannot page early");
+        NSMutableDictionary *bounded=[NSMutableDictionary dictionary];
+        QBKeepBoundEvidence(bounded,@"old",@{@"proof":@1},2,1);
+        QBKeepBoundEvidence(bounded,@"newer",@{@"proof":@2},2,2);
+        QBKeepBoundEvidence(bounded,@"newest",@{@"proof":@3},2,3);
+        check(!bounded[@"old"]&&bounded[@"newer"]&&bounded[@"newest"], "one cached proof expires instead of flushing all");
+        QBKeepBoundEvidence(bounded,@"newer",@{@"proof":@4},2,4);
+        check([bounded[@"newer"][@"proof"] isEqual:@4]&&bounded[@"newest"], "refresh existing proof without evicting another post");
+        check([QBReportScope(@"BlockTok network") isEqual:@"network"], "own transport has an independent redacted scope");
+        NSArray *safeStages=QBReportDetails(@"network",@"#12 | Diag: DNS phase observed | Diag: account@example.invalid | Diag: HTTP 2xx response");
+        check(safeStages.count==2&&[safeStages containsObject:@"DNS phase observed"]&&[safeStages containsObject:@"HTTP 2xx response"],
+              "network details preserve only exact allowlisted stages");
+        NSMutableArray *longTrace=[NSMutableArray array];
+        NSMutableString *classList=[NSMutableString string];
+        for(NSUInteger j=0;j<20;j++)[classList appendFormat:@" | UI class: DiagnosticTest%02lu_%0120lu",(unsigned long)j,(unsigned long)j];
+        for(NSUInteger j=1;j<=650;j++)[longTrace addObject:@[@(j),@"Playback touch",classList]];
+        NSDictionary *trimmed=QBRedactedReport(longTrace,@[@[@0,@"External open",@"#4 | Diag: External open accepted by iOS"]],
+                                             @"1.2.3",@"48.1.0",@"27.2.1");
+        check(trimmed&&[NSJSONSerialization dataWithJSONObject:trimmed options:0 error:NULL].length<144*1024,
+              "heavy class traces stay within Worker byte budget");
+        check([trimmed[@"events"] count]<600&&[trimmed[@"events"][0][1] isEqual:@"external"],
+              "byte trimming retains early handoffs instead of only latest touches");
         check(QBIsShortDramaCategory(@"Short Drama",YES), "exact trusted profile category matches independently of a card");
         check(QBIsShortDramaCategory(@" short drama ",YES), "category ignores only case and surrounding whitespace");
         check(!QBIsShortDramaCategory(@"Short Drama",NO), "category not populated by native author does not qualify");

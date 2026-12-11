@@ -1,4 +1,5 @@
 static NSString *QBReportScope(NSString *scope) {
+    if([scope isEqual:@"BlockTok network"])return @"network";
     if([scope isEqual:@"Marked miss"])return @"miss";
     if([scope isEqual:@"Interruption"])return @"interruption";
     if([scope isEqual:@"External open"])return @"external";
@@ -17,6 +18,11 @@ static NSString *QBReportScope(NSString *scope) {
 
 // Event codes are fixed. Runtime symbol details are validated separately.
 static NSArray<NSString *> *QBReportCodes(NSString *scope, NSString *event) {
+    if([scope isEqual:@"network"]){
+        if([event containsString:@"request started"])return @[@"sent"];
+        if([event containsString:@"transport error"]||[event containsString:@"HTTP failure response"])return @[@"failed"];
+        if([event containsString:@"HTTP response completed"])return @[@"success"];
+    }
     if([scope isEqual:@"external"]){
         if([event containsString:@"Entered background after open request"])return @[@"background"];
         if([event containsString:@"Became active after open request"])return @[@"foreground"];
@@ -73,6 +79,65 @@ static NSArray<NSString *> *QBReportCodes(NSString *scope, NSString *event) {
     return @[@"observed"];
 }
 
+// Only fixed labels from production instrumentation are accepted for upload.
+static BOOL QBReportKnownStage(NSString *stage) {
+    static NSSet<NSString *> *values;
+    static dispatch_once_t once;
+    dispatch_once(&once,^{
+        values=[NSSet setWithArray:@[@"Playback not visible",
+            @"Playback window not key",
+            @"Playback not centered",
+            @"Playback moving",
+            @"Popup visible",
+            @"Auto-block disabled",
+            @"Unsupported TikTok build",
+            @"Another native action pending",
+            @"Block cooldown",
+            @"Target no longer matches",
+            @"Target already attempted",
+            @"Native evidence missing",
+            @"Follow status unavailable",
+            @"Creator protected",
+            @"Block send accepted by bridge",
+            @"Block bridge unavailable",
+            @"Block bridge threw or changed",
+            @"Native reply missing status",
+            @"Native reply refused",
+            @"Native reply transport error",
+            @"Native reply arrived late",
+            @"Native reply confirmed",
+            @"Reply timed out",
+            @"Pager advanced before reply",
+            @"Pager stayed on original item",
+            @"Pager reached next item",
+            @"Popup dismissal requested",
+            @"Popup no longer visible",
+            @"Popup still visible",
+            @"Native control handled",
+            @"Native control not handled",
+            @"External open accepted by iOS",
+            @"External open declined by iOS",
+            @"Shop anchor bound",
+            @"Shop anchor owner mismatch",
+            @"Shop proof not first-party",
+            @"Shop paid or unknown ad status",
+            @"Short Drama session limit",
+            @"Update metadata request",
+            @"Update asset request",
+            @"Diagnostic upload request",
+            @"HTTPS redirect followed",
+            @"HTTPS redirect blocked",
+            @"Network response body capped",
+            @"DNS phase observed",
+            @"TLS phase observed",
+            @"HTTP 2xx response",
+            @"HTTP 3xx response",
+            @"HTTP 4xx response",
+            @"HTTP 5xx response",
+            @"No HTTP response"]];
+    });
+    return [values containsObject:stage];
+}
 static NSArray<NSString *> *QBReportDetails(NSString *scope, NSString *event) {
     NSMutableOrderedSet<NSString *> *details=[NSMutableOrderedSet orderedSet];
     for(NSArray<NSString *> *pair in @[
@@ -137,10 +202,27 @@ static NSArray<NSString *> *QBReportDetails(NSString *scope, NSString *event) {
             if([syntax numberOfMatchesInString:piece options:0 range:NSMakeRange(0,piece.length)]==1)[details addObject:piece];
         }
     }
+    for(NSString *piece in [event componentsSeparatedByString:@" | "]){
+        if(details.count>=20)break;
+        if([piece hasPrefix:@"Diag: "]){
+            NSString *stage=[piece substringFromIndex:6];
+            if(QBReportKnownStage(stage))[details addObject:stage];
+        }
+    }
     NSArray *values=details.array;
     return values.count>20?[values subarrayWithRange:NSMakeRange(0,20)]:values;
 }
 
+static NSUInteger QBReportEventPriority(NSArray *row) {
+    NSString *scope=row[1],*code=row[2];
+    NSArray *details=row[4];
+    if([scope isEqual:@"miss"]||[scope isEqual:@"external"]||[scope isEqual:@"network"]||
+       [code isEqual:@"verification_window"]||[code isEqual:@"timeout"])return 3;
+    if([scope isEqual:@"interruption"]||[scope isEqual:@"presentation"]||[scope isEqual:@"feedback"]||
+       [code isEqual:@"failed"]||[code isEqual:@"success"]||[code isEqual:@"sent"]||
+       [code isEqual:@"pager_request"]||[code isEqual:@"identity_changed"])return 2;
+    return details.count||![code isEqual:@"observed"]?1:0;
+}
 static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArray *> *marks,
                                       NSString *blocktok, NSString *tiktok, NSString *ios) {
     NSPredicate *version=[NSPredicate predicateWithFormat:@"SELF MATCHES %@",@"[0-9]{1,3}\\.[0-9]{1,3}(\\.[0-9]{1,3})?"];
@@ -162,11 +244,22 @@ static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArra
         for(NSString *code in QBReportCodes(scope,event))
             [events addObject:@[@(llround([entry[0] doubleValue]*1000)),scope,code,@(operation),details]];
     }
-    while(events.count>600){
-        NSUInteger index=[events indexOfObjectPassingTest:^BOOL(NSArray *row,__unused NSUInteger idx,__unused BOOL *stop){
-            return ![row[1] isEqual:@"miss"]&&![row[1] isEqual:@"external"]&&![row[1] isEqual:@"feedback"];
-        }];
-        [events removeObjectAtIndex:index==NSNotFound?0:index];
+    // Bound the encoded report too: detailed UI-class traces can otherwise
+    // reach the transport limit well before the number-of-events limit.
+    NSMutableArray<NSNumber *> *sizes=[NSMutableArray arrayWithCapacity:events.count];
+    NSUInteger bytes=512;
+    for(NSArray *row in events){
+        NSUInteger size=[NSJSONSerialization dataWithJSONObject:row options:0 error:NULL].length+1;
+        [sizes addObject:@(size)];bytes+=size;
+    }
+    for(NSUInteger priority=0;priority<=3;priority++){
+        NSUInteger i=0;
+        while(i<events.count&&(events.count>600||bytes>143360)){
+            if(QBReportEventPriority(events[i])!=priority){i++;continue;}
+            bytes-=sizes[i].unsignedIntegerValue;
+            [sizes removeObjectAtIndex:i];
+            [events removeObjectAtIndex:i];
+        }
     }
     if(!events.count)return nil;
     return @{@"schema":@2,@"blocktok":blocktok,@"tiktok":tiktok,@"ios":ios,@"events":events};
@@ -236,6 +329,7 @@ static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArra
     QBUpdateRequest *delegate=[QBUpdateRequest new];
     delegate.limit=1024;
     delegate.data=[NSMutableData data];
+    [delegate beginTrace:@"Diagnostic upload request"];
     self.sendButton.enabled=NO;
     self.title=@"Sending diagnostics…";
     __weak QBReportPreviewController *weakSelf=self;
