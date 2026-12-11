@@ -847,7 +847,7 @@ static __weak QBController *QBActiveSearchPlayback;
        pan.state!=UIGestureRecognizerStateFailed)return;
     NSUInteger ticket=++self.searchRefreshTicket;
     __weak QBController *weakSelf=self;
-    for(NSNumber *wait in @[@0.08,@0.24,@0.48,@0.90]){
+    for(NSNumber *wait in @[@0.08,@0.24,@0.48,@0.90,@1.60,@2.60]){
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(wait.doubleValue*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
             QBController *controller=weakSelf;
             if(controller&&controller.searchRefreshTicket==ticket&&controller.feed.viewIfLoaded.window)
@@ -1139,6 +1139,9 @@ static void QBRefreshSearchOverlay(UIViewController *vc){
     }
     if(existing.searchPlayback){
         eligible=eligible&&[existing stableSearchPlayback]&&QBDirectTarget(QBAuthor(QBCurrentPost(vc,YES)))!=nil;
+        QBController *winner=QBActiveSearchPlayback;
+        if(eligible&&winner&&winner!=existing&&winner.button.window==root.window&&
+           QBVisible(winner.button)&&[winner stableSearchPlayback])eligible=NO;
         existing.button.hidden=!eligible;
         if(eligible){
             QBActiveSearchPlayback=existing;
@@ -1217,7 +1220,9 @@ static NSDictionary *QBVerifiedOpenDramaProfile(UIViewController *vc) {
        !presenter.isViewLoaded||![root isDescendantOfView:presenter.view])return nil;
     id user=QBProfileUser(vc);
     NSDictionary *target=QBDirectTarget(user);
-    if(!target||!QBHasNativeDramaCategory(user)||!QBProfile(window,QBIdentity(user),@[]))return nil;
+    UIViewController *visibleProfile=QBProfile(window,nil,@[]);
+    if(!target||!QBHasNativeDramaCategory(user)||!visibleProfile||
+       ![target isEqual:QBDirectTarget(QBProfileUser(visibleProfile))])return nil;
     for(NSString *key in @[@"user",@"userModel",@"profileUser",@"targetUser",@"userInfo"]){
         id other=QBGet(vc,key);
         if(QBIdentity(other).count&&!QBMatches(QBIdentity(user),other))return nil;
