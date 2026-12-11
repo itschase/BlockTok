@@ -382,6 +382,7 @@ static NSString *QBLiveConsistentInteger(id object, NSArray<NSString *> *aliases
 static char QBLiveAppearanceKey;
 static NSString *QBLiveLastCheck=@"No opened LIVE screen was detected.";
 static void QBLiveCheckAfterBlock(UIViewController *vc, NSString *previousRoom);
+static void QBRecheckSettledLive(UIViewController *vc);
 static BOOL QBLiveOpenedSurface(UIViewController *vc) {
     Class cls=NSClassFromString(@"IESLiveRoomSlideViewController");
     UIView *root=vc.viewIfLoaded;
@@ -426,9 +427,13 @@ static NSArray *QBLiveRoomCandidates(UIViewController *vc) {
              QBGet(vc,@"currentLiveRoom")?:NSNull.null];
 }
 static UICollectionView *QBLiveCollection(UIViewController *vc) {
-    id value=QBGet(vc,@"collectionView");
-    return [value isKindOfClass:UICollectionView.class]&&QBVisible(value)&&
-        [(UICollectionView *)value isDescendantOfView:vc.viewIfLoaded]?value:nil;
+    UIView *root=vc.viewIfLoaded;
+    NSArray *sources=@[QBGet(vc,@"collectionView")?:NSNull.null,
+                       QBGet(QBGet(vc,@"viewModel"),@"collectionView")?:NSNull.null];
+    for(id value in sources)
+        if([value isKindOfClass:UICollectionView.class]&&QBVisible(value)&&
+           [(UICollectionView *)value isDescendantOfView:root])return value;
+    return nil;
 }
 static BOOL QBLiveIsMoving(UIViewController *vc) {
     UICollectionView *list=QBLiveCollection(vc);
@@ -823,6 +828,8 @@ static __weak QBController *QBActiveSearchPlayback;
 @property(nonatomic,weak) UIScrollView *searchScroll;
 @property(nonatomic) NSUInteger searchRefreshTicket;
 - (void)searchScrollChanged:(UIPanGestureRecognizer *)pan;
+@property(nonatomic,weak) UIPanGestureRecognizer *livePagePan;
+- (void)livePageSwiped:(UIPanGestureRecognizer *)pan;
 - (BOOL)stableSearchPlayback;
 - (BOOL)verifiedDramaSurface;
 @property(nonatomic) BOOL dragging;
@@ -1243,6 +1250,16 @@ static __weak QBController *QBActiveSearchPlayback;
     NSString *postID=QBPostID(post);
     if(!target||!postID.length){[self status:@"This post did not expose a verifiable account ID and username. No block was sent."];return;}
     [self blockTarget:target postID:postID sender:sender automatic:NO];
+}
+- (void)livePageSwiped:(UIPanGestureRecognizer *)pan {
+    if(pan!=self.livePagePan||pan.state!=UIGestureRecognizerStateEnded||!QBLiveOpenedSurface(self.feed))return;
+    CGPoint distance=[pan translationInView:self.feed.viewIfLoaded];
+    if(fabs(distance.y)<24||fabs(distance.y)<=fabs(distance.x))return;
+    // Reopen the app's own consecutive-attempt budget only. A platform
+    // challenge or uncertain block still keeps the account-level pause.
+    QBLiveShopAttemptsSinceGesture=0;
+    self.nextDramaProbeAt=0;
+    QBRecheckSettledLive(self.feed);
 }
 - (void)searchScrollChanged:(UIPanGestureRecognizer *)pan {
     if(pan!=self.searchScroll.panGestureRecognizer)return;
@@ -1832,6 +1849,12 @@ static void QBRefreshLiveHost(UIViewController *vc) {
         if(vc.view.subviews.lastObject!=control.button)[vc.view bringSubviewToFront:control.button];
         [control updatePlacement];
         QBActiveLiveHost=control;
+        UIPanGestureRecognizer *pan=QBLiveCollection(vc).panGestureRecognizer;
+        if(pan!=control.livePagePan){
+            [control.livePagePan removeTarget:control action:@selector(livePageSwiped:)];
+            control.livePagePan=pan;
+            [pan addTarget:control action:@selector(livePageSwiped:)];
+        }
         if(!QBLiveShoppingConsentMatches()){
             QBLiveLastCheck=@"LIVE Shop auto-block is off or paused.";
             return;
@@ -1981,15 +2004,20 @@ static void QBHookLiveShopSignal(void) {
         }),method_getTypeEncoding(displayMethod));
     }
 }
+static char QBLiveOpenBudgetKey;
 static void QBHookLiveHost(void) {
     Class cls=NSClassFromString(@"IESLiveRoomSlideViewController");
     if(!cls||![cls isSubclassOfClass:UIViewController.class]||!QBVerifiedDramaBuild())return;
-    SEL appear=@selector(viewDidAppear:),layout=@selector(viewDidLayoutSubviews),exit=@selector(viewWillDisappear:);
-    Method am=class_getInstanceMethod(cls,appear),lm=class_getInstanceMethod(cls,layout),em=class_getInstanceMethod(cls,exit);
-    if(!am||!lm||!em)return;
-    IMP a=method_getImplementation(am),l=method_getImplementation(lm),e=method_getImplementation(em);
+    SEL appear=@selector(viewDidAppear:),layout=@selector(viewDidLayoutSubviews),exit=@selector(viewWillDisappear:),gone=@selector(viewDidDisappear:);
+    Method am=class_getInstanceMethod(cls,appear),lm=class_getInstanceMethod(cls,layout),em=class_getInstanceMethod(cls,exit),gm=class_getInstanceMethod(cls,gone);
+    if(!am||!lm||!em||!gm)return;
+    IMP a=method_getImplementation(am),l=method_getImplementation(lm),e=method_getImplementation(em),g=method_getImplementation(gm);
     class_replaceMethod(cls,appear,imp_implementationWithBlock(^(UIViewController *vc,BOOL animated){
         ((void(*)(id,SEL,BOOL))a)(vc,appear,animated);
+        if(!objc_getAssociatedObject(vc,&QBLiveOpenBudgetKey)){
+            QBLiveShopAttemptsSinceGesture=0;
+            objc_setAssociatedObject(vc,&QBLiveOpenBudgetKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
         NSObject *ticket=[NSObject new];
         objc_setAssociatedObject(vc,&QBLiveAppearanceKey,ticket,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         QBRefreshLiveHost(vc);
@@ -2012,6 +2040,15 @@ static void QBHookLiveHost(void) {
             dispatch_async(dispatch_get_main_queue(),^{UIViewController *current=weakVC;if(current)QBRefreshLiveHost(current);});
         }),method_getTypeEncoding(um));
     }
+    class_replaceMethod(cls,gone,imp_implementationWithBlock(^(UIViewController *vc,BOOL animated){
+        ((void(*)(id,SEL,BOOL))g)(vc,gone,animated);
+        __weak UIViewController *weakVC=vc;
+        dispatch_async(dispatch_get_main_queue(),^{
+            UIViewController *closed=weakVC;
+            if(closed&&!closed.viewIfLoaded.window&&!objc_getAssociatedObject(closed,&QBLiveAppearanceKey))
+                objc_setAssociatedObject(closed,&QBLiveOpenBudgetKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        });
+    }),method_getTypeEncoding(gm));
     class_replaceMethod(cls,exit,imp_implementationWithBlock(^(UIViewController *vc,BOOL animated){
         objc_setAssociatedObject(vc,&QBLiveAppearanceKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         QBRefreshLiveHost(vc);
