@@ -553,6 +553,7 @@ static BOOL QBOrganicDramaPost(id model) {
     }
     return YES;
 }
+static NSString *QBLastSearchDramaCheck=@"No observed drama check in opened search playback.";
 // Both native signals must belong to the centered post's matching creator.
 static BOOL QBVerifiedDramaSignal(id post, UIView *root) {
     if(!QBOrganicDramaPost(post)||!root.window)return NO;
@@ -561,7 +562,9 @@ static BOOL QBVerifiedDramaSignal(id post, UIView *root) {
     // 48.1.0 declares AWEAwemeModel.author as AWEUserModel and its category as NSString.
     // Do not accept alternate projections, captions, bios, or post-level categories.
     id author=QBGet(post,@"author");
-    BOOL category=[target isEqual:QBDirectTarget(author)]&&QBHasNativeDramaCategory(author);
+    if([target isEqual:QBDirectTarget(author)]&&QBHasNativeDramaCategory(author))return YES;
+    Class pineView=NSClassFromString(@"TTKFeedBannerTemplateView");
+    Class pineModel=NSClassFromString(@"TTKFeedBannerPineDramaViewModel");
     NSMutableArray *views=[NSMutableArray array];QBViews(root,views);
     for(UIView *cell in views){
         if(![cell isKindOfClass:UITableViewCell.class]&&![cell isKindOfClass:UICollectionViewCell.class])continue;
@@ -570,14 +573,15 @@ static BOOL QBVerifiedDramaSignal(id post, UIView *root) {
         id direct=QBModel(QBGet(cell,@"viewController"))?:QBModel(QBGet(cell,@"yy_viewController"))?:QBModel(cell);
         if((captured&&!QBModelsMatch(captured,post))||(direct&&!QBModelsMatch(direct,post)))continue;
         if(!QBModelsMatch(captured?:direct,post)||![target isEqual:QBDirectTarget(QBAuthor(captured?:direct))])continue;
-        if(category)return YES;
 
         // This exact Swift view is native MicroSeries UI, not text a creator can type.
         NSMutableArray *contents=[NSMutableArray array];QBViews(cell,contents);
         for(UIView *v in contents){
             const char *name=class_getName(v.class);
-            if(!name||(strcmp(name,"_TtC21TikTokMicroSeriesImplP33_92633D17A5C65C222B1C131486CA008419DramaTapToWatchView")&&
-                      strcmp(name,"_TtC21TikTokMicroSeriesImplP33_92633D17A5C65C222B1C131486CA008419DramaInfoAnchorView")))continue;
+            BOOL nativeAnchor=name&&(!strcmp(name,"_TtC21TikTokMicroSeriesImplP33_92633D17A5C65C222B1C131486CA008419DramaTapToWatchView")||
+                      !strcmp(name,"_TtC21TikTokMicroSeriesImplP33_92633D17A5C65C222B1C131486CA008419DramaInfoAnchorView"));
+            BOOL nativePineBanner=pineView&&pineModel&&[v isKindOfClass:pineView]&&[QBGet(v,@"viewModel") isKindOfClass:pineModel];
+            if(!nativeAnchor&&!nativePineBanner)continue;
             UIView *ancestor=v.superview;
             for(;ancestor&&ancestor!=cell;ancestor=ancestor.superview){
                 if([ancestor isKindOfClass:UITableViewCell.class]||[ancestor isKindOfClass:UICollectionViewCell.class])break;
@@ -768,6 +772,7 @@ static __weak QBController *QBActiveSearchPlayback;
     NSString *message=[NSString stringWithFormat:@"Block confirmation: %@\nShort Drama auto-block: %@",
         confirm?@"On":@"Off",supportsDrama?(drama?@"On":@"Off"):@"Unavailable on this TikTok version"];
     message=[message stringByAppendingFormat:@"\nLast LIVE check: %@",QBLiveLastCheck];
+    message=[message stringByAppendingFormat:@"\nLast search drama check: %@",QBLastSearchDramaCheck];
     UIAlertController *dialog=[UIAlertController alertControllerWithTitle:@"BlockTok Settings"
         message:message preferredStyle:UIAlertControllerStyleAlert];
     [dialog addAction:[UIAlertAction actionWithTitle:confirm?@"Turn off block confirmation":@"Turn on block confirmation"
@@ -1136,17 +1141,22 @@ static __weak QBController *QBActiveSearchPlayback;
         NSString *postID=[QBPostID(post) copy];
         NSDictionary *target=QBDirectTarget(QBAuthor(post));
         NSString *uid=target[@"user_id"];
+        BOOL dramaProof=QBVerifiedDramaSignal(post,controller.feed.viewIfLoaded);
+        if(controller.searchPlayback)
+            QBLastSearchDramaCheck=dramaProof?@"Native Short Drama evidence found.":(uid.length?@"Search post identified; no matching native Short Drama signal.":@"The visible search post or creator was not verified.");
         if([QBDramaAttemptedAccounts containsObject:uid?:@""]||
-           !QBMayAutoBlockDrama(QBDramaConsentAccount,QBCurrentDramaAccount(),uid,postID,postID,
-              QBVerifiedDramaSignal(post,controller.feed.viewIfLoaded))){
+           !QBMayAutoBlockDrama(QBDramaConsentAccount,QBCurrentDramaAccount(),uid,postID,postID,dramaProof)){
             controller.dramaCheckQueued=NO;return;
         }
         QBFollowState relationship=QBFeedFollowState(QBAuthor(post));
         if(relationship!=QBNotFollowing){
             controller.dramaCheckQueued=NO;
-            if(relationship==QBFollowing&&![controller.lastDramaNoticePost isEqual:postID]){
+            NSString *reason=relationship==QBFollowing?@"Short Drama skipped: you follow this creator.":
+                @"Short Drama skipped: follow status unavailable.";
+            if(controller.searchPlayback)QBLastSearchDramaCheck=reason;
+            if(![controller.lastDramaNoticePost isEqual:postID]&&(controller.searchPlayback||relationship==QBFollowing)){
                 controller.lastDramaNoticePost=postID;
-                [controller feedbackNotice:@"Short Drama skipped: you follow this creator."];
+                [controller feedbackNotice:reason];
             }
             return;
         }
@@ -1239,7 +1249,9 @@ static __weak QBController *QBActiveSearchPlayback;
                 }
                 else if(self.searchPlayback){
                     [self feedbackNotice:automatic?@"Short Drama creator blocked.":@"Account blocked."];
-                    if(canAutoAdvance)[self advanceSearchAfterBlock:postID target:target];
+                    BOOL moved=canAutoAdvance&&[self advanceSearchAfterBlock:postID target:target];
+                    QBLastSearchDramaCheck=moved?@"Block confirmed; next search video requested.":
+                        @"Block confirmed; no safe next search video was available.";
                 }
                 else if(automatic)[self feedbackNotice:@"Short Drama creator blocked."];
                 UINotificationFeedbackGenerator *feedback=[UINotificationFeedbackGenerator new];[feedback notificationOccurred:UINotificationFeedbackTypeSuccess];
