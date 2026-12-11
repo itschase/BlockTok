@@ -50,6 +50,13 @@ The macOS build runs the same identity and reply checks used by the tweak agains
 - Quickly swipe away before the post settles, leave For You, switch TikTok accounts, and restart TikTok. Switching accounts in the same app process pauses the mode; restarting applies the saved on/off preference to the first verified account. Auto-blocking stops when a request returns an uncertain outcome. There is no retry, and the same creator cannot be auto-blocked twice in one app session.
 - LIVE feedback is not included in the candidate. Do not interpret a removed preview as accepted feedback; the ordinary native video path is separate. A read-only binary inspection identifies distinct live-room services but does not prove which For You preview context and callback confirm a LIVE dislike.
 
+## TikTok Shop auto-block candidate
+
+- Start in For You with TikTok Shop auto-block off. In BlockTok Settings (hold the gray ×), choose **Turn on TikTok Shop auto-block** and confirm. Turning off ordinary block confirmations or enabling Short Drama does not enable Shop.
+- Use a controlled creator's organic video carrying TikTok's native, in-app Shop product card; the expected result is one account block after the video settles. Verify the account actually appears in **Blocked accounts**, then unblock it. No Shop item purchase, selection, or Share action is required.
+- Compare an ordinary post mentioning Shop, a sponsored ad, an external product link, a LIVE card, and a different creator reached by a quick swipe. None should be blocked by the Shop option. Turning the option off, switching accounts, or an uncertain native outcome cancels or disarms the mode; check the blocked list before opting in again.
+- Scope: Binary inspection of TikTok Plus 48.1.0 confirmed `TTKECFeedCustomAnchorView.viewModel/context`, `TTKECECommerceAnchorViewModel.context/isFullClosedLoop/isAd/productIds`, and `TikTokFeedAnchorContext.awemeModel`. The tweak checks the visible card's native model and matching post and creator, not captions, labels or external links. Not every region or card layout necessarily uses this view; other layouts fail closed. These findings are not a device test.
+
 ## Report
 
 Open an issue with: build commit, TikTok version, iOS version, iPhone model, content type, exact symptom, whether the intended account appeared in the blocked list, and reproducible steps. Redact usernames and personal content in screenshots.

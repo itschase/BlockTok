@@ -20,6 +20,7 @@ This [development preview](https://github.com/itschase/BlockTok/pull/5) targets 
 | --- | --- |
 | **Settings** | Hold the gray × for about five seconds, even if you drag it first. Turn off block confirmation here if you want the red button to act immediately. |
 | **Search playback** | Swipe between opened search videos without losing the red button. It waits for the next visible creator to settle before it can act. |
+| **TikTok Shop auto-block** | Optional and off by default. Blocks the current creator when a verified native TikTok Shop product card is visible on For You. Shopping & Retail and verified business badges don't count. |
 | **Short Drama auto-block** | Blocks verified creators with TikTok's exact **Short Drama** account category or a native drama episode card in For You or full-screen search playback. An intentionally opened profile can qualify through the same exact category. |
 
 Short Drama auto-block starts on in the preview and can be turned off in Settings. That choice survives a restart. It blocks **accounts**, not individual posts. Search terms, results-grid tiles, captions, bios, and unverified creators never trigger it.
