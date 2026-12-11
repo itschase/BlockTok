@@ -49,6 +49,14 @@ Use an iPhone, your Apple Account, [Sideloadly](https://sideloadly.io/), your ow
 
 </details>
 
+### Checking for BlockTok updates
+
+In the preview, hold the gray ×, open **BlockTok updates**, and select **Check for updates**. Foreground checks are optional and run at most once per 24 hours. BlockTok compares the latest public stable release from `itschase/BlockTok` with the installed BlockTok version.
+
+When a newer release is available, choose **Download BlockTok** and then **Export verified files**. BlockTok checks `BlockTok.dylib` against that release's `SHA256.txt` and keeps the verified files in a separate local cache for export. This trusts GitHub HTTPS and the repository's release publishers for both files. The checksum verifies integrity and is not an independent signature.
+
+On stock iOS the dylib is bundled code. Export the files and follow the Sideloadly steps above using your compatible IPA. Replace the previous injection entry and keep the same bundle identifier and signing identity when supported by the installer. App data and App ID behavior depend on your installation and have not been verified for this flow.
+
 ## How detection works
 
 BlockTok reads TikTok's native iOS views and models on supported builds. It doesn't classify pixels, transcribe videos, or guess from a creator's handle. The same screenshot can look shoppable to you while TikTok exposes different data to the tweak; unsupported or ambiguous cases are left alone.

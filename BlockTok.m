@@ -470,6 +470,7 @@ static void QBIncident(NSString *scope, NSString *event, NSString *context) {
 static NSString *QBDiagClass(id object) {return object?NSStringFromClass([object class]):@"none";}
 static NSUInteger QBMissSequence,QBBlockTraceSequence;
 static char QBOwnedPresentationKey;
+#import "BlockTokUpdates.h"
 static void QBUpdateInterruptionMonitor(void);
 static NSString *QBDecimalID(NSString *value) {
     if(![value isKindOfClass:NSString.class]||!value.length||value.length>24)return nil;
@@ -1396,6 +1397,7 @@ static __weak QBController *QBActiveSearchPlayback;
         supportsDrama?(QBLiveShoppingConfigured(QBCurrentDramaAccount())?(QBLiveShoppingConsentMatches()?@"On":@"On (paused)"):@"Off"):@"Unavailable on this TikTok version"];
     message=[message stringByAppendingFormat:@"\nLast LIVE check: %@",QBLiveLastCheck];
     message=[message stringByAppendingFormat:@"\nLast search drama check: %@",QBLastSearchDramaCheck];
+    if(QBUpdateMessage)message=[message stringByAppendingFormat:@"\n%@",QBUpdateMessage];
     UIAlertController *dialog=[UIAlertController alertControllerWithTitle:@"BlockTok Settings"
         message:message preferredStyle:UIAlertControllerStyleAlert];
     [dialog addAction:[UIAlertAction actionWithTitle:confirm?@"Turn off block confirmation":@"Turn on block confirmation"
@@ -1508,6 +1510,8 @@ static __weak QBController *QBActiveSearchPlayback;
             [QBActiveFeed updateDiagnosticButton];
             [QBActiveSearchPlayback updateDiagnosticButton];
         }]];
+    [dialog addAction:[UIAlertAction actionWithTitle:@"BlockTok updates" style:UIAlertActionStyleDefault
+        handler:^(__unused UIAlertAction *action){QBShowUpdates(window,presenter,root);}]];
     if(QBIncidentTrace.count){
         [dialog addAction:[UIAlertAction actionWithTitle:@"Clear session diagnostics" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action){
             [QBIncidentTrace removeAllObjects];QBEarlierIncidents=0;QBMissSequence=0;
@@ -3226,6 +3230,7 @@ static void QBObservePlaybackActions(void) {
     }
 }
 static void QBHook(void){
+    QBInstallUpdateObserver();
     QBObserveInterruptions();
     QBFeedbackOwners=[NSMapTable weakToStrongObjectsMapTable];
     QBHookFeedbackOwner(@"TTKFeedInteractionLongPressPanelManager",QBFeedbackOwners);

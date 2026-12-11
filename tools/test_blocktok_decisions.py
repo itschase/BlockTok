@@ -176,6 +176,44 @@ int main(void) {
         check(!QBDecimalID(@"1234567890123456789012345"), "diagnostics discard oversized IDs");
         check(!QBDecimalID(@"１２３"), "diagnostics discard non-ASCII digits");
         check(!QBDecimalID((id)@123), "diagnostics discard unexpected object types");
+        check([QBMissReason(YES,NO,YES,NO,QBNotFollowing,NO,YES,NO) isEqual:@"off"],"disabled is distinct from no signal");
+        check([QBMissReason(YES,YES,NO,NO,QBNotFollowing,YES,YES,NO) hasPrefix:@"identity"],"a changed target is not actionable");
+        check([QBMissReason(YES,YES,YES,YES,QBNotFollowing,YES,YES,NO) isEqual:@"already attempted"],"prior attempt is distinct");
+        check([QBMissReason(YES,YES,YES,NO,QBFollowing,YES,YES,NO) isEqual:@"followed"],"follow protection");
+        check([QBMissReason(YES,YES,YES,NO,QBFollowUnknown,YES,YES,NO) isEqual:@"unknown follow status"],"unknown follow protection");
+        check([QBMissReason(YES,YES,YES,NO,QBNotFollowing,YES,NO,NO) isEqual:@"blocked by current state"],"state can disqualify a matching signal");
+
+        NSString *tag=@"v1.10.0";
+        NSMutableArray *assets=[NSMutableArray array];
+        for(NSString *name in @[QBUpdateBinary,QBUpdateChecksum]){
+            [assets addObject:@{@"name":name,@"state":@"uploaded",@"size":@81,
+                @"browser_download_url":[QBUpdateReleaseRoot stringByAppendingFormat:@"/download/%@/%@",tag,name]}];
+        }
+        NSMutableDictionary *release=[@{@"tag_name":tag,@"html_url":[QBUpdateReleaseRoot stringByAppendingFormat:@"/tag/%@",tag],
+            @"draft":@NO,@"prerelease":@NO,@"assets":assets} mutableCopy];
+        check([QBUpdateCandidate(release,@"1.2.1")[@"version"] isEqual:@"1.10.0"],"numeric version comparison");
+        check([QBUpdateCandidate(release,@"1.10.0") isEqual:@{}],"current version");
+        check([QBUpdateCandidate(release,@"2.0.0") isEqual:@{}],"older release");
+        release[@"prerelease"]=@YES;
+        check([QBUpdateCandidate(release,@"1.2.1") isEqual:@{}],"prerelease");
+        release[@"prerelease"]=@NO;
+        release[@"draft"]=@YES;
+        check([QBUpdateCandidate(release,@"1.2.1") isEqual:@{}],"draft");
+        release[@"draft"]=@NO;
+        [assets addObject:assets.firstObject];
+        check(!QBUpdateCandidate(release,@"1.2.1"),"duplicate intended asset is ambiguous");
+        check(!QBUpdateCandidate(@{@"message":@"API error"},@"1.2.1"),"failed API response cannot advertise an update");
+        check(!QBUpdateVersion(@"1.02.0")&&!QBUpdateVersion(@"1.2.0-rc.1"),"strict stable version");
+        check(QBUpdateEndpoint.length>0,"metadata endpoint is fixed");
+        NSURL *source=[NSURL URLWithString:[QBUpdateReleaseRoot stringByAppendingString:@"/download/v1.10.0/BlockTok.dylib"]];
+        NSURL *cdn=[NSURL URLWithString:@"https://release-assets.githubusercontent.com/github-production-release-asset/test?signature=fixture"];
+        check(QBUpdateRedirectAllowed(source,cdn,0)&&!QBUpdateRedirectAllowed(source,cdn,1),"only the initial release redirect is accepted");
+        check(!QBUpdateRedirectAllowed(source,[NSURL URLWithString:@"https://release-assets.githubusercontent.com.example.org/github-production-release-asset/test"],0),"redirect host is exact");
+        NSData *payload=[@"abc" dataUsingEncoding:NSASCIIStringEncoding];
+        NSData *manifest=[@"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  BlockTok.dylib\n" dataUsingEncoding:NSASCIIStringEncoding];
+        check(QBUpdateChecksumMatches(payload,manifest),"known matching SHA-256");
+        check(!QBUpdateChecksumMatches([@"abcd" dataUsingEncoding:NSASCIIStringEncoding],manifest),"wrong bytes fail");
+        check(!QBUpdateChecksumMatches(payload,[@"invalid  BlockTok.dylib\n" dataUsingEncoding:NSASCIIStringEncoding]),"invalid checksum fails");
         printf("%u BlockTok decision checks passed (no iPhone or network).\n", checks);
     }
 }
@@ -187,14 +225,14 @@ def main():
         scratch = Path(directory)
         source = scratch / "checks.m"
         source.write_text(
-            "#import <Foundation/Foundation.h>\n#import <objc/message.h>\n"
+            "#import <Foundation/Foundation.h>\n#import <objc/message.h>\n#import \"BlockTokUpdatePolicy.h\"\n"
             "#include <stdio.h>\n#include <stdlib.h>\n" + FUNCTIONS + CASES,
             encoding="utf-8",
         )
         executable = scratch / "checks"
         subprocess.run(
             ["xcrun", "--sdk", "macosx", "clang", "-fobjc-arc", "-Wall", "-Wextra",
-             "-Werror", "-framework", "Foundation", str(source), "-o", str(executable)],
+             "-Werror", "-I", str(ROOT), "-framework", "Foundation", str(source), "-o", str(executable)],
             check=True,
         )
         subprocess.run([executable], check=True)
