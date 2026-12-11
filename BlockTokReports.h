@@ -218,7 +218,9 @@ static NSArray<NSString *> *QBReportDetails(NSString *scope, NSString *event) {
 static NSUInteger QBReportEventPriority(NSArray *row) {
     NSString *scope=row[1],*code=row[2];
     NSArray *details=row[4];
-    if([scope isEqual:@"miss"]||[scope isEqual:@"external"]||[scope isEqual:@"network"]||
+    BOOL linkedHandoff=[scope isEqual:@"block"]&&
+        ([details containsObject:@"Web open requested"]||[details containsObject:@"Other open requested"]);
+    if(linkedHandoff||[scope isEqual:@"miss"]||[scope isEqual:@"external"]||[scope isEqual:@"network"]||
        [code isEqual:@"verification_window"]||[code isEqual:@"timeout"])return 3;
     if([scope isEqual:@"interruption"]||[scope isEqual:@"presentation"]||[scope isEqual:@"feedback"]||
        [code isEqual:@"failed"]||[code isEqual:@"success"]||[code isEqual:@"sent"]||

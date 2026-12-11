@@ -105,6 +105,15 @@ int main(void) {
         NSArray *safeStages=QBReportDetails(@"network",@"#12 | Diag: DNS phase observed | Diag: account@example.invalid | Diag: HTTP 2xx response");
         check(safeStages.count==2&&[safeStages containsObject:@"DNS phase observed"]&&[safeStages containsObject:@"HTTP 2xx response"],
               "network details preserve only exact allowlisted stages");
+        NSDictionary *link=QBRedactedReport(@[@[@1,@"LIVE Block context",
+            @"#42 LIVE | Manual block requested | other scheme request; #7, 230 ms after send; pager accepted; post or room changed | Diag: Native reply confirmed"]],
+            @[],@"1.2.3",@"48.1.0",@"27.2.1");
+        NSArray *linked=link[@"events"][0];
+        NSArray *linkedDetails=linked[4];
+        check([linked[1] isEqual:@"block"]&&[linked[3] isEqual:@42]&&
+              [linkedDetails containsObject:@"Other open requested"]&&[linkedDetails containsObject:@"Native reply confirmed"]&&
+              [linkedDetails containsObject:@"Observed item changed"]&&QBReportEventPriority(linked)==3,
+              "LIVE handoff context keeps the local block sequence and only Worker-approved labels");
         NSMutableArray *longTrace=[NSMutableArray array];
         NSMutableString *classList=[NSMutableString string];
         for(NSUInteger j=0;j<20;j++)[classList appendFormat:@" | UI class: DiagnosticTest%02lu_%0120lu",(unsigned long)j,(unsigned long)j];
