@@ -440,7 +440,23 @@ static BOOL QBLiveAdvanceAfterBlock(UIViewController *vc, NSString *expectedRoom
         present=snapshot[@"room"];
     }
     if(!present)return NO;
+    // TikTok 48.1.0: direction 0 is the next index, direction 1 is the
+    // previous index. Use the same transition as TikTok's room pager.
+    SEL has=NSSelectorFromString(@"hasNextRoomWithDirection:");
+    SEL slide=NSSelectorFromString(@"slideToNextRoomWithDirection:animated:");
+    NSMethodSignature *hm=[vc methodSignatureForSelector:has],*sm=[vc methodSignatureForSelector:slide];
+    if(hm.numberOfArguments==3&&sm.numberOfArguments==4&&
+       !strcmp(hm.methodReturnType,@encode(BOOL))&&!strcmp(sm.methodReturnType,@encode(BOOL))&&
+       !strcmp([hm getArgumentTypeAtIndex:2],@encode(NSUInteger))&&
+       !strcmp([sm getArgumentTypeAtIndex:2],@encode(NSUInteger))&&
+       !strcmp([sm getArgumentTypeAtIndex:3],@encode(BOOL))){
+        @try{
+            if(!((BOOL(*)(id,SEL,NSUInteger))objc_msgSend)(vc,has,0))return NO;
+            return ((BOOL(*)(id,SEL,NSUInteger,BOOL))objc_msgSend)(vc,slide,0,YES);
+        }@catch(__unused NSException *exception){return NO;}
+    }
     UICollectionView *list=QBLiveCollection(vc);
+    if(!list)return NO;
     NSIndexPath *next=QBLiveNextIndex(list);
     if(!next)return NO;
     [list scrollToItemAtIndexPath:next atScrollPosition:UICollectionViewScrollPositionCenteredVertically animated:YES];
@@ -1148,7 +1164,13 @@ static __weak QBController *QBActiveSearchPlayback;
                 [self finish:nil];
                 if(self.liveHostPlayback){
                     [self feedbackNotice:@"LIVE host blocked."];
-                    if([liveActor isEqual:QBCurrentDramaAccount()])QBLiveAdvanceAfterBlock(self.feed,postID,target);
+                    if([liveActor isEqual:QBCurrentDramaAccount()]&&!QBLiveAdvanceAfterBlock(self.feed,postID,target)){
+                        __weak UIViewController *weakVC=self.feed;
+                        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+                            UIViewController *vc=weakVC;
+                            if(vc&&[liveActor isEqual:QBCurrentDramaAccount()])QBLiveAdvanceAfterBlock(vc,postID,target);
+                        });
+                    }
                 }
                 else if(automatic)[self feedbackNotice:@"Short Drama creator blocked."];
                 UINotificationFeedbackGenerator *feedback=[UINotificationFeedbackGenerator new];[feedback notificationOccurred:UINotificationFeedbackTypeSuccess];
