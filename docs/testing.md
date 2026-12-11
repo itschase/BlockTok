@@ -89,3 +89,11 @@ No device test is recorded as passing until someone actually completes it.
 ### Native feedback and pop-up trace
 
 With **Deep diagnostics** on, try TikTok’s built-in **Not interested** on For You, separately from the gray ×. Where the native action is offered, repeat in LIVE using the menu you normally use. Copy the timeline after each attempt. Look for the playback action, native handler, notification or pager removal, and the subsequent room/post state. A screen change by itself is not confirmation. The preview observes LIVE feedback but does not add a LIVE feedback shortcut or submit any extra feedback. Verify that keyboard input and unrelated app activity are not included.
+
+On return from an interruption, note whether the gray cover was actually on screen. Compare that observation to any presentation request and the later shown sample. A request without a shown sample leaves the outcome unverified.
+
+### GitHub update checks
+
+Open **BlockTok updates** from BlockTok Settings. With foreground checks off, use **Check for updates**. When GitHub's stable release is older than the build on the phone, expect “No newer stable BlockTok release.” Enable foreground checks and transition to the Home Screen and back. Repeated foreground transitions within a day should not launch another automatic check.
+
+When an official stable release is newer, expect an availability message before choosing **Download BlockTok**. Verify the exported dylib and checksum with preflight on the computer. A verified export is the acceptance point for the in-app update flow. Signing and upgrading are separate device checks. The offline fixtures use synthetic release metadata and bytes, so they can verify newer versions and checksum failures without publishing a test release.

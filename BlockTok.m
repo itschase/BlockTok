@@ -489,6 +489,16 @@ static NSString *QBMissReason(BOOL supported, BOOL enabled, BOOL identity, BOOL 
     if(queued)return @"check pending at mark";
     return @"eligible at mark; previous decision unverified";
 }
+static BOOL QBTraceHookSignature(NSMethodSignature *signature, NSArray<NSString *> *arguments) {
+    if(!signature||strcmp(signature.methodReturnType,"v")||signature.numberOfArguments!=arguments.count+2)return NO;
+    for(NSUInteger i=0;i<arguments.count;i++){
+        const char *actual=[signature getArgumentTypeAtIndex:i+2];
+        NSString *expected=arguments[i];
+        if([expected isEqual:@"@"]&&actual[0]=='@'&&actual[1]!='?')continue;
+        if(strcmp(actual,expected.UTF8String))return NO;
+    }
+    return YES;
+}
 static void QBSetLiveCheck(NSString *status) {
     QBLiveLastCheck=status;
     QBTraceLive(status);
@@ -1299,6 +1309,7 @@ static __weak QBController *QBActiveSearchPlayback;
 @property(nonatomic,copy) NSString *shopRenderRetryPost;
 - (void)considerShop;
 - (void)blockTarget:(NSDictionary *)target postID:(NSString *)postID sender:(UIButton *)sender automatic:(BOOL)automatic shop:(BOOL)shop;
+- (void)blockTarget:(NSDictionary *)target postID:(NSString *)postID sender:(UIButton *)sender automatic:(BOOL)automatic shop:(BOOL)shop markedAccount:(NSString *)markedAccount;
 - (void)blockTarget:(NSDictionary *)target postID:(NSString *)postID sender:(UIButton *)sender automatic:(BOOL)automatic;
 @property(nonatomic) BOOL dragMoved;
 @property(nonatomic) CGPoint dragStartPoint;
@@ -1880,8 +1891,8 @@ static __weak QBController *QBActiveSearchPlayback;
         attempted,(unsigned long)QBDramaAttemptedAccounts.count,dramaReason,shopReason,
         renderers.count?[renderers.array componentsJoinedByString:@", "]:@"none matched",
         [classes.array componentsJoinedByString:@", "]],nil);
-    if(!target||!postID.length){[self feedbackNotice:@"Miss recorded. No verified account to block."];return;}
-    [self blockTarget:target postID:postID sender:self.button automatic:NO];
+    if(!observedIdentity||!account.length){[self feedbackNotice:@"Miss recorded. No verified account to block."];return;}
+    [self blockTarget:target postID:postID sender:self.button automatic:NO shop:NO markedAccount:account];
 }
 - (void)tap:(UIButton *)sender{
     if(self.busy||self.feedbackActive||self.dragging||(self.searchPlayback&&![self stableSearchPlayback]))return;
@@ -2104,6 +2115,9 @@ static __weak QBController *QBActiveSearchPlayback;
     [self blockTarget:target postID:postID sender:sender automatic:automatic shop:NO];
 }
 - (void)blockTarget:(NSDictionary *)target postID:(NSString *)postID sender:(UIButton *)sender automatic:(BOOL)automatic shop:(BOOL)shop {
+    [self blockTarget:target postID:postID sender:sender automatic:automatic shop:shop markedAccount:nil];
+}
+- (void)blockTarget:(NSDictionary *)target postID:(NSString *)postID sender:(UIButton *)sender automatic:(BOOL)automatic shop:(BOOL)shop markedAccount:(NSString *)markedAccount {
     if(QBDramaProfileInFlight||self.busy||self.dragging||self.feedbackActive||
        (QBActiveLiveHost!=self&&QBActiveLiveHost.busy)||
        (self.liveHostPlayback&&(QBActiveFeed.busy||QBActiveFeed.feedbackActive||QBActiveSearchPlayback.busy))||
@@ -2147,6 +2161,19 @@ static __weak QBController *QBActiveSearchPlayback;
         BOOL same=self.liveHostPlayback?
             ([liveActor isEqual:QBCurrentDramaAccount()]&&QBLiveSnapshotMatches(@{@"room":postID,@"target":target},QBCurrentLiveHost(self.feed))):
             [postID isEqual:QBPostID(current)]&&[target isEqual:QBDirectTarget(QBAuthor(current))];
+        if(markedAccount){
+            UIView *root=self.feed.viewIfLoaded;
+            UIViewController *presenter=QBPresenter(root.window);
+            id list=QBGet(self.feed,@"tableView");
+            UIScrollView *scroll=[list isKindOfClass:UIScrollView.class]?list:nil;
+            same=same&&[markedAccount isEqual:QBCurrentDramaAccount()]&&
+                ![markedAccount isEqual:target[@"user_id"]]&&UIApplication.sharedApplication.applicationState==UIApplicationStateActive&&
+                [self verifiedDramaSurface]&&root.window==self.window&&QBCenter(root,root.window)&&
+                !scroll.tracking&&!scroll.dragging&&!scroll.decelerating&&presenter.isViewLoaded&&
+                ([root isDescendantOfView:presenter.view]||
+                 (presenter.isBeingDismissed&&[objc_getAssociatedObject(presenter,&QBOwnedPresentationKey) boolValue]&&
+                  [root isDescendantOfView:presenter.presentingViewController.viewIfLoaded]));
+        }
         if(!same){
             QBTraceAction(traceScope,@"Target changed before sending; no block sent.",target);
             [self finish:self.liveHostPlayback?@"The LIVE room or host changed. No block was sent.":
@@ -3103,18 +3130,18 @@ static void QBObserveFeedbackSelectors(void) {
     }
     // Known iOS 48.1.0 LIVE selectors from the existing runtime inventory.
     const NSArray *stages=@[
-        @[@"IESLiveMTLongPressFragment",@"trackLongPressDislikeClick",@NO,@2],
-        @[@"IESLiveMTLongPressManager",@"dislikeAction",@YES,@2],
-        @[@"IESLiveRoomSlideViewModel",@"clickDislikeActionInRoom:",@YES,@3],
-        @[@"IESLiveRoomSlideViewModel",@"clickDislikeActionInSharePanel:",@YES,@3],
-        @[@"IESLiveRoomSlideViewController",@"dislikeService:didDeleteIndexPath:",@NO,@4],
-        @[@"IESLiveMTDislikeApi",@"dislikeRoomWithEnterFrom:enterMethod:completion:",@NO,@5]
+        @[@"IESLiveMTLongPressFragment",@"trackLongPressDislikeClick",@NO,@[]],
+        @[@"IESLiveMTLongPressManager",@"dislikeAction",@YES,@[]],
+        @[@"IESLiveRoomSlideViewModel",@"clickDislikeActionInRoom:",@YES,@[@"@"]],
+        @[@"IESLiveRoomSlideViewModel",@"clickDislikeActionInSharePanel:",@YES,@[@"@"]],
+        @[@"IESLiveRoomSlideViewController",@"dislikeService:didDeleteIndexPath:",@NO,@[@"@",@"@"]],
+        @[@"IESLiveMTDislikeApi",@"dislikeRoomWithEnterFrom:enterMethod:completion:",@NO,@[@"@",@"@",@"@?"]]
     ];
     for(NSArray *row in stages){
         Class cls=NSClassFromString(row[0]);SEL sel=NSSelectorFromString(row[1]);
         Method method=cls?class_getInstanceMethod(cls,sel):NULL;
         NSMethodSignature *sig=method?[NSMethodSignature signatureWithObjCTypes:method_getTypeEncoding(method)]:nil;
-        if(!sig||sig.methodReturnType[0]!='v'||sig.numberOfArguments!=[row[3] unsignedIntegerValue])continue;
+        if(!QBTraceHookSignature(sig,row[3]))continue;
         NSString *stage=[NSString stringWithFormat:@"%@.%@ called",row[0],row[1]];
         BOOL sample=[row[2] boolValue];IMP original=method_getImplementation(method),observe=NULL;
         if(sig.numberOfArguments==2)
@@ -3146,6 +3173,15 @@ static BOOL QBDiagEditableView(UIView *view) {
         if([v conformsToProtocol:@protocol(UITextInput)]||[v isKindOfClass:UISearchBar.class])return YES;
     return NO;
 }
+static BOOL QBDiagPlaybackInteraction(UIView *view, QBController *control) {
+    UIView *root=control.feed.viewIfLoaded;
+    if(!root||!view.window||QBDiagEditableView(view))return NO;
+    if([view isDescendantOfView:root])return YES;
+    UIViewController *presenter=QBPresenter(view.window);
+    return presenter.presentingViewController&&presenter.viewIfLoaded.window==view.window&&
+        [view isDescendantOfView:presenter.viewIfLoaded]&&
+        [root isDescendantOfView:presenter.presentingViewController.viewIfLoaded];
+}
 static void QBObservePlaybackActions(void) {
     SEL send=@selector(sendAction:to:from:forEvent:);
     Method am=class_getInstanceMethod(UIApplication.class,send);
@@ -3156,7 +3192,7 @@ static void QBObservePlaybackActions(void) {
                (!event||event.type==UIEventTypeTouches)){
                 UIView *view=sender;
                 QBController *control=view.window?QBDiagPlayback(view.window):nil;
-                if(control&&!QBDiagEditableView(view)){
+                if(QBDiagPlaybackInteraction(view,control)){
                     NSString *selector=action?NSStringFromSelector(action):@"none";
                     NSString *presenter=QBDiagClass(QBPresenter(view.window));
                     QBTraceEvent(@"Playback action",[NSString stringWithFormat:@"%@ | %@ -> %@.%@ | presenter=%@",
@@ -3177,7 +3213,7 @@ static void QBObservePlaybackActions(void) {
                 UITouch *touch=touches.count==1?touches.anyObject:nil;
                 UIView *view=touch.view;
                 QBController *control=touch.phase==UITouchPhaseEnded&&view?QBDiagPlayback(window):nil;
-                if(control&&!QBDiagEditableView(view)){
+                if(QBDiagPlaybackInteraction(view,control)){
                     NSMutableArray *parents=[NSMutableArray array];
                     for(UIView *v=view;v&&v!=window&&parents.count<5;v=v.superview)[parents addObject:QBDiagClass(v)];
                     NSUInteger ticket=++QBInteractionSequence;

@@ -132,6 +132,7 @@ static void QBUpdateDownload(void (^done)(void)) {
     NSDictionary *checksum=release[QBUpdateChecksum], *dylib=release[QBUpdateBinary];
     QBUpdateBusy=YES;
     QBUpdateMessage=@"Retrieving update…";
+    UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,QBUpdateMessage);
     void (^finish)(NSArray<NSURL *> *)=^(NSArray<NSURL *> *files){
         QBUpdateBusy=NO;
         if(files)QBVerifiedUpdateFiles=files;

@@ -182,6 +182,10 @@ int main(void) {
         check([QBMissReason(YES,YES,YES,NO,QBFollowing,YES,YES,NO) isEqual:@"followed"],"follow protection");
         check([QBMissReason(YES,YES,YES,NO,QBFollowUnknown,YES,YES,NO) isEqual:@"unknown follow status"],"unknown follow protection");
         check([QBMissReason(YES,YES,YES,NO,QBNotFollowing,YES,NO,NO) isEqual:@"blocked by current state"],"state can disqualify a matching signal");
+        check(QBTraceHookSignature([NSMethodSignature signatureWithObjCTypes:"v@:@@@?"],@[@"@",@"@",@"@?"]),"typed LIVE feedback ABI");
+        check(!QBTraceHookSignature([NSMethodSignature signatureWithObjCTypes:"v@:@@@"],@[@"@",@"@",@"@?"]),"plain object cannot substitute for completion block");
+        check(!QBTraceHookSignature([NSMethodSignature signatureWithObjCTypes:"v@:"],@[@"@"]),"missing argument cannot install the hook");
+        check(!QBTraceHookSignature([NSMethodSignature signatureWithObjCTypes:"v@:q"],@[@"@"]),"scalar argument cannot substitute for a native object");
 
         NSString *tag=@"v1.10.0";
         NSMutableArray *assets=[NSMutableArray array];
