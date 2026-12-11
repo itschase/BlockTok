@@ -867,6 +867,19 @@ static NSArray *QBShopNativeProductIDs(id model) {
 }
 static void QBRecheckPresentedShopPost(NSString *postID);
 static void QBTraceVisibleShopRenderer(id post, NSString *reason);
+// The drama filter rejects soft promotional metadata. For the exact Shop
+// renderer, require a real non-ad post and an independently non-ad model
+// instead; an organic Shop photo can still carry that promotional metadata.
+static NSString *QBCommercePostEligibilityReason(id post) {
+    if(![post isKindOfClass:NSClassFromString(@"AWEAwemeModel")])return @"Post model unavailable.";
+    if(!QBPostID(post).length||!QBDirectTarget(QBAuthor(post)))return @"Post or creator identity unavailable.";
+    if(!QBShopNativeFlag(post,@"isAds",NO)||QBGetTrue(post,NSSelectorFromString(@"isAd")))
+        return @"Paid-ad status is positive or unavailable.";
+    for(NSString *flag in @[@"isLive",@"isLiveRoom",@"isLiveHighlightCard",@"isLiveReplay"]){
+        if(QBGetTrue(post,NSSelectorFromString(flag)))return @"Post is a LIVE surface.";
+    }
+    return nil;
+}
 static void QBCaptureCommerceRenderer(id owner,id context,BOOL presented) {
     if(!NSThread.isMainThread||!QBFeedShoppingConfigured(QBCurrentDramaAccount()))return;
     Class configClass=NSClassFromString(@"TikTokFeedAnchorECommerceConfig");
@@ -876,8 +889,9 @@ static void QBCaptureCommerceRenderer(id owner,id context,BOOL presented) {
     id post=QBGet(context,@"awemeModel");
     NSString *postID=QBPostID(post);
     NSDictionary *target=QBDirectTarget(QBAuthor(post));
-    if(!postID.length||!target||!QBOrganicDramaPost(post)){
-        if(presented)QBTraceVisibleShopRenderer(post,@"Commerce renderer displayed, but the post was not eligible.");
+    NSString *reason=QBCommercePostEligibilityReason(post);
+    if(reason){
+        if(presented)QBTraceVisibleShopRenderer(post,reason);
         return;
     }
     id model=QBGet(owner,@"viewModel"), modelContext=QBGet(model,@"context");
@@ -897,12 +911,15 @@ static void QBCaptureCommerceRenderer(id owner,id context,BOOL presented) {
         return;
     }
     NSArray *proof=closedLoop&&QBShopProductIDsValid(ids)?ids:@[platformID];
-    BOOL firstPresentation=presented&&![QBShopPostBindings[postID][@"presented"] boolValue];
-    if(QBShopPostBindings.count>=48&&!QBShopPostBindings[postID])[QBShopPostBindings removeAllObjects];
+    NSDictionary *previous=QBShopPostBindings[postID];
+    BOOL firstBinding=![previous[@"renderer"] boolValue]||![target isEqual:previous[@"target"]];
+    BOOL firstPresentation=presented&&![previous[@"presented"] boolValue];
+    if(QBShopPostBindings.count>=48&&!previous)[QBShopPostBindings removeAllObjects];
     QBShopPostBindings[postID]=@{@"post":postID,@"target":target,@"products":[proof copy],
         @"presented":@(presented||[QBShopPostBindings[postID][@"presented"] boolValue]),@"renderer":@YES};
-    if(firstPresentation){
-        QBTraceVisibleShopRenderer(post,@"Native commerce renderer presented a verified Shop product.");
+    if(firstBinding||firstPresentation){
+        QBTraceVisibleShopRenderer(post,presented?@"Native renderer displayed verified Shop product data.":
+            @"Native renderer configured verified Shop data without a tap.");
         QBRecheckPresentedShopPost(postID);
     }
 }
@@ -928,6 +945,20 @@ static void QBCaptureFeedShopBinding(id model, id sourceContext, BOOL reconfigur
     QBShopPostBindings[postID]=@{@"post":postID,@"target":target,@"products":[products copy],
                                  @"presented":@(presented)};
     if(firstPresentation)QBRecheckPresentedShopPost(postID);
+}
+static void QBHookCompactShopSetup(Class compact,NSString *name,BOOL argumentIsContext) {
+    SEL selector=NSSelectorFromString(name);
+    Method method=compact?class_getInstanceMethod(compact,selector):NULL;
+    if(!method)return;
+    const char *types=method_getTypeEncoding(method);
+    NSMethodSignature *sig=[NSMethodSignature signatureWithObjCTypes:types];
+    if(sig.numberOfArguments!=3||sig.methodReturnType[0]!='v'||[sig getArgumentTypeAtIndex:2][0]!='@')return;
+    IMP original=method_getImplementation(method);
+    class_replaceMethod(compact,selector,imp_implementationWithBlock(^(id owner,id arg){
+        ((void(*)(id,SEL,id))original)(owner,selector,arg);
+        id context=argumentIsContext?arg:QBGet(owner,@"context");
+        if(context)QBCaptureCommerceRenderer(owner,context,NO);
+    }),types);
 }
 static void QBHookFeedShopPresentation(Class shopClass, NSString *selectorName, BOOL commerceRenderer) {
     if(!shopClass)return;
@@ -993,8 +1024,7 @@ static BOOL QBShopPostExposure(id post,NSDictionary *target) {
     return NO;
 }
 static BOOL QBVerifiedShopSignal(id post, UIView *root) {
-    if(!QBShopSupported()||!QBOrganicDramaPost(post)||!root.window||
-       !QBShopNativeFlag(post,@"isAdsOrPseudoAds",NO)||!QBShopNativeFlag(post,@"isAds",NO))return NO;
+    if(!QBShopSupported()||!root.window)return NO;
     Class awemeClass=NSClassFromString(@"AWEAwemeModel");
     Class viewClass=NSClassFromString(@"TTKECFeedCustomAnchorView");
     Class modelClass=NSClassFromString(@"TTKECECommerceAnchorViewModel");
@@ -1003,12 +1033,19 @@ static BOOL QBVerifiedShopSignal(id post, UIView *root) {
     NSDictionary *target=QBDirectTarget(QBGet(post,@"author"));
     NSString *postID=QBPostID(post);
     if(!target||!postID.length)return NO;
-    if(QBShopPostExposure(post,target))return YES;
     NSDictionary *native=QBShopPostBindings[postID];
-    if(QBShopBindingMatches(target,native[@"target"],postID,native[@"post"],native[@"products"])){
-        QBTraceAction(@"For You · Shop",[native[@"renderer"] boolValue]?
+    BOOL bound=QBShopBindingMatches(target,native[@"target"],postID,native[@"post"],native[@"products"]);
+    if(bound&&[native[@"renderer"] boolValue]){
+        if(QBCommercePostEligibilityReason(post))return NO;
+        QBTraceAction(@"For You · Shop",[native[@"presented"] boolValue]?
             @"Native on-screen commerce renderer matched the current post.":
-            @"Native Shop product configuration matched the current post.",target);
+            @"Native commerce renderer setup matched the current post before a tap.",target);
+        return YES;
+    }
+    if(!QBOrganicDramaPost(post)||!QBShopNativeFlag(post,@"isAdsOrPseudoAds",NO)||!QBShopNativeFlag(post,@"isAds",NO))return NO;
+    if(QBShopPostExposure(post,target))return YES;
+    if(bound){
+        QBTraceAction(@"For You · Shop",@"Native Shop product configuration matched the current post.",target);
         return YES;
     }
     NSMutableArray *views=[NSMutableArray array];
@@ -1093,6 +1130,8 @@ static void QBHookNativeCommerceAndDrama(void) {
     // Distinct native renderer for the compact commerce pill, including
     // standardized video and photo layouts. Observe display, never click it.
     Class compact=NSClassFromString(@"TikTokFeedAnchorECommerceConfig");
+    QBHookCompactShopSetup(compact,@"configWithAnchorContext:",YES);
+    QBHookCompactShopSetup(compact,@"setViewModel:",NO);
     for(NSString *name in @[@"anchorWillShowAsSingleAnchorOnSuperview",@"anchorWillShowAsSingleAnchorWithAnchorView:",
                             @"anchorWillShowAsPhotoAlbumFullPageOnSuperview:",@"primaryAnchorWillShow:",
                             @"anchorViewDidFullyDisplayOnSuperview",@"setIsAnchorDisplaying:"]){
@@ -1418,7 +1457,7 @@ static __weak QBController *QBActiveSearchPlayback;
         NSString *shopStatus=QBLiveShoppingConfigured(QBCurrentDramaAccount())?(QBLiveShoppingConsentMatches()?@"On":@"On (paused)"):@"Off";
         NSString *history=QBLiveTrace.count?[QBLiveTrace componentsJoinedByString:@"\n"]:@"No session events captured.";
         if(QBLiveEarlierEvents)history=[NSString stringWithFormat:@"Earlier events omitted: %lu\n%@",(unsigned long)QBLiveEarlierEvents,history];
-        NSString *report=[NSString stringWithFormat:@"BlockTok %s session diagnostics\nShop detector: native renderer\nTikTok %@ | iOS %@ | Device %@\nBlock confirmation: %@ | Short Drama: %@ | For You Shop: %@\nLIVE Shop: %@ | Consecutive confirmed blocks: %lu\nPublic handles may appear; room numbers are local labels.\nLast LIVE check: %@\nLast search drama check: %@\n%@",
+        NSString *report=[NSString stringWithFormat:@"BlockTok %s session diagnostics\nShop detector: native renderer setup\nTikTok %@ | iOS %@ | Device %@\nBlock confirmation: %@ | Short Drama: %@ | For You Shop: %@\nLIVE Shop: %@ | Consecutive confirmed blocks: %lu\nPublic handles may appear; room numbers are local labels.\nLast LIVE check: %@\nLast search drama check: %@\n%@",
             BLOCKTOK_VERSION,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"?",
             UIDevice.currentDevice.systemVersion,QBLiveDeviceModel(),QBConfirmBlock()?@"On":@"Off",
             !QBVerifiedDramaBuild()?@"Unsupported":([NSUserDefaults.standardUserDefaults boolForKey:QBDramaDisabledKey]?@"Off":(QBDramaConsentAccount.length?@"On":(QBDramaDefaultConsumed?@"Paused":@"On by default"))),
