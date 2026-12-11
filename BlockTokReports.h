@@ -156,6 +156,17 @@ static BOOL QBReportKnownStage(NSString *stage) {
     return [values containsObject:stage];
 }
 static NSArray<NSString *> *QBReportDetails(NSString *scope, NSString *event) {
+    NSMutableArray<NSString *> *callSites=[NSMutableArray array];
+    if([scope isEqual:@"external"]&&[event containsString:@" | Type: requested | "]){
+        NSRegularExpression *format=[NSRegularExpression regularExpressionWithPattern:
+            @"\\A(?:App image UUID: (?:[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}|unknown)|App call site: (?:f(?:[1-9]|1[0-9]|2[0-3]) \\+0x[0-9a-f]{1,16}|unobserved))\\z"
+            options:0 error:NULL];
+        for(NSString *piece in [event componentsSeparatedByString:@" | "]){
+            if(callSites.count>=5)break;
+            if([format numberOfMatchesInString:piece options:0 range:NSMakeRange(0,piece.length)]==1)
+                [callSites addObject:piece];
+        }
+    }
     NSMutableOrderedSet<NSString *> *details=[NSMutableOrderedSet orderedSet];
     for(NSArray<NSString *> *pair in @[
         @[@"drama=matched",@"Drama matched"],@[@"shop=matched",@"Shop matched"],
@@ -230,6 +241,7 @@ static NSArray<NSString *> *QBReportDetails(NSString *scope, NSString *event) {
             if([syntax numberOfMatchesInString:piece options:0 range:NSMakeRange(0,piece.length)]==1)[details addObject:piece];
         }
     }
+    [details insertObjects:callSites atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0,callSites.count)]];
     NSArray *values=details.array;
     return values.count>20?[values subarrayWithRange:NSMakeRange(0,20)]:values;
 }

@@ -3955,12 +3955,12 @@ static NSString *QBExternalAppCallSites(void) {
         uintptr_t pc=(uintptr_t)frames[i].unsignedLongLongValue;
         Dl_info info={0};
         if(pc<=base||!dladdr((const void *)(pc-1),&info)||info.dli_fbase!=(const void *)header)continue;
-        [sites addObject:[NSString stringWithFormat:@"frame %lu return offset +0x%llx",
+        [sites addObject:[NSString stringWithFormat:@"App call site: f%lu +0x%llx",
             (unsigned long)i,(unsigned long long)(pc-base)]];
     }
-    if(!sites.count)return @"app call site unobserved in synchronous stack";
-    return [NSString stringWithFormat:@"app executable UUID %@; %@",
-        uuid?:@"unknown",[sites componentsJoinedByString:@", "]];
+    if(!sites.count)return @"App call site: unobserved";
+    return [NSString stringWithFormat:@"App image UUID: %@ | %@",
+        uuid?:@"unknown",[sites componentsJoinedByString:@" | "]];
 }
 static NSString *QBExternalCallerKind(void) {
     Dl_info own={0};

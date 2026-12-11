@@ -113,8 +113,8 @@ int main(void) {
         check([sequence[2][0] isEqual:sequence[3][0]]&&[sequence[2][3] isEqual:@3]&&[sequence[3][3] isEqual:@32],
             "millisecond tie retains both operations without a manufactured timestamp");
         check([QBReportCodes(@"external",@"#2 | Type: requested | GBLStreamMediaCoverView").firstObject isEqual:@"requested"], "cover does not relabel open");
-        check([QBReportDetails(@"external",@"#2 | Type: requested | app executable UUID 11111111-1111-1111-1111-111111111111; frame 2 return offset +0x1234") count]==0,
-              "image UUID and return offsets stay in the local diagnostic copy");
+        check([QBReportDetails(@"external",@"#2 | Type: requested | App image UUID: 11111111-1111-1111-1111-111111111111 | App call site: f2 +0x1234 | App call site: https://example.invalid") count]==2,
+              "upload preserves valid image UUID and return offset but rejects URL-shaped data");
         check([QBReportCodes(@"block",@"#2 | Type: observed | pager accepted | Native reply confirmed").firstObject isEqual:@"observed"], "pager state does not relabel correlation");
         check([QBReportCodes(@"interruption",@"#3 | Type: window_key | GBLStreamMediaCoverView").firstObject isEqual:@"window_key"], "window without open");
         check([QBReportCodes(@"interruption",@"Scene became active").firstObject isEqual:@"foreground"]&&
