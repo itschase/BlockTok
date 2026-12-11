@@ -83,7 +83,7 @@ static NSArray<NSString *> *QBReportDetails(NSString *scope, NSString *event) {
         @[@"Caller frame: outside app bundle",@"Caller frame: outside app bundle"],
         @[@"Caller frame: unverified",@"Caller frame: unverified"],
         @[@"Search detail owner did not bind",@"Search owner mismatch"],
-        @[@"LIVE Shop paused after an external handoff",@"LIVE Shop paused after external open"],
+        @[@"LIVE external handoff observed",@"LIVE handoff awaiting playback return"],
         @[@"decision at mark: Drama=unsupported",@"TikTok version unsupported for native detectors"],
         @[@"acceptedByController=1",@"Controller accepted reply"],@[@"declined the block",@"Native block declined"],
         @[@"post or room changed",@"Observed item changed"],@[@"Will resign active",@"Application will resign active"],

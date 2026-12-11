@@ -3031,16 +3031,14 @@ static NSDictionary *QBLiveShoppingBagBinding(id value) {
 }
 static void QBHookLiveShopSignal(void) {
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *notification){
-        NSString *account=QBLiveRecentExternalAccount;
-        CFTimeInterval openAt=QBLiveRecentExternalAt;
+        BOOL pending=QBLivePendingExternalOpen();
         QBLiveRecentExternalAccount=nil;
         QBLiveRecentExternalAt=0;
-        if(!account.length||CACurrentMediaTime()-openAt>2.0||
-           ![account isEqual:QBCurrentDramaAccount()]||!QBLiveShoppingConfigured(account))return;
-        QBSaveLivePause(NSUserDefaults.standardUserDefaults,account,YES);
-        QBSetLiveCheck(@"LIVE Shop paused after an external handoff while LIVE was open.");
+        if(pending)QBTraceLive(@"LIVE external handoff observed; recheck after playback returns.");
     }];
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *notification){
+        QBLiveRecentExternalAccount=nil;
+        QBLiveRecentExternalAt=0;
         NSString *account=QBCurrentDramaAccount();
         if(!QBLiveShoppingConfigured(account))return;
         UIViewController *vc=QBActiveLiveHost.feed;
