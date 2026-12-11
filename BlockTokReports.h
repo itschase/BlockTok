@@ -59,12 +59,53 @@ static NSArray<NSString *> *QBReportCodes(NSString *scope, NSString *event) {
     return @[@"observed"];
 }
 
+static NSArray<NSString *> *QBReportDetails(NSString *scope, NSString *event) {
+    NSMutableOrderedSet<NSString *> *details=[NSMutableOrderedSet orderedSet];
+    for(NSArray<NSString *> *pair in @[
+        @[@"drama=matched",@"Drama matched"],@[@"shop=matched",@"Shop matched"],
+        @[@"Drama=signal absent",@"Drama signal absent"],@[@"Shop=signal absent",@"Shop signal absent"],
+        @[@"Drama=eligible",@"Drama eligible"],@[@"Shop=eligible",@"Shop eligible"],
+        @[@"Drama=check pending",@"Drama pending"],@[@"Shop=check pending",@"Shop pending"],
+        @[@"Drama=off",@"Drama off"],@[@"Shop=off",@"Shop off"],
+        @[@"Drama=blocked by current state",@"Drama blocked by state"],@[@"Shop=blocked by current state",@"Shop blocked by state"],
+        @[@"follow=following",@"Following"],@[@"follow=not following",@"Not following"],@[@"follow=unknown",@"Follow unknown"],
+        @[@"configured=1",@"Renderer configured"],@[@"presented=1",@"Renderer presented"],@[@"exposure=1",@"Product exposed"],
+        @[@"busy=1",@"Block in flight"],@[@"Block hidden=1",@"Playback control hidden"],@[@"sameWindow=0",@"Separate key window"],
+        @[@"blockTokDialog=1",@"BlockTok presentation"],@[@"BlockTok dialog=1",@"BlockTok presentation"],
+        @[@"No visible playback",@"No visible playback"],@[@"web request;",@"Web open requested"],
+        @[@"other scheme request;",@"Other open requested"],@[@"callback after",@"Native block response"],
+        @[@"acceptedByController=1",@"Controller accepted reply"],@[@"declined the block",@"Native block declined"],
+        @[@"post or room changed",@"Observed item changed"],@[@"Will resign active",@"Application will resign active"],
+        @[@"Will enter foreground",@"Application will enter foreground"],@[@"Window became key",@"Window became key"],
+        @[@"Window resigned key",@"Window resigned key"],@[@"Automatic block candidate",@"Automatic block candidate"],
+        @[@"Manual block requested",@"Manual block requested"],@[@"TikTok room commerce data",@"Room commerce data"],
+        @[@"standard Shop detection window",@"Standard room check"],@[@"extended Shop detection window",@"Extended room check"],
+        @[@"already confirmed for this host",@"Manual LIVE already confirmed"],
+        @[@"playback window does not have focus",@"Playback window lacks focus"]
+    ])if([event containsString:pair[0]])[details addObject:pair[1]];
+    for(NSString *value in @[@"For You",@"Search",@"LIVE"]){
+        if([event containsString:[NSString stringWithFormat:@" %@ |",value]]||
+           [event hasPrefix:[value stringByAppendingString:@" "]]||[event containsString:[@"on " stringByAppendingString:value]])
+            [details addObject:value];
+    }
+    for(NSString *value in @[@"OECTuringPresentView",@"OECTuringNavigationController",@"AWEMaskWindow",@"GBLStreamMediaCoverView",
+        @"IESLiveSecurityView",@"TTKTabBarController",@"IESLiveRoomSlideViewController",@"UIAlertController",@"SFSafariViewController",
+        @"LyraxPlayerView",@"TTPlayerView",@"GBLPopupContainer",@"HTSLivePopupContainer",@"GBLDrawerRoomsCollectionView",
+        @"TTKSeriesVideoFeedCell",@"DramaTapToWatchView",@"TTKECFeedCustomAnchorView",@"TTKECAnchorLabel",
+        @"postDislikeNotificationWithAweme",@"dislikeAweme",@"dislikeAction",@"didDeleteIndexPath"]){
+        if([event containsString:value])[details addObject:value];
+    }
+    if([scope isEqual:@"live"]&&![details containsObject:@"LIVE"])[details addObject:@"LIVE"];
+    NSArray *values=details.array;
+    return values.count>14?[values subarrayWithRange:NSMakeRange(0,14)]:values;
+}
+
 static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArray *> *marks,
                                       NSString *blocktok, NSString *tiktok, NSString *ios) {
     NSPredicate *version=[NSPredicate predicateWithFormat:@"SELF MATCHES %@",@"[0-9]{1,3}\\.[0-9]{1,3}(\\.[0-9]{1,3})?"];
     for(id value in @[blocktok?:NSNull.null,tiktok?:NSNull.null,ios?:NSNull.null])
         if(![value isKindOfClass:NSString.class]||![version evaluateWithObject:value])return nil;
-    NSArray *ordered=[[recent arrayByAddingObjectsFromArray:marks] sortedArrayUsingComparator:
+    NSArray *ordered=[[NSOrderedSet orderedSetWithArray:[recent arrayByAddingObjectsFromArray:marks]].array sortedArrayUsingComparator:
         ^NSComparisonResult(NSArray *a,NSArray *b){return [a[0] compare:b[0]];}];
     NSMutableArray *events=[NSMutableArray array];
     for(NSArray *entry in ordered){
@@ -76,12 +117,13 @@ static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArra
             NSScanner *scanner=[NSScanner scannerWithString:[event substringFromIndex:1]];
             if(![scanner scanLongLong:&operation]||operation<1||operation>100000)operation=0;
         }
+        NSArray *details=QBReportDetails(scope,event);
         for(NSString *code in QBReportCodes(scope,event))
-            [events addObject:@[@(llround([entry[0] doubleValue]*1000)),scope,code,@(operation)]];
+            [events addObject:@[@(llround([entry[0] doubleValue]*1000)),scope,code,@(operation),details]];
     }
-    if(events.count>240)[events removeObjectsInRange:NSMakeRange(0,events.count-240)];
+    if(events.count>480)[events removeObjectsInRange:NSMakeRange(0,events.count-480)];
     if(!events.count)return nil;
-    return @{@"schema":@1,@"blocktok":blocktok,@"tiktok":tiktok,@"ios":ios,@"events":events};
+    return @{@"schema":@2,@"blocktok":blocktok,@"tiktok":tiktok,@"ios":ios,@"events":events};
 }
 
 @interface QBReportPreviewController : UIViewController
@@ -96,7 +138,7 @@ static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArra
     self.view.backgroundColor=UIColor.systemBackgroundColor;
     self.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemCancel
         target:self action:@selector(cancel)];
-    self.sendButton=[[UIBarButtonItem alloc] initWithTitle:@"Send" style:UIBarButtonItemStyleDone target:self action:@selector(invite)];
+    self.sendButton=[[UIBarButtonItem alloc] initWithTitle:@"Send" style:UIBarButtonItemStyleDone target:self action:@selector(upload)];
     self.navigationItem.rightBarButtonItem=self.sendButton;
     UITextView *preview=[UITextView new];
     preview.editable=NO;
@@ -107,8 +149,9 @@ static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArra
         @"Only the versions and events below will be sent. Reports are private and expire after 7 days. Times are milliseconds since logging began.\n\nBlockTok %@ · TikTok %@ · iOS %@\n\n",
         self.report[@"blocktok"],self.report[@"tiktok"],self.report[@"ios"]];
     for(NSArray *entry in self.report[@"events"])
-        [content appendFormat:@"%@ · %@ · %@%@\n",entry[0],entry[1],entry[2],
-            [entry[3] integerValue]?[NSString stringWithFormat:@" · #%@",entry[3]]:@""];
+        [content appendFormat:@"%@ · %@ · %@%@%@\n",entry[0],entry[1],entry[2],
+            [entry[3] integerValue]?[NSString stringWithFormat:@" · #%@",entry[3]]:@"",
+            [entry[4] count]?[NSString stringWithFormat:@" · %@",[entry[4] componentsJoinedByString:@", "]]:@""];
     preview.text=content;
     [self.view addSubview:preview];
     UILayoutGuide *safe=self.view.safeAreaLayoutGuide;
@@ -126,37 +169,15 @@ static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArra
     objc_setAssociatedObject(alert,&QBOwnedPresentationKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [self presentViewController:alert animated:YES completion:nil];
 }
-- (void)invite {
-    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"Send diagnostics"
-        message:@"Enter the tester invite. The invite only authorizes uploads." preferredStyle:UIAlertControllerStyleAlert];
-    [alert addTextFieldWithConfigurationHandler:^(UITextField *field){
-        field.placeholder=@"Tester invite";
-        field.secureTextEntry=YES;
-        field.autocorrectionType=UITextAutocorrectionTypeNo;
-        field.autocapitalizationType=UITextAutocapitalizationTypeNone;
-        field.accessibilityLabel=@"Tester invite";
-    }];
-    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-    __weak UIAlertController *weakAlert=alert;
-    [alert addAction:[UIAlertAction actionWithTitle:@"Send report" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
-        NSString *invite=[weakAlert.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,400*NSEC_PER_MSEC),dispatch_get_main_queue(),^{[self upload:invite];});
-    }]];
-    objc_setAssociatedObject(alert,&QBOwnedPresentationKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    [self presentViewController:alert animated:YES completion:nil];
-}
-- (void)upload:(NSString *)invite {
+- (void)upload {
     if(!QBDeepDiagnostics()||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||
        !self.viewIfLoaded.window||self.isBeingDismissed||self.navigationController.isBeingDismissed)return;
-    NSPredicate *token=[NSPredicate predicateWithFormat:@"SELF MATCHES %@",@"[a-f0-9]{64}"];
-    if(![token evaluateWithObject:invite]){[self notice:@"Invalid tester invite" message:@"Use the 64-character invite you were given."];return;}
     NSData *body=[NSJSONSerialization dataWithJSONObject:self.report options:0 error:NULL];
-    if(!body.length||body.length>32768){[self notice:@"Report unavailable" message:@"The redacted report could not be prepared."];return;}
+    if(!body.length||body.length>98304){[self notice:@"Report unavailable" message:@"The report exceeded the size limit."];return;}
     NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:[NSURL URLWithString:@"https://apps.itschase.workers.dev/api/blocktok/v1/reports"]];
     request.HTTPMethod=@"POST";
     request.HTTPBody=body;
     [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
-    [request setValue:[@"Bearer " stringByAppendingString:invite] forHTTPHeaderField:@"Authorization"];
     NSURLSessionConfiguration *config=NSURLSessionConfiguration.ephemeralSessionConfiguration;
     config.HTTPShouldSetCookies=NO;
     config.HTTPCookieStorage=nil;
@@ -180,7 +201,7 @@ static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArra
         if(idText.length==36&&[[NSUUID alloc] initWithUUIDString:idText]){
             [controller notice:@"Diagnostics sent" message:[@"Report ID: " stringByAppendingString:idText]];
         }else{
-            NSString *message=response.statusCode==401?@"The invite was rejected. Check with the report inbox owner.":
+            NSString *message=response.statusCode==429?@"Too many reports were sent recently. Try again in a minute.":
                 @"The server did not confirm receipt. You can try again from the preview.";
             [controller notice:@"Report not confirmed" message:message];
         }
@@ -191,7 +212,7 @@ static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArra
 @end
 
 static void QBPreviewReport(UIWindow *window,UIViewController *presenter,UIView *root) {
-    NSArray *recent=[QBReportTrace copy]?:@[];
+    NSArray *recent=[(QBReportTrace?:@[]) arrayByAddingObjectsFromArray:QBReportContexts.array?:@[]];
     NSArray *marks=[QBReportMarks copy]?:@[];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,400*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
         if(!QBDeepDiagnostics()||!QBUpdateCanPresent(window,presenter,root))return;

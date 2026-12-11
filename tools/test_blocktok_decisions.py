@@ -224,9 +224,13 @@ int main(void) {
             @[@3,@"External open",@"web request https://example.invalid/?token=private"],
             @[@4,@"Text input",@"typed private secret"],
         ],@[@[@1,@"Marked miss",@"#3 @synthetic post=773332211 drama=matched"]],@"1.2.1",@"48.1.0",@"27.2.1");
-        check([redacted[@"events"] isEqual:@[@[@1000,@"miss",@"observed",@3],@[@1000,@"miss",@"matched",@3],
-            @[@2000,@"block",@"sent",@9],@[@3000,@"external",@"observed",@0]]],
-            "only fixed codes and operation numbers ship, in order");
+        check([redacted[@"events"] isEqual:@[@[@1000,@"miss",@"observed",@3,@[@"Drama matched"]],
+            @[@1000,@"miss",@"matched",@3,@[@"Drama matched"]],
+            @[@2000,@"block",@"sent",@9,@[@"LIVE"]],@[@3000,@"external",@"observed",@0,@[]]]],
+            "fixed technical evidence and operation numbers ship in order");
+        check([QBReportDetails(@"interruption",@"Window became key | eventWindow=OECTuringPresentView root=OECTuringNavigationController | @synthetic sameWindow=0")
+            isEqual:@[@"Separate key window",@"Window became key",@"OECTuringPresentView",@"OECTuringNavigationController"]],
+            "window and controller survive without exporting arbitrary text");
         check(!QBRedactedReport(@[],@[],@"1.2.1",@"48.1.0",@"27.2.1"),"empty report cannot be submitted");
         check(!QBRedactedReport(@[],@[],@"1.2.1",@"48.1.0 token=private",@"27.2.1"),"text in a version is rejected");
         printf("%u BlockTok decision checks passed (no iPhone or network).\n", checks);

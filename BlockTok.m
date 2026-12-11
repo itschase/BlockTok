@@ -437,6 +437,8 @@ static NSString *QBLiveDeviceModel(void) {
 }
 static CFTimeInterval QBLiveTraceEpoch,QBLivePreviousTraceTime;
 static NSMutableArray<NSArray *> *QBReportTrace,*QBReportMarks;
+static NSMutableOrderedSet<NSArray *> *QBReportContexts;
+static CFTimeInterval QBReportContextUntil;
 static void QBTraceEvent(NSString *scope, NSString *event, NSString *context) {
     if(!NSThread.isMainThread||!event.length)return;
     CFTimeInterval now=CACurrentMediaTime();
@@ -455,8 +457,21 @@ static void QBTraceEvent(NSString *scope, NSString *event, NSString *context) {
         if(!QBReportTrace)QBReportTrace=[NSMutableArray array];
         if(!QBReportMarks)QBReportMarks=[NSMutableArray array];
         NSMutableArray *trace=mark?QBReportMarks:QBReportTrace;
-        [trace addObject:@[@(now-QBLiveTraceEpoch),scope,event]];
-        if(trace.count>(mark?12:160))[trace removeObjectAtIndex:0];
+        NSArray *row=@[@(now-QBLiveTraceEpoch),scope,event];
+        [trace addObject:row];
+        if(trace.count>(mark?16:220))[trace removeObjectAtIndex:0];
+        BOOL incident=mark||[scope isEqual:@"External open"]||
+            ([scope isEqual:@"Interruption"]&&([event hasPrefix:@"Entered background"]||
+             [event hasPrefix:@"Became active"]));
+        if(incident){
+            if(!QBReportContexts)QBReportContexts=[NSMutableOrderedSet orderedSet];
+            NSUInteger count=MIN(trace.count,18);
+            if(mark){trace=QBReportTrace;count=MIN(trace.count,18);}
+            if(count)[QBReportContexts addObjectsFromArray:[trace subarrayWithRange:NSMakeRange(trace.count-count,count)]];
+            QBReportContextUntil=now+5.0;
+        }
+        if(now<QBReportContextUntil)[QBReportContexts addObject:row];
+        if(QBReportContexts.count>200)[QBReportContexts removeObjectsInRange:NSMakeRange(0,QBReportContexts.count-200)];
     }
 }
 static void QBTraceLive(NSString *event){QBTraceEvent(@"LIVE",event,QBLiveTraceContext);}
@@ -596,6 +611,10 @@ static NSIndexPath *QBLiveNextIndex(UICollectionView *list) {
     return nil;
 }
 static BOOL QBLiveAdvanceAfterBlock(UIViewController *vc, NSString *expectedRoom, NSDictionary *target) {
+    if(!vc.viewIfLoaded.window.isKeyWindow){
+        QBTraceLive(@"Advance skipped: playback window does not have focus.");
+        return NO;
+    }
     QBTraceLiveRoom(@{@"room":expectedRoom,@"target":target});
     if(!QBLiveOpenedSurface(vc)||QBLiveIsMoving(vc)){
         QBTraceLive(@"Advance skipped: LIVE not active or pager is moving.");return NO;
@@ -807,6 +826,10 @@ static BOOL QBManualFeedBlockKnown(NSString *actor, NSString *target) {
 static CFTimeInterval QBLastDramaAttempt;
 static CFTimeInterval QBLastLiveShopAttempt;
 static NSMutableSet<NSString *> *QBLiveShopAttemptedHosts;
+static NSMutableOrderedSet<NSArray<NSString *> *> *QBLiveConfirmedManualBlocks;
+static BOOL QBLiveManualBlockKnown(NSString *account, NSString *host) {
+    return account.length&&host.length&&[QBLiveConfirmedManualBlocks containsObject:@[account,host]];
+}
 static NSUInteger QBLiveShopConfirmedStreak;
 static NSUInteger QBDramaProfileInFlight;
 static BOOL QBDramaConsentMatches(void) {
@@ -1551,6 +1574,7 @@ static __weak QBController *QBActiveSearchPlayback;
             [QBIncidentTrace removeAllObjects];QBEarlierIncidents=0;QBMissSequence=0;
             [QBPinnedMisses removeAllObjects];QBEarlierMisses=0;QBLastVisibleTrace=nil;
             [QBReportTrace removeAllObjects];[QBReportMarks removeAllObjects];
+            [QBReportContexts removeAllObjects];QBReportContextUntil=0;
             [QBLiveTrace removeAllObjects];QBLiveEarlierEvents=0;
             QBLivePreviousTraceEvent=nil;QBLiveTraceEpoch=CACurrentMediaTime();
         }]];
@@ -2223,6 +2247,11 @@ static __weak QBController *QBActiveSearchPlayback;
         if(QBDirectSelector(manager)!=sel){[self finish:automatic?nil:@"Native transport changed. No block was sent."];return;}
         NSString *manualFeedActor=!automatic&&!self.liveHostPlayback?[QBCurrentDramaAccount() copy]:nil;
         if(automatic){
+            if(liveAuto&&!self.feed.viewIfLoaded.window.isKeyWindow){
+                QBTraceAction(traceScope,@"Automatic LIVE block deferred: playback window does not have focus.",target);
+                [self finish:nil];
+                return;
+            }
             QBFollowState follow=QBFeedFollowState(QBAuthor(current));
             if(!self.liveHostPlayback&&follow!=QBNotFollowing){
                 QBTraceAction(traceScope,follow==QBFollowing?@"Protected: you follow this creator.":@"Protected: follow status unavailable.",target);
@@ -2242,7 +2271,7 @@ static __weak QBController *QBActiveSearchPlayback;
                 ([self verifiedDramaSurface]&&(!shop||!self.searchPlayback)&&
                  QBMayAutoBlockDrama(shop?QBShopConsentAccount:QBDramaConsentAccount,account,uid,postID,QBPostID(current),
                     shop?QBVerifiedShopSignal(current,self.feed.viewIfLoaded):QBVerifiedDramaSignal(current,self.feed.viewIfLoaded)));
-            BOOL exhausted=liveAuto?[QBLiveShopAttemptedHosts containsObject:uid]:
+            BOOL exhausted=liveAuto?([QBLiveShopAttemptedHosts containsObject:uid]||QBLiveManualBlockKnown(liveActor,uid)):
                 (QBDramaAttemptedAccounts.count>=8||[QBDramaAttemptedAccounts containsObject:uid]);
             if(!approved||exhausted||
                UIApplication.sharedApplication.applicationState!=UIApplicationStateActive){
@@ -2293,6 +2322,11 @@ static __weak QBController *QBActiveSearchPlayback;
                     if(!QBConfirmedManualFeedBlocks)QBConfirmedManualFeedBlocks=[NSMutableOrderedSet orderedSet];
                     [QBConfirmedManualFeedBlocks addObject:@[manualFeedActor,target[@"user_id"]]];
                     if(QBConfirmedManualFeedBlocks.count>128)[QBConfirmedManualFeedBlocks removeObjectAtIndex:0];
+                }
+                if(!automatic&&liveActor.length&&[target[@"user_id"] length]){
+                    if(!QBLiveConfirmedManualBlocks)QBLiveConfirmedManualBlocks=[NSMutableOrderedSet orderedSet];
+                    [QBLiveConfirmedManualBlocks addObject:@[liveActor,target[@"user_id"]]];
+                    if(QBLiveConfirmedManualBlocks.count>128)[QBLiveConfirmedManualBlocks removeObjectAtIndex:0];
                 }
                 // Never advance a different post that appeared during the request.
                 id visible=self.liveHostPlayback?nil:QBCurrentPost(self.feed,self.searchPlayback);
@@ -2763,6 +2797,10 @@ static void QBRefreshLiveHost(UIViewController *vc) {
             if(!QBLiveShoppingConsentMatches()){
                 QBSetLiveCheck(shopDetected?@"Shop LIVE detected; automatic blocks are paused. No block sent.":
                     @"LIVE checked; no Shop signal yet. Automatic blocks are paused.");
+                return;
+            }
+            if(QBLiveManualBlockKnown(account,first[@"target"][@"user_id"])){
+                QBSetLiveCheck(@"Manual LIVE block already confirmed for this host.");
                 return;
             }
             if([QBLiveShopAttemptedHosts containsObject:first[@"target"][@"user_id"]]){
