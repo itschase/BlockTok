@@ -27,6 +27,7 @@ FUNCTIONS = (
     + between("static NSString *const QBLiveShoppingPreferenceKey", "static BOOL QBLiveShoppingPaused(")
     + between("static NSString *const QBUnifiedShopPreferenceKey", "static BOOL QBLiveShoppingConfigured(")
     + between("static BOOL QBExplicitStatus(", "static BOOL QBSubmitBlock(")
+    + between("static NSString *QBDecimalID(", "static void QBSetLiveCheck(")
 )
 
 CASES = r"""
@@ -170,6 +171,11 @@ int main(void) {
         check(!QBExplicitStatus(@{@"status_code":@"0oops"}, &status), "partial parse is not success");
         check(!QBExplicitStatus(@{}, &status), "empty reply cannot be success");
         check(!QBExplicitStatus(@[], &status), "wrong reply shape cannot be success");
+        check([QBDecimalID(@"7317866398574330923") isEqual:@"7317866398574330923"], "diagnostics keep numeric public IDs");
+        check(!QBDecimalID(@"7317?token=x"), "diagnostics discard nonnumeric ID fields");
+        check(!QBDecimalID(@"1234567890123456789012345"), "diagnostics discard oversized IDs");
+        check(!QBDecimalID(@"１２３"), "diagnostics discard non-ASCII digits");
+        check(!QBDecimalID((id)@123), "diagnostics discard unexpected object types");
         printf("%u BlockTok decision checks passed (no iPhone or network).\n", checks);
     }
 }

@@ -19,6 +19,11 @@ static BOOL QBConfirmBlock(void) {
     id value=[NSUserDefaults.standardUserDefaults objectForKey:QBConfirmBlockKey];
     return ![value isKindOfClass:NSNumber.class]||CFGetTypeID((__bridge CFTypeRef)value)!=CFBooleanGetTypeID()||[value boolValue];
 }
+static NSString *const QBDeepDiagnosticsKey = @"com.itschase.blocktok.deep-diagnostics.v1";
+static BOOL QBDeepDiagnostics(void) {
+    return [NSUserDefaults.standardUserDefaults boolForKey:QBDeepDiagnosticsKey];
+}
+static const CGFloat QBDiagnosticButtonSize=44;
 static const NSTimeInterval QBDragHoldDelay = 0.30;
 static const NSTimeInterval QBSettingsHoldDuration = 5.0;
 static const CGFloat QBButtonSize = 36.0; // Keep touch and drag geometry unchanged.
@@ -450,6 +455,25 @@ static void QBTraceAction(NSString *scope, NSString *event, NSDictionary *target
     NSString *name=target[@"handle"];
     NSString *publicHandle=[name isKindOfClass:NSString.class]&&name.length?QBHandle(@{@"uniqueID":name}):nil;
     QBTraceEvent(scope,event,publicHandle);
+}
+// Pinned copies of marked misses and interruption transitions survive routine trace churn.
+static NSMutableArray<NSString *> *QBIncidentTrace;
+static NSUInteger QBEarlierIncidents;
+static void QBIncident(NSString *scope, NSString *event, NSString *context) {
+    if(!QBDeepDiagnostics()||!NSThread.isMainThread)return;
+    QBTraceEvent(scope,event,context);
+    if(!QBIncidentTrace)QBIncidentTrace=[NSMutableArray array];
+    [QBIncidentTrace addObject:[NSString stringWithFormat:@"+%.1fs [%@] %@%@",
+        CACurrentMediaTime()-QBLiveTraceEpoch,scope,context.length?[context stringByAppendingString:@" "]:@"",event]];
+    if(QBIncidentTrace.count>32){[QBIncidentTrace removeObjectAtIndex:0];QBEarlierIncidents++;}
+}
+static NSString *QBDiagClass(id object) {return object?NSStringFromClass([object class]):@"none";}
+static NSUInteger QBMissSequence,QBBlockTraceSequence;
+static char QBOwnedPresentationKey;
+static void QBUpdateInterruptionMonitor(void);
+static NSString *QBDecimalID(NSString *value) {
+    if(![value isKindOfClass:NSString.class]||!value.length||value.length>24)return nil;
+    return [value rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:@"0123456789"] invertedSet]].location==NSNotFound?value:nil;
 }
 static void QBSetLiveCheck(NSString *status) {
     QBLiveLastCheck=status;
@@ -1223,6 +1247,11 @@ static __weak QBController *QBActiveSearchPlayback;
 @property(nonatomic,copy) NSString *confirmedHandle;
 @property(nonatomic,strong) QBOverlayPosition *blockPosition;
 @property(nonatomic,strong) QBOverlayPosition *feedbackPosition;
+@property(nonatomic,strong) UIButton *diagnosticButton;
+@property(nonatomic,strong) NSLayoutConstraint *diagnosticTop;
+@property(nonatomic,strong) NSLayoutConstraint *diagnosticTrailing;
+- (void)updateDiagnosticButton;
+- (void)tap:(UIButton *)sender;
 @property(nonatomic,strong) QBOverlayPosition *draggedPosition;
 - (void)updatePlacement;
 - (void)tapFeedback:(UIButton *)sender;
@@ -1269,6 +1298,7 @@ static __weak QBController *QBActiveSearchPlayback;
     UIAlertController *a=[UIAlertController alertControllerWithTitle:@"BlockTok" message:message preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"Copy diagnostics" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){UIPasteboard.generalPasteboard.string=QBDiagnostics(self.feed);}]];
     [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+    objc_setAssociatedObject(a,&QBOwnedPresentationKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [p presentViewController:a animated:YES completion:nil];
 }
 - (void)finish:(NSString *)message{
@@ -1386,6 +1416,7 @@ static __weak QBController *QBActiveSearchPlayback;
                             }
                         }]];
                         [confirmDrama addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+                        objc_setAssociatedObject(confirmDrama,&QBOwnedPresentationKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                         [confirmPresenter presentViewController:confirmDrama animated:YES completion:nil];
                     });
                 }]];
@@ -1417,6 +1448,7 @@ static __weak QBController *QBActiveSearchPlayback;
                         [self considerShop];
                     }]];
                     [confirmShop addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+                    objc_setAssociatedObject(confirmShop,&QBOwnedPresentationKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                     [activePresenter presentViewController:confirmShop animated:YES completion:nil];
                 });
             }]];
@@ -1449,8 +1481,25 @@ static __weak QBController *QBActiveSearchPlayback;
                     }]];
                 }
                 [liveSettings addAction:[UIAlertAction actionWithTitle:@"Done" style:UIAlertActionStyleCancel handler:nil]];
+                objc_setAssociatedObject(liveSettings,&QBOwnedPresentationKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                 [p presentViewController:liveSettings animated:YES completion:nil];
             });
+        }]];
+    }
+    [dialog addAction:[UIAlertAction actionWithTitle:QBDeepDiagnostics()?@"Turn off Deep diagnostics":@"Turn on Deep diagnostics"
+        style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
+            BOOL enable=!QBDeepDiagnostics();
+            [NSUserDefaults.standardUserDefaults setBool:enable forKey:QBDeepDiagnosticsKey];
+            QBUpdateInterruptionMonitor();
+            QBTraceEvent(@"Diagnostics",enable?@"Deep diagnostics enabled.":@"Deep diagnostics disabled.",nil);
+            [QBActiveFeed updateDiagnosticButton];
+            [QBActiveSearchPlayback updateDiagnosticButton];
+        }]];
+    if(QBIncidentTrace.count){
+        [dialog addAction:[UIAlertAction actionWithTitle:@"Clear session diagnostics" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action){
+            [QBIncidentTrace removeAllObjects];QBEarlierIncidents=0;QBMissSequence=0;
+            [QBLiveTrace removeAllObjects];QBLiveEarlierEvents=0;
+            QBLivePreviousTraceEvent=nil;QBLiveTraceEpoch=CACurrentMediaTime();
         }]];
     }
     [dialog addAction:[UIAlertAction actionWithTitle:@"Copy diagnostics" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
@@ -1462,6 +1511,9 @@ static __weak QBController *QBActiveSearchPlayback;
             UIDevice.currentDevice.systemVersion,QBLiveDeviceModel(),QBConfirmBlock()?@"On":@"Off",
             !QBVerifiedDramaBuild()?@"Unsupported":([NSUserDefaults.standardUserDefaults boolForKey:QBDramaDisabledKey]?@"Off":(QBDramaConsentAccount.length?@"On":(QBDramaDefaultConsumed?@"Paused":@"On by default"))),
             !QBShopSupported()?@"Unsupported":(QBShopPaused?@"Paused":(QBShopConsentAccount.length?@"On":@"Off or not yet verified")),shopStatus,(unsigned long)QBLiveShopConfirmedStreak,QBLiveLastCheck,QBLastSearchDramaCheck,history];
+        report=[report stringByAppendingFormat:@"\n\nDeep diagnostics: %@ (can include post IDs and creator account IDs; no URLs or payloads)\nMarked misses and interruptions (%lu earlier omitted)\n%@",
+            QBDeepDiagnostics()?@"On":@"Off",(unsigned long)QBEarlierIncidents,
+            QBIncidentTrace.count?[QBIncidentTrace componentsJoinedByString:@"\n"]:@"None recorded."];
         [UIPasteboard.generalPasteboard setItems:@[@{@"public.utf8-plain-text":report}]
             options:@{UIPasteboardOptionLocalOnly:@YES}];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
@@ -1469,6 +1521,7 @@ static __weak QBController *QBActiveSearchPlayback;
         });
     }]];
     [dialog addAction:[UIAlertAction actionWithTitle:@"Done" style:UIAlertActionStyleCancel handler:nil]];
+    objc_setAssociatedObject(dialog,&QBOwnedPresentationKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [presenter presentViewController:dialog animated:YES completion:nil];
     return YES;
 }
@@ -1542,6 +1595,54 @@ static __weak QBController *QBActiveSearchPlayback;
     self.draggedPosition=nil;
     [self updatePlacement];
 }
+- (void)updateDiagnosticButton {
+    UIView *root=self.feed.viewIfLoaded;
+    if(self.liveHostPlayback||!root||!self.blockPosition)return;
+    if(!QBDeepDiagnostics()||(!self.searchPlayback&&!QBVerifiedForYou(self.feed))){
+        self.diagnosticButton.hidden=YES;return;
+    }
+    if(!self.diagnosticButton){
+        UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];
+        b.translatesAutoresizingMaskIntoConstraints=NO;
+        b.accessibilityLabel=@"BlockTok: Log miss and block";
+        b.accessibilityHint=@"Records the current post before using the normal manual block.";
+        b.accessibilityIdentifier=@"BlockTok.diagnostics.block";
+        b.tintColor=UIColor.whiteColor;
+        b.backgroundColor=[UIColor colorWithRed:0.58 green:0.22 blue:0.025 alpha:0.96];
+        b.layer.cornerRadius=QBDiagnosticButtonSize/2;
+        b.layer.borderWidth=1.0;
+        b.layer.borderColor=[UIColor colorWithRed:1 green:0.75 blue:0.40 alpha:0.85].CGColor;
+        [b setImage:[UIImage systemImageNamed:@"flag.fill"] forState:UIControlStateNormal];
+        [b addTarget:self action:@selector(markMissAndBlock:) forControlEvents:UIControlEventTouchUpInside];
+        [root addSubview:b];self.diagnosticButton=b;
+        self.diagnosticTop=[b.topAnchor constraintEqualToAnchor:root.safeAreaLayoutGuide.topAnchor];
+        self.diagnosticTrailing=[b.trailingAnchor constraintEqualToAnchor:root.safeAreaLayoutGuide.trailingAnchor];
+        [NSLayoutConstraint activateConstraints:@[self.diagnosticTop,self.diagnosticTrailing,
+            [b.widthAnchor constraintEqualToConstant:QBDiagnosticButtonSize],[b.heightAnchor constraintEqualToConstant:QBDiagnosticButtonSize]]];
+    }
+    CGRect safe=root.safeAreaLayoutGuide.layoutFrame;
+    CGFloat size=QBDiagnosticButtonSize;
+    // Keep the testing control close to the normal stack without covering moved buttons.
+    if(self.button.hidden||CGRectGetWidth(safe)<size+16||CGRectGetHeight(safe)<size+16){self.diagnosticButton.hidden=YES;return;}
+    CGFloat x=CGRectGetMaxX(safe)-size-12;
+    CGFloat first=fmin(CGRectGetMaxY(safe)-size-8,CGRectGetMinY(safe)+200);
+    CGRect block=CGRectMake(CGRectGetMaxX(safe)+self.blockPosition.trailing.constant-QBButtonSize,
+        CGRectGetMinY(safe)+self.blockPosition.top.constant,QBButtonSize,QBButtonSize);
+    CGRect feedback=self.feedbackPosition?CGRectMake(CGRectGetMaxX(safe)+self.feedbackPosition.trailing.constant-QBButtonSize,
+        CGRectGetMinY(safe)+self.feedbackPosition.top.constant,QBButtonSize,QBButtonSize):CGRectNull;
+    for(CGFloat y=first;y>=CGRectGetMinY(safe)+8;y-=size+5){
+        CGRect frame=CGRectMake(x,y,size,size);
+        if(CGRectIntersectsRect(frame,CGRectInset(block,-3,-3))||
+           (!CGRectIsNull(feedback)&&CGRectIntersectsRect(frame,CGRectInset(feedback,-3,-3))))continue;
+        self.diagnosticTop.constant=y-CGRectGetMinY(safe);
+        self.diagnosticTrailing.constant=x+size-CGRectGetMaxX(safe);
+        self.diagnosticButton.hidden=NO;
+        self.diagnosticButton.enabled=self.button.enabled&&!self.busy&&!self.feedbackActive&&!self.dragging;
+        if(root.subviews.lastObject!=self.diagnosticButton)[root bringSubviewToFront:self.diagnosticButton];
+        return;
+    }
+    self.diagnosticButton.hidden=YES;
+}
 - (void)updatePlacement{
     UIView *root=self.feed.viewIfLoaded;
     if(!root||!self.blockPosition||self.dragging)return;
@@ -1560,6 +1661,7 @@ static __weak QBController *QBActiveSearchPlayback;
     if(feedback&&block.saved)feedbackDefault=QBDefaultBelowSavedButton(blockOrigin,QBButtonSize+4,movement);
     [self applyOrigin:blockOrigin forPosition:block inView:root];
     if(feedback)[self applyOrigin:feedback.saved?QBOriginForFraction(feedback.fraction,movement):feedbackDefault forPosition:feedback inView:root];
+    [self updateDiagnosticButton];
 }
 - (void)requestConfirmation:(NSString *)handle completion:(void(^)(void))completion{
     UIViewController *p=QBPresenter(self.window);
@@ -1577,6 +1679,7 @@ static __weak QBController *QBActiveSearchPlayback;
     [a addAction:[UIAlertAction actionWithTitle:@"Block" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action){
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{if(self.busy&&self.generation==generation)completion();});
     }]];
+    objc_setAssociatedObject(a,&QBOwnedPresentationKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [p presentViewController:a animated:YES completion:nil];
 }
 
@@ -1696,6 +1799,62 @@ static __weak QBController *QBActiveSearchPlayback;
     });
 }
 
+- (void)markMissAndBlock:(__unused UIButton *)sender {
+    if(!QBDeepDiagnostics()||self.diagnosticButton.hidden||self.liveHostPlayback||self.busy||self.dragging||
+       self.feedbackActive||![self verifiedDramaSurface]||
+       UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
+    UIView *root=self.feed.viewIfLoaded;
+    UIWindow *window=root.window;
+    UIViewController *presenter=QBPresenter(window);
+    if(!window||!presenter.isViewLoaded||![root isDescendantOfView:presenter.view]||
+       [presenter isKindOfClass:UIAlertController.class])return;
+
+    // Capture before the ordinary manual block path can advance or mutate the visible post.
+    id post=QBCurrentPost(self.feed,self.searchPlayback), author=QBAuthor(post);
+    NSString *postID=QBPostID(post);
+    NSDictionary *target=QBDirectTarget(author);
+    QBFollowState follow=QBFeedFollowState(author);
+    NSDictionary *binding=postID.length?QBShopPostBindings[postID]:nil;
+    BOOL drama=QBVerifiedDramaSignal(post,root);
+    BOOL shop=!self.searchPlayback&&QBVerifiedShopSignal(post,root);
+    NSString *eligibility=QBCommercePostEligibilityReason(post)?:@"eligible";
+    NSMutableArray *visible=[NSMutableArray arrayWithObject:root];
+    NSMutableOrderedSet<NSString *> *classes=[NSMutableOrderedSet orderedSet];
+    NSMutableOrderedSet<NSString *> *renderers=[NSMutableOrderedSet orderedSet];
+    CGRect bounds=window.bounds;
+    for(NSUInteger i=0;i<visible.count;i++){
+        UIView *view=visible[i];
+        if(view.hidden||view.alpha<0.02||!view.window||
+           !CGRectIntersectsRect([view convertRect:view.bounds toView:window],bounds))continue;
+        NSString *name=QBDiagClass(view);
+        if(classes.count<28)[classes addObject:name];
+        if(renderers.count<20&&([name containsString:@"Commerce"]||[name containsString:@"Shop"]||
+           [name containsString:@"Product"]||[name containsString:@"Anchor"]||[name containsString:@"Drama"]||
+           [name containsString:@"Series"]||[name containsString:@"Banner"]))
+            [renderers addObject:name];
+        for(UIView *child in [view.subviews reverseObjectEnumerator]){
+            if(visible.count>=384)break;
+            [visible addObject:child];
+        }
+    }
+    NSString *uid=QBDecimalID(target[@"user_id"]);
+    NSString *account=QBCurrentDramaAccount();
+    QBIncident(@"Marked miss",[NSString stringWithFormat:
+        @"#%lu %@ | post=%@ creator=%@ id=%@ | postClass=%@ authorClass=%@ | follow=%@ | drama=%@ shop=%@ commerce=%@ | renderer=%d presented=%d products=%lu exposure=%d | dramaOn=%d shopOn=%d pending=%d/%d attempted=%d batch=%lu | visible renderer classes: %@ | other visible classes: %@",
+        (unsigned long)++QBMissSequence,self.searchPlayback?@"Search":@"For You",
+        QBDecimalID(postID)?:@"unverified",target[@"handle"]?:@"unverified",uid?:@"unverified",
+        QBDiagClass(post),QBDiagClass(author),follow==QBFollowing?@"following":(follow==QBNotFollowing?@"not following":@"unknown"),
+        drama?@"matched":@"not matched",self.searchPlayback?@"not checked":(shop?@"matched":@"not matched"),eligibility,
+        [binding[@"renderer"] boolValue],[binding[@"presented"] boolValue],(unsigned long)[binding[@"products"] count],
+        QBShopNativeFlag(post,@"didTrackExposeProductAnchorShow",YES),
+        ![NSUserDefaults.standardUserDefaults boolForKey:QBDramaDisabledKey],
+        QBFeedShoppingConfigured(account),self.dramaCheckQueued,self.shopCheckQueued,
+        uid.length&&[QBDramaAttemptedAccounts containsObject:uid],(unsigned long)QBDramaAttemptedAccounts.count,
+        renderers.count?[renderers.array componentsJoinedByString:@", "]:@"none matched",
+        [classes.array componentsJoinedByString:@", "]],nil);
+    if(!target||!postID.length){[self feedbackNotice:@"Miss recorded. No verified account to block."];return;}
+    [self blockTarget:target postID:postID sender:self.button automatic:NO];
+}
 - (void)tap:(UIButton *)sender{
     if(self.busy||self.feedbackActive||self.dragging||(self.searchPlayback&&![self stableSearchPlayback]))return;
     self.window=self.feed.view.window;
@@ -2001,10 +2160,23 @@ static __weak QBController *QBActiveSearchPlayback;
         [sender setImage:[UIImage systemImageNamed:@"hourglass"] forState:UIControlStateNormal];
         sender.accessibilityLabel=@"BlockTok: Blocking account";
         QBTraceAction(traceScope,@"Sending native block request.",target);
+        BOOL deep=QBDeepDiagnostics();
+        NSUInteger traceID=deep?++QBBlockTraceSequence:0;
+        CFTimeInterval sentAt=CACurrentMediaTime();
+        NSString *publicHandle=QBHandle(@{@"uniqueID":target[@"handle"]?:@""});
+        if(deep)QBTraceEvent(@"Block timing",[NSString stringWithFormat:@"#%lu sent on %@",(unsigned long)traceID,traceScope],publicHandle);
         BOOL started=QBSubmitBlock(manager,sel,target,^(NSError *error,id response){
             NSInteger status=0;BOOL known=QBExplicitStatus(response,&status);
             BOOL success=!error&&known&&status==0;
             dispatch_async(dispatch_get_main_queue(),^{
+                if(deep&&QBDeepDiagnostics()){
+                    NSString *result=error?([error.domain isEqualToString:NSURLErrorDomain]?
+                        [NSString stringWithFormat:@"network error %ld",(long)error.code]:@"native error"):
+                        (known?[NSString stringWithFormat:@"status %ld",(long)status]:@"no explicit status");
+                    QBTraceEvent(@"Block timing",[NSString stringWithFormat:@"#%lu callback after %.0f ms (%@); appState=%ld acceptedByController=%d",
+                        (unsigned long)traceID,(CACurrentMediaTime()-sentAt)*1000,result,
+                        (long)UIApplication.sharedApplication.applicationState,self.busy&&self.generation==generation],publicHandle);
+                }
                 if(!self.busy||self.generation!=generation)return;
                 QBTraceAction(traceScope,success?@"TikTok confirmed the block.":(known&&status!=0?@"TikTok declined the block.":@"TikTok block response was not confirmed."),target);
                 if(!success){
@@ -2067,6 +2239,8 @@ static __weak QBController *QBActiveSearchPlayback;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,20*NSEC_PER_SEC),dispatch_get_main_queue(),^{
             if(!self.busy||self.generation!=generation)return;
             QBTraceAction(traceScope,@"Timed out waiting for block confirmation.",target);
+            if(deep&&QBDeepDiagnostics())QBIncident(@"Block timing",[NSString stringWithFormat:@"#%lu timed out; appState=%ld",
+                (unsigned long)traceID,(long)UIApplication.sharedApplication.applicationState],publicHandle);
             if(automatic){[self finish:nil];pauseAutomatic(@"Check Blocked accounts before retrying.");}
             else [self finish:@"Block request timed out. Check Blocked accounts before retrying."];
         });
@@ -2228,6 +2402,7 @@ static void QBRefreshSearchOverlay(UIViewController *vc){
              (!scroll||![existing stableSearchPlayback]));
         existing.button.hidden=!(eligible||transitioning);
         existing.button.enabled=eligible&&!existing.busy;
+        [existing updateDiagnosticButton];
         if(eligible){
             QBActiveSearchPlayback=existing;
             [existing updatePlacement];
@@ -2744,7 +2919,78 @@ static void QBObserveNativeFeedback(void){
     class_replaceMethod(object_getClass(manager),sel,hook,types);
     QBFeedbackSignalInstalled=YES;
 }
+static NSString *QBInterruptionSnapshot(void) {
+    QBController *control=nil;
+    for(id candidate in @[(id)QBActiveLiveHost?:NSNull.null,(id)QBActiveSearchPlayback?:NSNull.null,(id)QBActiveFeed?:NSNull.null]){
+        if(candidate==NSNull.null)continue;
+        QBController *item=candidate;
+        UIView *root=item.feed.viewIfLoaded;
+        if(root.window&&QBCenter(root,root.window)){control=item;break;}
+    }
+    if(!control)return @"No visible playback surface.";
+    UIView *root=control.feed.viewIfLoaded;
+    UIWindow *window=root.window;
+    UIViewController *presenter=QBPresenter(window);
+    NSString *cover=@"none";
+    if(presenter.viewIfLoaded&&![root isDescendantOfView:presenter.view])
+        cover=QBDiagClass(presenter);
+    NSString *center=@"unavailable";
+    double alpha=0;
+    // Observe the hit target without delivering a touch. Do not dismiss or hide anything.
+    if(UIApplication.sharedApplication.applicationState==UIApplicationStateActive&&window){
+        CGPoint point=CGPointMake(CGRectGetMidX(window.bounds),CGRectGetMidY(window.bounds));
+        UIView *hit=[window hitTest:point withEvent:nil];
+        NSMutableArray *layers=[NSMutableArray array];
+        for(UIView *v=hit;v&&v!=window&&layers.count<6;v=v.superview)
+            [layers addObject:QBDiagClass(v)];
+        center=layers.count?[layers componentsJoinedByString:@">"]:QBDiagClass(hit);
+        alpha=hit?hit.alpha:0;
+    }
+    UIWindow *keyWindow=nil;
+    for(UIWindow *candidate in window.windowScene.windows)if(candidate.isKeyWindow){keyWindow=candidate;break;}
+    return [NSString stringWithFormat:@"%@ controller=%@ presenter=%@ blockTokDialog=%d cover=%@ center=%@ alpha=%.2f keyWindow=%@ sameWindow=%d | Block hidden=%d busy=%d probes queued=%d/%d | %@",
+        control.liveHostPlayback?@"LIVE":(control.searchPlayback?@"Search":@"For You"),
+        QBDiagClass(control.feed),QBDiagClass(presenter),[objc_getAssociatedObject(presenter,&QBOwnedPresentationKey) boolValue],cover,center,alpha,
+        QBDiagClass(keyWindow),keyWindow==window,control.button.hidden,control.busy,control.dramaCheckQueued,control.shopCheckQueued,
+        control.liveHostPlayback?(QBLiveTraceContext?:@"room unverified"):@"feed"];
+}
+static void QBObserveInterruptions(void) {
+    NSNotificationCenter *center=NSNotificationCenter.defaultCenter;
+    NSArray *names=@[UIApplicationWillResignActiveNotification,UIApplicationDidEnterBackgroundNotification,
+        UIApplicationWillEnterForegroundNotification,UIApplicationDidBecomeActiveNotification,
+        UIWindowDidBecomeKeyNotification,UIWindowDidResignKeyNotification];
+    NSArray *labels=@[@"Will resign active",@"Entered background; destination not known",@"Will enter foreground",
+        @"Became active",@"Window became key",@"Window resigned key"];
+    for(NSUInteger i=0;i<names.count;i++){
+        NSString *label=labels[i];
+        [center addObserverForName:names[i] object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note){
+            if(QBDeepDiagnostics())QBIncident(@"Interruption",
+                [NSString stringWithFormat:@"%@ | %@",label,QBInterruptionSnapshot()],nil);
+        }];
+    }
+    QBUpdateInterruptionMonitor();
+}
+static NSTimer *QBInterruptionTimer;
+static NSString *QBPreviousInterruptionSnapshot;
+static void QBUpdateInterruptionMonitor(void) {
+    [QBInterruptionTimer invalidate];QBInterruptionTimer=nil;
+    QBPreviousInterruptionSnapshot=nil;
+    if(!QBDeepDiagnostics())return;
+    QBInterruptionTimer=[NSTimer timerWithTimeInterval:0.5 repeats:YES block:^(__unused NSTimer *tick){
+        if(UIApplication.sharedApplication.applicationState!=UIApplicationStateActive){
+            QBPreviousInterruptionSnapshot=nil;return;
+        }
+        UIView *live=QBActiveLiveHost.feed.viewIfLoaded;
+        if(!live.window||!QBCenter(live,live.window)){QBPreviousInterruptionSnapshot=nil;return;}
+        NSString *snapshot=QBInterruptionSnapshot();
+        if([snapshot isEqual:QBPreviousInterruptionSnapshot])return;
+        QBPreviousInterruptionSnapshot=snapshot;
+        QBTraceEvent(@"LIVE UI",snapshot,nil);
+    }];
+    [NSRunLoop.mainRunLoop addTimer:QBInterruptionTimer forMode:NSDefaultRunLoopMode];
+}
 static void QBHook(void){
+    QBObserveInterruptions();
     QBFeedbackOwners=[NSMapTable weakToStrongObjectsMapTable];
     QBHookFeedbackOwner(@"TTKFeedInteractionLongPressPanelManager",QBFeedbackOwners);
     QBObserveNativeFeedback();

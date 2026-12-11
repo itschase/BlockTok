@@ -76,3 +76,12 @@ After a missed Shop LIVE, leave the stream without opening another, then hold th
 Open an issue with: build commit, TikTok version, iOS version, iPhone model, content type, exact symptom, whether the intended account appeared in the blocked list, and reproducible steps. Redact usernames and personal content in screenshots.
 
 No device test is recorded as passing until someone actually completes it.
+
+
+## 1.2.1 preview: Deep diagnostics
+
+1. With Deep diagnostics off, confirm there is no orange button and normal controls still work. Hold the gray × to open BlockTok settings and turn Deep diagnostics on.
+2. On a missed Shop or Short Drama post, tap the orange flag **before** opening the product card or swiping. Confirm the setting for manual block confirmation still applies. **Copy diagnostics** should include a numbered mark before the manual block appears. Repeat in opened Search playback, not its grid.
+3. Scroll rapidly, then tap only after the next item settles. Confirm BlockTok does not block a different author than the one in the marked snapshot. Check that followed creators remain protected from automatic blocks.
+4. In LIVE, let an interruption occur naturally. Note what you saw, return to For You, and copy diagnostics. Check for the block callback, app activity, presenter or window changes, and whether LIVE checks continued. The preview does not suppress dialogs or redirect links.
+5. Disable Deep diagnostics and confirm the orange control disappears. **Clear session diagnostics** removes both the recent timeline and the retained marked misses. No report leaves the device unless you share it.
