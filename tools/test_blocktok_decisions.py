@@ -243,7 +243,7 @@ int main(void) {
             [handoffEvents[3][2] isEqual:@"visible"]&&[handoffEvents[3][3] isEqual:@7],
             "the same handoff operation survives lifecycle and cover transitions");
         check([QBReportDetails(@"feedback",@"LIVE | Menu candidate only | UI class: IESLiveMenu | Native selector: dislikeAction: | UI class: https://example.invalid/")
-            isEqual:@[@"LIVE",@"UI class: IESLiveMenu",@"Native selector: dislikeAction:"]],
+            isEqual:@[@"LIVE",@"dislikeAction",@"UI class: IESLiveMenu",@"Native selector: dislikeAction:"]],
             "runtime names survive without accepting a URL disguised as a class");
         check(!QBRedactedReport(@[],@[],@"1.2.1",@"48.1.0",@"27.2.1"),"empty report cannot be submitted");
         check(!QBRedactedReport(@[],@[],@"1.2.1",@"48.1.0 token=private",@"27.2.1"),"text in a version is rejected");
