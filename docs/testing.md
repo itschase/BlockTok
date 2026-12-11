@@ -69,7 +69,9 @@ The macOS build runs the same identity and reply checks used by the tweak agains
 
 ## Report
 
-After a missed Shop LIVE, leave the stream without opening another, then hold the gray × on For You and select **Copy LIVE diagnostics**. The copy includes public host handles, per-launch room labels, device model, versions, pager outcomes, pause state, and chain count. It does not export raw IDs, unique device identifiers, verification links, or network data.
+The session copy includes successful and skipped manual blocks, For You feedback, Shop and Drama detection, search paging, and LIVE outcomes. Try each once, then compare the different feature labels in a single copy.
+
+After a missed Shop LIVE, leave the stream without opening another, then hold the gray × on For You and select **Copy diagnostics**. The copy includes public host handles, per-launch room labels, device model, versions, pager outcomes, pause state, and chain count. It does not export raw IDs, unique device identifiers, verification links, or network data.
 
 Open an issue with: build commit, TikTok version, iOS version, iPhone model, content type, exact symptom, whether the intended account appeared in the blocked list, and reproducible steps. Redact usernames and personal content in screenshots.
 
