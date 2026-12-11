@@ -689,6 +689,9 @@ static void QBSaveLivePause(NSUserDefaults *defaults, NSString *account, BOOL pa
     if(paused)saved[account]=@YES;else [saved removeObjectForKey:account];
     [defaults setObject:saved forKey:QBLiveShoppingPausedKey];
 }
+static double QBLiveProbeWindow(NSUInteger confirmedStreak) {
+    return confirmedStreak>=4?16.0:10.0;
+}
 static BOOL QBLiveShoppingPaused(NSString *account) {
     return QBLivePauseSaved(NSUserDefaults.standardUserDefaults,account);
 }
@@ -709,7 +712,7 @@ static NSMutableSet<NSString *> *QBDramaAttemptedAccounts;
 static CFTimeInterval QBLastDramaAttempt;
 static CFTimeInterval QBLastLiveShopAttempt;
 static NSMutableSet<NSString *> *QBLiveShopAttemptedHosts;
-static NSUInteger QBLiveShopAttemptsSinceGesture;
+static NSUInteger QBLiveShopConfirmedStreak;
 static NSUInteger QBDramaProfileInFlight;
 static BOOL QBDramaConsentMatches(void) {
     if(!QBDramaConsentAccount.length){
@@ -958,6 +961,9 @@ static __weak QBController *QBActiveSearchPlayback;
 @property(nonatomic,copy) NSString *lastDramaNoticePost;
 - (void)searchScrollChanged:(UIPanGestureRecognizer *)pan;
 @property(nonatomic,weak) UIPanGestureRecognizer *livePagePan;
+@property(nonatomic,copy) NSString *liveProbeRoom;
+@property(nonatomic) CFTimeInterval liveProbeUntil;
+@property(nonatomic) BOOL liveProbeEnded;
 - (void)livePageSwiped:(UIPanGestureRecognizer *)pan;
 - (BOOL)stableSearchPlayback;
 - (BOOL)verifiedDramaSurface;
@@ -1169,11 +1175,11 @@ static __weak QBController *QBActiveSearchPlayback;
         NSString *shopStatus=QBLiveShoppingConfigured(QBCurrentDramaAccount())?(QBLiveShoppingConsentMatches()?@"On":@"On (paused)"):@"Off";
         NSString *history=QBLiveTrace.count?[QBLiveTrace componentsJoinedByString:@"\n"]:@"No session events captured.";
         if(QBLiveEarlierEvents)history=[NSString stringWithFormat:@"Earlier events omitted: %lu\n%@",(unsigned long)QBLiveEarlierEvents,history];
-        NSString *report=[NSString stringWithFormat:@"BlockTok %s session diagnostics\nTikTok %@ | iOS %@ | Device %@\nBlock confirmation: %@ | Short Drama: %@ | For You Shop: %@\nLIVE Shop: %@ | Chain: %lu/8\nPublic handles may appear; room numbers are local labels.\nLast LIVE check: %@\nLast search drama check: %@\n%@",
+        NSString *report=[NSString stringWithFormat:@"BlockTok %s session diagnostics\nTikTok %@ | iOS %@ | Device %@\nBlock confirmation: %@ | Short Drama: %@ | For You Shop: %@\nLIVE Shop: %@ | Consecutive confirmed blocks: %lu\nPublic handles may appear; room numbers are local labels.\nLast LIVE check: %@\nLast search drama check: %@\n%@",
             BLOCKTOK_VERSION,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"?",
             UIDevice.currentDevice.systemVersion,QBLiveDeviceModel(),QBConfirmBlock()?@"On":@"Off",
             !QBVerifiedDramaBuild()?@"Unsupported":([NSUserDefaults.standardUserDefaults boolForKey:QBDramaDisabledKey]?@"Off":(QBDramaConsentAccount.length?@"On":(QBDramaDefaultConsumed?@"Paused":@"On by default"))),
-            !QBShopSupported()?@"Unsupported":(QBShopPaused?@"Paused":(QBShopConsentAccount.length?@"On":@"Off or not yet verified")),shopStatus,(unsigned long)QBLiveShopAttemptsSinceGesture,QBLiveLastCheck,QBLastSearchDramaCheck,history];
+            !QBShopSupported()?@"Unsupported":(QBShopPaused?@"Paused":(QBShopConsentAccount.length?@"On":@"Off or not yet verified")),shopStatus,(unsigned long)QBLiveShopConfirmedStreak,QBLiveLastCheck,QBLastSearchDramaCheck,history];
         [UIPasteboard.generalPasteboard setItems:@[@{@"public.utf8-plain-text":report}]
             options:@{UIPasteboardOptionLocalOnly:@YES}];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
@@ -1430,8 +1436,8 @@ static __weak QBController *QBActiveSearchPlayback;
     if(fabs(distance.y)<24||fabs(distance.y)<=fabs(distance.x))return;
     // Reopen the app's own consecutive-attempt budget only. A platform
     // challenge or uncertain block still keeps the account-level pause.
-    QBLiveShopAttemptsSinceGesture=0;
-    QBTraceLive(@"Manual page swipe reset the chain.");
+    QBLiveShopConfirmedStreak=0;
+    QBTraceLive(@"Manual page swipe; checking the next visible LIVE.");
     self.nextDramaProbeAt=0;
     QBRecheckSettledLive(self.feed);
 }
@@ -1692,7 +1698,7 @@ static __weak QBController *QBActiveSearchPlayback;
                 ([self verifiedDramaSurface]&&(!shop||!self.searchPlayback)&&
                  QBMayAutoBlockDrama(shop?QBShopConsentAccount:QBDramaConsentAccount,account,uid,postID,QBPostID(current),
                     shop?QBVerifiedShopSignal(current,self.feed.viewIfLoaded):QBVerifiedDramaSignal(current,self.feed.viewIfLoaded)));
-            BOOL exhausted=liveAuto?(QBLiveShopAttemptsSinceGesture>=8||[QBLiveShopAttemptedHosts containsObject:uid]):
+            BOOL exhausted=liveAuto?[QBLiveShopAttemptedHosts containsObject:uid]:
                 (QBDramaAttemptedAccounts.count>=8||[QBDramaAttemptedAccounts containsObject:uid]);
             if(!approved||exhausted||
                UIApplication.sharedApplication.applicationState!=UIApplicationStateActive){
@@ -1701,7 +1707,6 @@ static __weak QBController *QBActiveSearchPlayback;
             if(liveAuto){
                 if(!QBLiveShopAttemptedHosts)QBLiveShopAttemptedHosts=[NSMutableSet set];
                 [QBLiveShopAttemptedHosts addObject:uid];
-                QBLiveShopAttemptsSinceGesture++;
                 QBSetLiveCheck(@"Verified Shop host; automatic block requested.");
                 QBLastLiveShopAttempt=CACurrentMediaTime();
             }else{
@@ -1743,7 +1748,10 @@ static __weak QBController *QBActiveSearchPlayback;
                         QBTraceLive(@"TikTok confirmed the earlier block; auto-block remains paused.");
                         return;
                     }
-                    if(liveAuto)QBSetLiveCheck(@"Shop block confirmed. Checking for the next LIVE.");
+                    if(liveAuto){
+                        if(QBLiveShopConfirmedStreak<NSUIntegerMax)QBLiveShopConfirmedStreak++;
+                        QBSetLiveCheck(@"Shop block confirmed. Checking for the next LIVE.");
+                    }
                     else QBTraceLive(@"Manual LIVE block confirmed.");
                     if([liveActor isEqual:QBCurrentDramaAccount()]&&QBLiveShoppingConsentMatches())
                         QBLiveCheckAfterBlock(self.feed,postID);
@@ -2124,6 +2132,26 @@ static void QBRefreshLiveHost(UIViewController *vc) {
             if(now<control.nextDramaProbeAt||control.dramaCheckQueued)return;
             control.nextDramaProbeAt=now+0.45;
             NSDictionary *first=QBCurrentLiveHost(vc);
+            if(!control.liveProbeUntil)control.liveProbeUntil=now+QBLiveProbeWindow(QBLiveShopConfirmedStreak);
+            NSString *room=first[@"room"];
+            if(room&&![control.liveProbeRoom isEqual:room]){
+                control.liveProbeRoom=room;
+                control.liveProbeEnded=NO;
+                double seconds=QBLiveProbeWindow(QBLiveShopConfirmedStreak);
+                control.liveProbeUntil=now+seconds;
+                QBTraceLiveRoom(first);
+                QBTraceLive(seconds>10?@"New host: extended Shop detection window.":@"New host: standard Shop detection window.");
+                QBRecheckSettledLive(vc);
+            }
+            if(now>=control.liveProbeUntil){
+                if(!control.liveProbeEnded){
+                    control.liveProbeEnded=YES;
+                    QBLiveShopConfirmedStreak=0;
+                    QBTraceLiveRoom(first);
+                    QBSetLiveCheck(@"Shop detection window finished. Checking restarts on the next LIVE.");
+                }
+                return;
+            }
             QBTraceLiveRoom(first);
             if(!first){QBSetLiveCheck(@"Waiting for a stable LIVE host.");return;}
             BOOL shopDetected=QBLiveShoppingEvidence(vc,first);
@@ -2132,11 +2160,6 @@ static void QBRefreshLiveHost(UIViewController *vc) {
             if(!QBLiveShoppingConsentMatches()){
                 QBSetLiveCheck(shopDetected?@"Shop LIVE detected; automatic blocks are paused. No block sent.":
                     @"LIVE checked; no Shop signal yet. Automatic blocks are paused.");
-                return;
-            }
-            if(QBLiveShopAttemptsSinceGesture>=8){
-                QBSetLiveCheck(shopDetected?@"Shop LIVE detected; eight-attempt pause. Swipe to continue.":
-                    @"No Shop signal for this room; eight-attempt pause. Swipe to continue.");
                 return;
             }
             if([QBLiveShopAttemptedHosts containsObject:first[@"target"][@"user_id"]]){
@@ -2162,7 +2185,7 @@ static void QBRefreshLiveHost(UIViewController *vc) {
             __weak QBController *weakControl=control;
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW,900*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
                 QBController *c=weakControl;c.dramaCheckQueued=NO;
-                if(c!=QBActiveLiveHost||!QBLiveShoppingConsentMatches()||
+                if(c!=QBActiveLiveHost||!QBLiveShoppingConsentMatches()||CACurrentMediaTime()>c.liveProbeUntil||
                    !QBLiveSnapshotMatches(first,QBCurrentLiveHost(c.feed)))return;
                 [c blockTarget:first[@"target"] postID:first[@"room"] sender:c.button automatic:YES];
             });
@@ -2178,7 +2201,11 @@ static void QBLiveCheckAfterBlock(UIViewController *vc, NSString *previousRoom) 
     __weak UIViewController *weakVC=vc;
     // Native paging may not deliver a room-change event. Use a bounded
     // follow-up independently of the ordinary room and shopping callbacks.
-    for(NSNumber *delay in @[@0.45,@0.95,@1.65,@2.5,@3.5,@5.0,@7.0,@9.0,@12.0]){
+    BOOL extended=QBLiveShopConfirmedStreak>=4;
+    NSArray *times=extended?@[@0.45,@0.95,@1.65,@2.5,@3.5,@5.0,@7.0,@9.0,@12.0,@15.0,@17.0]:
+                            @[@0.45,@0.95,@1.65,@2.5,@3.5,@5.0,@7.0,@9.0,@12.0];
+    double finalTime=[times.lastObject doubleValue];
+    for(NSNumber *delay in times){
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(delay.doubleValue*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
             UIViewController *current=weakVC;
             if(!current||objc_getAssociatedObject(current,&QBLiveAppearanceKey)!=appearance||
@@ -2187,11 +2214,11 @@ static void QBLiveCheckAfterBlock(UIViewController *vc, NSString *previousRoom) 
             NSDictionary *room=QBCurrentLiveHost(current);
             QBTraceLiveRoom(room);
             if([previousRoom isEqual:room[@"room"]]){
-                if(delay.doubleValue>=12)QBSetLiveCheck(@"Shop block confirmed, but TikTok still shows the same room.");
+                if(delay.doubleValue>=finalTime)QBSetLiveCheck(@"Shop block confirmed, but TikTok still shows the same room.");
                 return;
             }
             QBRefreshLiveHost(current);
-            if(!room&&delay.doubleValue>=12)
+            if(!room&&delay.doubleValue>=finalTime)
                 QBSetLiveCheck(@"After blocking, TikTok did not expose a stable next LIVE host.");
         });
     }
@@ -2202,7 +2229,9 @@ static void QBRecheckSettledLive(UIViewController *vc) {
     NSObject *ticket=[NSObject new];
     objc_setAssociatedObject(vc,&QBLiveRecheckKey,ticket,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     __weak UIViewController *weakVC=vc;
-    for(NSNumber *delay in @[@0.25,@0.65,@1.25,@2.1,@3.8,@6.5,@9.0,@11.0]){
+    NSArray *times=QBLiveShopConfirmedStreak>=4?@[@0.25,@0.65,@1.25,@2.1,@3.8,@6.5,@9.0,@11.0,@13.0,@15.0,@16.3]:
+                                                @[@0.25,@0.65,@1.25,@2.1,@3.8,@6.5,@9.0,@10.3];
+    for(NSNumber *delay in times){
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(delay.doubleValue*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
             UIViewController *current=weakVC;
             if(current&&objc_getAssociatedObject(current,&QBLiveRecheckKey)==ticket&&
@@ -2228,6 +2257,8 @@ static void QBHookLiveShopSignal(void) {
         UIViewController *vc=QBActiveLiveHost.feed;
         if(!QBLiveOpenedSurface(vc))return;
         QBTraceLive(@"TikTok returned to the foreground; checking the current LIVE.");
+        QBActiveLiveHost.liveProbeRoom=nil;
+        QBActiveLiveHost.liveProbeUntil=0;
         QBRecheckSettledLive(vc);
     }];
     QBLiveShoppingBagViews=[NSMapTable weakToStrongObjectsMapTable];
@@ -2269,8 +2300,8 @@ static void QBHookLiveShopSignal(void) {
                 UIViewController *vc=QBActiveLiveHost.feed;
                 if(vc&&QBGet(vc,@"viewModel")==object){
                     if(event==@selector(scrollViewWillBeginDragging:)&&payload==QBLiveCollection(vc)&&QBLiveOpenedSurface(vc)){
-                        QBLiveShopAttemptsSinceGesture=0;
-                        QBTraceLive(@"LIVE pager drag reset the chain.");
+                        QBLiveShopConfirmedStreak=0;
+                        QBTraceLive(@"LIVE pager drag; checking the next visible LIVE.");
                     }else if(event==NSSelectorFromString(@"setCurrentShowingRoom:"))
                         {QBTraceLiveRoom(nil);QBTraceLive(@"TikTok reported a change to the shown LIVE room.");}
                     else
@@ -2306,7 +2337,10 @@ static void QBHookLiveHost(void) {
     class_replaceMethod(cls,appear,imp_implementationWithBlock(^(UIViewController *vc,BOOL animated){
         ((void(*)(id,SEL,BOOL))a)(vc,appear,animated);
         if(!objc_getAssociatedObject(vc,&QBLiveOpenBudgetKey)){
-            QBLiveShopAttemptsSinceGesture=0;
+            QBLiveShopConfirmedStreak=0;
+            QBController *known=objc_getAssociatedObject(vc,&QBLiveHostKey);
+            known.liveProbeRoom=nil;
+            known.liveProbeUntil=0;
             QBTraceLiveRoom(nil);
             QBTraceLive(@"New LIVE session reset the chain.");
             objc_setAssociatedObject(vc,&QBLiveOpenBudgetKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);

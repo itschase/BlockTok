@@ -146,6 +146,8 @@ int main(void) {
         check(QBLivePauseSaved(defaults,@"account-b"), "a preference toggle cannot clear an interruption");
         QBSaveLivePause(reopened,@"account-b",NO);
         check(!QBLivePauseSaved(defaults,@"account-b"), "explicit resume clears the stored pause");
+        check(QBLiveProbeWindow(0)==10.0&&QBLiveProbeWindow(3)==10.0,"standard LIVE detection window");
+        check(QBLiveProbeWindow(4)==16.0&&QBLiveProbeWindow(40)==16.0,"confirmed streak extends reads within a bounded window, not block retries");
         [defaults removePersistentDomainForName:domain];
         NSInteger status = -100;
         check(QBExplicitStatus(@{@"status_code":@0}, &status) && status == 0, "explicit numeric success");
