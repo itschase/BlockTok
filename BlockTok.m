@@ -4,6 +4,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <math.h>
 #import <string.h>
+#import <sys/utsname.h>
 #import "BlockTokPlacement.h"
 
 #ifndef BLOCKTOK_VERSION
@@ -381,10 +382,26 @@ static NSString *QBLiveConsistentInteger(id object, NSArray<NSString *> *aliases
 }
 static char QBLiveAppearanceKey;
 static NSString *QBLiveLastCheck=@"No opened LIVE screen was detected.";
-// Fixed diagnostic events only. No identity, payload, URL or response body.
+// Local diagnostics: fixed events, public handles, and per-launch room labels.
 static NSMutableArray<NSString *> *QBLiveTrace;
 static NSUInteger QBLiveEarlierEvents;
-static NSString *QBLivePreviousTraceEvent;
+static NSString *QBLivePreviousTraceEvent,*QBLiveTraceContext;
+static NSMutableDictionary<NSString *,NSNumber *> *QBLiveTraceRoomLabels;
+static void QBTraceLiveRoom(NSDictionary *host) {
+    NSString *name=host[@"target"][@"handle"],*room=host[@"room"];
+    NSString *handle=[name isKindOfClass:NSString.class]&&name.length?QBHandle(@{@"uniqueID":name}):nil;
+    if(![room isKindOfClass:NSString.class]||!room.length){QBLiveTraceContext=nil;return;}
+    if(!QBLiveTraceRoomLabels)QBLiveTraceRoomLabels=[NSMutableDictionary dictionary];
+    NSNumber *label=QBLiveTraceRoomLabels[room];
+    if(!label&&QBLiveTraceRoomLabels.count<512){
+        label=@(QBLiveTraceRoomLabels.count+1);QBLiveTraceRoomLabels[room]=label;
+    }
+    QBLiveTraceContext=[NSString stringWithFormat:@"room %@ · %@",label?:@"?",handle?:@"host unverified"];
+}
+static NSString *QBLiveDeviceModel(void) {
+    struct utsname info;
+    return uname(&info)==0?([NSString stringWithUTF8String:info.machine]?:UIDevice.currentDevice.model):UIDevice.currentDevice.model;
+}
 static CFTimeInterval QBLiveTraceEpoch,QBLivePreviousTraceTime;
 static void QBTraceLive(NSString *event) {
     if(!NSThread.isMainThread||!event.length)return;
@@ -393,10 +410,11 @@ static void QBTraceLive(NSString *event) {
         QBLiveTrace=[NSMutableArray array];
         QBLiveTraceEpoch=now;
     }
-    if([event isEqual:QBLivePreviousTraceEvent]&&now-QBLivePreviousTraceTime<2.0)return;
-    QBLivePreviousTraceEvent=event;
+    NSString *entry=QBLiveTraceContext?[NSString stringWithFormat:@"[%@] %@",QBLiveTraceContext,event]:event;
+    if([entry isEqual:QBLivePreviousTraceEvent]&&now-QBLivePreviousTraceTime<2.0)return;
+    QBLivePreviousTraceEvent=entry;
     QBLivePreviousTraceTime=now;
-    [QBLiveTrace addObject:[NSString stringWithFormat:@"+%.1fs %@",now-QBLiveTraceEpoch,event]];
+    [QBLiveTrace addObject:[NSString stringWithFormat:@"+%.1fs %@",now-QBLiveTraceEpoch,entry]];
     if(QBLiveTrace.count>512){[QBLiveTrace removeObjectAtIndex:0];QBLiveEarlierEvents++;}
 }
 static void QBSetLiveCheck(NSString *status) {
@@ -477,17 +495,22 @@ static NSIndexPath *QBLiveNextIndex(UICollectionView *list) {
     return nil;
 }
 static BOOL QBLiveAdvanceAfterBlock(UIViewController *vc, NSString *expectedRoom, NSDictionary *target) {
-    if(!QBLiveOpenedSurface(vc)||QBLiveIsMoving(vc))return NO;
+    QBTraceLiveRoom(@{@"room":expectedRoom,@"target":target});
+    if(!QBLiveOpenedSurface(vc)||QBLiveIsMoving(vc)){
+        QBTraceLive(@"Advance skipped: LIVE not active or pager is moving.");return NO;
+    }
     // Do not advance if TikTok already moved or a swipe replaced this room.
     NSString *present=nil;
     for(id value in QBLiveRoomCandidates(vc)){
         NSDictionary *snapshot=QBLiveRoomSnapshot(value);
         if(!snapshot)continue;
         if(![expectedRoom isEqual:snapshot[@"room"]]||
-           (snapshot[@"owner"]&&![target[@"user_id"] isEqual:snapshot[@"owner"]]))return NO;
+           (snapshot[@"owner"]&&![target[@"user_id"] isEqual:snapshot[@"owner"]])){
+            QBTraceLive(@"Advance skipped: TikTok reports a different room or host.");return NO;
+        }
         present=snapshot[@"room"];
     }
-    if(!present)return NO;
+    if(!present){QBTraceLive(@"Advance skipped: TikTok exposed no current room.");return NO;}
     // TikTok 48.1.0: direction 0 is the next index, direction 1 is the
     // previous index. Use the same transition as TikTok's room pager.
     SEL has=NSSelectorFromString(@"hasNextRoomWithDirection:");
@@ -499,14 +522,19 @@ static BOOL QBLiveAdvanceAfterBlock(UIViewController *vc, NSString *expectedRoom
        !strcmp([sm getArgumentTypeAtIndex:2],@encode(NSUInteger))&&
        !strcmp([sm getArgumentTypeAtIndex:3],@encode(BOOL))){
         @try{
-            if(!((BOOL(*)(id,SEL,NSUInteger))objc_msgSend)(vc,has,0))return NO;
-            return ((BOOL(*)(id,SEL,NSUInteger,BOOL))objc_msgSend)(vc,slide,0,YES);
-        }@catch(__unused NSException *exception){return NO;}
+            if(!((BOOL(*)(id,SEL,NSUInteger))objc_msgSend)(vc,has,0)){
+                QBTraceLive(@"Advance skipped: TikTok reports no next LIVE.");return NO;
+            }
+            BOOL moved=((BOOL(*)(id,SEL,NSUInteger,BOOL))objc_msgSend)(vc,slide,0,YES);
+            QBTraceLive(moved?@"TikTok's pager accepted the advance.":@"TikTok's pager declined the advance.");
+            return moved;
+        }@catch(__unused NSException *exception){QBTraceLive(@"TikTok's pager did not complete the advance call.");return NO;}
     }
     UICollectionView *list=QBLiveCollection(vc);
     if(!list)return NO;
     NSIndexPath *next=QBLiveNextIndex(list);
-    if(!next)return NO;
+    if(!next){QBTraceLive(@"Advance skipped: no queued next LIVE in the visible pager.");return NO;}
+    QBTraceLive(@"Advance requested through the visible LIVE pager.");
     [list scrollToItemAtIndexPath:next atScrollPosition:UICollectionViewScrollPositionCenteredVertically animated:YES];
     return YES;
 }
@@ -1061,9 +1089,9 @@ static __weak QBController *QBActiveSearchPlayback;
         NSString *shopStatus=QBLiveShoppingConfigured(QBCurrentDramaAccount())?(QBLiveShoppingConsentMatches()?@"On":@"On (paused)"):@"Off";
         NSString *history=QBLiveTrace.count?[QBLiveTrace componentsJoinedByString:@"\n"]:@"No LIVE events captured.";
         if(QBLiveEarlierEvents)history=[NSString stringWithFormat:@"Earlier events omitted: %lu\n%@",(unsigned long)QBLiveEarlierEvents,history];
-        NSString *report=[NSString stringWithFormat:@"BlockTok %s LIVE diagnostics\nTikTok %@ | iOS %@\nLIVE Shop: %@ | Chain: %lu/8\nLast LIVE check: %@\n%@",
+        NSString *report=[NSString stringWithFormat:@"BlockTok %s LIVE diagnostics\nTikTok %@ | iOS %@ | Device %@\nLIVE Shop: %@ | Chain: %lu/8\nIncludes public LIVE handles; room numbers are local labels.\nLast LIVE check: %@\n%@",
             BLOCKTOK_VERSION,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"?",
-            UIDevice.currentDevice.systemVersion,shopStatus,(unsigned long)QBLiveShopAttemptsSinceGesture,QBLiveLastCheck,history];
+            UIDevice.currentDevice.systemVersion,QBLiveDeviceModel(),shopStatus,(unsigned long)QBLiveShopAttemptsSinceGesture,QBLiveLastCheck,history];
         [UIPasteboard.generalPasteboard setItems:@[@{@"public.utf8-plain-text":report}]
             options:@{UIPasteboardOptionLocalOnly:@YES}];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
@@ -1550,7 +1578,9 @@ static __weak QBController *QBActiveSearchPlayback;
                 }
                 [self finish:nil];
                 if(self.liveHostPlayback){
+                    QBTraceLiveRoom(@{@"room":postID,@"target":target});
                     if(liveAuto)QBSetLiveCheck(@"Shop block confirmed. Checking for the next LIVE.");
+                    else QBTraceLive(@"Manual LIVE block confirmed.");
                     if([liveActor isEqual:QBCurrentDramaAccount()]&&QBLiveShoppingConsentMatches())
                         QBLiveCheckAfterBlock(self.feed,postID);
                     [self feedbackNotice:@"LIVE host blocked."];
@@ -1923,6 +1953,7 @@ static void QBRefreshLiveHost(UIViewController *vc) {
             if(now<control.nextDramaProbeAt||control.dramaCheckQueued)return;
             control.nextDramaProbeAt=now+0.45;
             NSDictionary *first=QBCurrentLiveHost(vc);
+            QBTraceLiveRoom(first);
             if(!first){QBSetLiveCheck(@"Waiting for a stable LIVE host.");return;}
             if([QBLiveShopAttemptedHosts containsObject:first[@"target"][@"user_id"]]){
                 QBSetLiveCheck(@"This LIVE host already had a block attempt.");
@@ -1960,6 +1991,7 @@ static void QBLiveCheckAfterBlock(UIViewController *vc, NSString *previousRoom) 
                objc_getAssociatedObject(current,&QBLiveAfterBlockKey)!=ticket||
                !QBLiveOpenedSurface(current)||!QBLiveShoppingConsentMatches())return;
             NSDictionary *room=QBCurrentLiveHost(current);
+            QBTraceLiveRoom(room);
             if([previousRoom isEqual:room[@"room"]]){
                 if(delay.doubleValue>=12)QBSetLiveCheck(@"Shop block confirmed, but TikTok still shows the same room.");
                 return;
@@ -2038,7 +2070,7 @@ static void QBHookLiveShopSignal(void) {
                         QBLiveShopAttemptsSinceGesture=0;
                         QBTraceLive(@"LIVE pager drag reset the chain.");
                     }else if(event==NSSelectorFromString(@"setCurrentShowingRoom:"))
-                        QBTraceLive(@"TikTok reported a change to the shown LIVE room.");
+                        {QBTraceLiveRoom(nil);QBTraceLive(@"TikTok reported a change to the shown LIVE room.");}
                     else
                         QBTraceLive(@"LIVE pager settled; rechecking the visible host.");
                     QBRecheckSettledLive(vc);
@@ -2073,6 +2105,7 @@ static void QBHookLiveHost(void) {
         ((void(*)(id,SEL,BOOL))a)(vc,appear,animated);
         if(!objc_getAssociatedObject(vc,&QBLiveOpenBudgetKey)){
             QBLiveShopAttemptsSinceGesture=0;
+            QBTraceLiveRoom(nil);
             QBTraceLive(@"New LIVE session reset the chain.");
             objc_setAssociatedObject(vc,&QBLiveOpenBudgetKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
