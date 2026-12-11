@@ -576,7 +576,8 @@ static BOOL QBVerifiedDramaSignal(id post, UIView *root) {
         NSMutableArray *contents=[NSMutableArray array];QBViews(cell,contents);
         for(UIView *v in contents){
             const char *name=class_getName(v.class);
-            if(!name||strcmp(name,"_TtC21TikTokMicroSeriesImplP33_92633D17A5C65C222B1C131486CA008419DramaTapToWatchView"))continue;
+            if(!name||(strcmp(name,"_TtC21TikTokMicroSeriesImplP33_92633D17A5C65C222B1C131486CA008419DramaTapToWatchView")&&
+                      strcmp(name,"_TtC21TikTokMicroSeriesImplP33_92633D17A5C65C222B1C131486CA008419DramaInfoAnchorView")))continue;
             UIView *ancestor=v.superview;
             for(;ancestor&&ancestor!=cell;ancestor=ancestor.superview){
                 if([ancestor isKindOfClass:UITableViewCell.class]||[ancestor isKindOfClass:UICollectionViewCell.class])break;
@@ -667,6 +668,7 @@ static __weak QBController *QBActiveSearchPlayback;
 @property(nonatomic) BOOL liveHostPlayback;
 @property(nonatomic,weak) UIScrollView *searchScroll;
 @property(nonatomic) NSUInteger searchRefreshTicket;
+@property(nonatomic,copy) NSString *lastDramaNoticePost;
 - (void)searchScrollChanged:(UIPanGestureRecognizer *)pan;
 - (BOOL)stableSearchPlayback;
 - (BOOL)verifiedDramaSurface;
@@ -1062,6 +1064,39 @@ static __weak QBController *QBActiveSearchPlayback;
     CALayer *shown=scroll.layer.presentationLayer;
     return !shown||CGPointEqualToPoint(shown.bounds.origin,scroll.layer.bounds.origin);
 }
+- (BOOL)advanceSearchAfterBlock:(NSString *)expectedPost target:(NSDictionary *)target {
+    if(![self stableSearchPlayback]||!self.button.window||
+       UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return NO;
+    UIView *root=self.feed.viewIfLoaded;
+    UIViewController *presenter=QBPresenter(root.window);
+    if(!presenter.isViewLoaded||[presenter isKindOfClass:UIAlertController.class]||![root isDescendantOfView:presenter.view])return NO;
+    id visible=QBCurrentPost(self.feed,YES);
+    if(!QBFeedbackPostMatches(expectedPost,QBPostID(visible))||![target isEqual:QBDirectTarget(QBAuthor(visible))])return NO;
+    UIScrollView *scroll=self.searchScroll;
+    CGPoint center=CGPointMake(CGRectGetMidX(scroll.bounds),CGRectGetMidY(scroll.bounds));
+    if([scroll isKindOfClass:UICollectionView.class]){
+        UICollectionView *list=(UICollectionView *)scroll;
+        NSIndexPath *shown=[list indexPathForItemAtPoint:center],*next=QBLiveNextIndex(list);
+        UICollectionViewLayoutAttributes *attribute=shown?[list layoutAttributesForItemAtIndexPath:shown]:nil;
+        UICollectionViewLayoutAttributes *following=next?[list layoutAttributesForItemAtIndexPath:next]:nil;
+        if(!attribute||!following||CGRectGetHeight(attribute.frame)<CGRectGetHeight(scroll.bounds)*0.55||
+           CGRectGetWidth(attribute.frame)<CGRectGetWidth(scroll.bounds)*0.65||
+           CGRectGetMidY(following.frame)<=CGRectGetMidY(attribute.frame))return NO;
+        [list scrollToItemAtIndexPath:next atScrollPosition:UICollectionViewScrollPositionCenteredVertically animated:YES];
+        return YES;
+    }
+    if([scroll isKindOfClass:UITableView.class]){
+        UITableView *list=(UITableView *)scroll;
+        NSIndexPath *shown=[list indexPathForRowAtPoint:center];
+        if(!shown||shown.section>=list.numberOfSections||
+           CGRectGetHeight([list rectForRowAtIndexPath:shown])<CGRectGetHeight(scroll.bounds)*0.55||
+           shown.row+1>=[list numberOfRowsInSection:shown.section])return NO;
+        [list scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:shown.row+1 inSection:shown.section]
+                    atScrollPosition:UITableViewScrollPositionMiddle animated:YES];
+        return YES;
+    }
+    return NO;
+}
 - (BOOL)verifiedDramaSurface {
     if(self.searchPlayback)return self==QBActiveSearchPlayback&&!self.button.hidden&&[self stableSearchPlayback];
     if(self!=QBActiveFeed||!QBVerifiedForYou(self.feed))return NO;
@@ -1105,6 +1140,15 @@ static __weak QBController *QBActiveSearchPlayback;
            !QBMayAutoBlockDrama(QBDramaConsentAccount,QBCurrentDramaAccount(),uid,postID,postID,
               QBVerifiedDramaSignal(post,controller.feed.viewIfLoaded))){
             controller.dramaCheckQueued=NO;return;
+        }
+        QBFollowState relationship=QBFeedFollowState(QBAuthor(post));
+        if(relationship!=QBNotFollowing){
+            controller.dramaCheckQueued=NO;
+            if(relationship==QBFollowing&&![controller.lastDramaNoticePost isEqual:postID]){
+                controller.lastDramaNoticePost=postID;
+                [controller feedbackNotice:@"Short Drama skipped: you follow this creator."];
+            }
+            return;
         }
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,450*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
             QBController *currentController=weakSelf;
@@ -1192,6 +1236,10 @@ static __weak QBController *QBActiveSearchPlayback;
                             if(vc&&[liveActor isEqual:QBCurrentDramaAccount()])QBLiveAdvanceAfterBlock(vc,postID,target);
                         });
                     }
+                }
+                else if(self.searchPlayback){
+                    [self feedbackNotice:automatic?@"Short Drama creator blocked.":@"Account blocked."];
+                    if(canAutoAdvance)[self advanceSearchAfterBlock:postID target:target];
                 }
                 else if(automatic)[self feedbackNotice:@"Short Drama creator blocked."];
                 UINotificationFeedbackGenerator *feedback=[UINotificationFeedbackGenerator new];[feedback notificationOccurred:UINotificationFeedbackTypeSuccess];
