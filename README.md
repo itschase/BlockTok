@@ -1,20 +1,30 @@
 # BlockTok
 
-Add **Block** and **Not interested** buttons to TikTok’s For You feed on iPhone.
+Block accounts and mark posts **Not interested** without leaving TikTok's feed on iPhone.
 
-**[Download BlockTok 1.1.0](https://github.com/itschase/BlockTok/releases/download/v1.1.0/BlockTok.dylib)** · [Install](#install-with-sideloadly) · [Release notes](https://github.com/itschase/BlockTok/releases/tag/v1.1.0)
+**[Download stable 1.1.0](https://github.com/itschase/BlockTok/releases/download/v1.1.0/BlockTok.dylib)** · [Install](#install-with-sideloadly) · [Release notes](https://github.com/itschase/BlockTok/releases/tag/v1.1.0)
 
-<img src="docs/blocktok-preview.webp" width="100%" alt="BlockTok’s red Block button on the TikTok For You feed" />
+<img src="docs/blocktok-preview.webp" width="100%" alt="BlockTok's red Block button on the TikTok For You feed" />
 
-## How it works
+## The two controls
 
-- **Block (red):** Tap, check the username, then confirm. Also available when you open a video in supported full-screen search playback, not on the results grid.
-- **Not interested (gray ×):** Tap once on For You. If TikTok accepts the feedback, the feed moves to the next video. No Share menu, no confirmation, and no account block. Some posts don’t offer this action.
-- **Move either button:** Hold and drag it. The gray × starts below Block, and each button remembers its own position.
+- **Red · Block.** Tap, check the username, and confirm. Works on For You and in supported full-screen search playback, not on the results grid.
+- **Gray × · Not interested.** Tap once on For You. When TikTok accepts the feedback, BlockTok advances without opening Share, asking for confirmation, or blocking the account.
+- **Move the buttons.** Hold and drag either one. Each remembers its own spot.
 
-## 1.2.0 development preview
+## What's new in the 1.2.0 preview
 
-Hold the gray x for about five seconds (even if you drag it first) to open **BlockTok Settings**. Block confirmation is on by default and can be turned off. Short Drama auto-block is on by default on the 48.1.0 preview and can be turned off in Settings. It acts on verified previews in For You or full-screen search playback with TikTok’s exact Short Drama account category or built-in drama card. Opening a profile with the exact native category can also qualify. Searching for text or scrolling past a grid result never triggers a block. Turning it off survives restart; switching accounts mid-session pauses it. The preview still needs device testing, and it does not yet support **Not interested** for LIVE.
+This [development preview](https://github.com/itschase/BlockTok/pull/5) targets TikTok 48.1.0 and still needs device testing. These changes aren't in the stable download above.
+
+| Feature | What it does |
+| --- | --- |
+| **Settings** | Hold the gray × for about five seconds, even if you drag it first. Turn off block confirmation here if you want the red button to act immediately. |
+| **Search playback** | Swipe between opened search videos without losing the red button. It waits for the next visible creator to settle before it can act. |
+| **Short Drama auto-block** | Blocks verified creators with TikTok's exact **Short Drama** account category or a native drama episode card in For You or full-screen search playback. An intentionally opened profile can qualify through the same exact category. |
+
+Short Drama auto-block starts on in the preview and can be turned off in Settings. That choice survives a restart. It blocks **accounts**, not individual posts. Search terms, results-grid tiles, captions, bios, and unverified creators never trigger it.
+
+**LIVE feedback:** The gray × does not send **Not interested** for livestreams yet.
 
 ## Why I built BlockTok
 
