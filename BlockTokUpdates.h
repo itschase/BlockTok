@@ -1,5 +1,9 @@
 #import "BlockTokUpdatePolicy.h"
 
+#ifndef BLOCKTOK_PREVIEW_BUILD
+#define BLOCKTOK_PREVIEW_BUILD 0
+#endif
+
 typedef void (^QBUpdateReply)(NSHTTPURLResponse *response, NSData *data);
 
 @interface QBUpdateRequest : NSObject <NSURLSessionDataDelegate>
@@ -78,11 +82,12 @@ static void QBUpdateCheck(BOOL manual, void (^done)(void)) {
     QBLastUpdateCheck=now;
     QBUpdateBusy=YES;
     QBUpdateMessage=@"Checking for updates…";
-    QBUpdateGet(QBUpdateEndpoint,QBUpdateETag,QBUpdateMetadataLimit,^(NSHTTPURLResponse *response, NSData *bytes){
+    NSString *endpoint=BLOCKTOK_PREVIEW_BUILD>0?QBPreviewEndpoint:QBUpdateEndpoint;
+    QBUpdateGet(endpoint,QBUpdateETag,QBUpdateMetadataLimit,^(NSHTTPURLResponse *response, NSData *bytes){
         NSDictionary *candidate=nil;
         if(bytes&&response.statusCode==304)candidate=QBAvailableUpdate;
         else if(bytes&&response.statusCode==200&&bytes.length)
-            candidate=QBUpdateCandidate([NSJSONSerialization JSONObjectWithData:bytes options:0 error:NULL],@BLOCKTOK_VERSION);
+            candidate=QBUpdateCandidateForBuild([NSJSONSerialization JSONObjectWithData:bytes options:0 error:NULL],@BLOCKTOK_VERSION,BLOCKTOK_PREVIEW_BUILD);
         if(candidate){
             if(response.statusCode==200){
                 NSString *etag=[response valueForHTTPHeaderField:@"ETag"];
@@ -92,7 +97,7 @@ static void QBUpdateCheck(BOOL manual, void (^done)(void)) {
             [defaults removeObjectForKey:QBUpdateRetry];
             [defaults removeObjectForKey:QBUpdateFailures];
             QBUpdateMessage=candidate.count?[NSString stringWithFormat:@"BlockTok %@ is available",candidate[@"version"]]:
-                @"No newer stable BlockTok release.";
+                (BLOCKTOK_PREVIEW_BUILD>0?@"No newer BlockTok preview.":@"No newer stable BlockTok release.");
         }else{
             NSInteger failures=MAX(0,MIN(6,[defaults integerForKey:QBUpdateFailures]));
             NSTimeInterval delay=60*(1<<failures);
@@ -144,6 +149,11 @@ static void QBUpdateDownload(void (^done)(void)) {
     NSUInteger binarySize=[dylib[@"size"] unsignedIntegerValue];
     QBUpdateGet(checksum[@"url"],nil,checksumSize,^(NSHTTPURLResponse *response, NSData *manifest){
         if(response.statusCode!=200||manifest.length!=checksumSize){finish(nil);return;}
+        NSString *pinnedHash=release[@"sha256"];
+        if(pinnedHash){
+            NSString *line=[[NSString alloc] initWithData:manifest encoding:NSASCIIStringEncoding];
+            if(![line.lowercaseString hasPrefix:pinnedHash]){finish(nil);return;}
+        }
         QBUpdateGet(dylib[@"url"],nil,binarySize,^(NSHTTPURLResponse *asset, NSData *binary){
             if(asset.statusCode!=200||binary.length!=binarySize||!QBUpdateChecksumMatches(binary,manifest)){
                 finish(nil);
@@ -171,8 +181,9 @@ static void QBShowUpdates(UIWindow *window, UIViewController *presenter, UIView 
         if(!QBUpdateCanPresent(window,presenter,root))return;
         NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
         BOOL automatic=[defaults boolForKey:QBUpdateOptIn];
-        NSString *message=[NSString stringWithFormat:@"Installed BlockTok %s\nForeground checks: %@%@%@",
-            BLOCKTOK_VERSION,automatic?@"On":@"Off",QBUpdateMessage?@"\n":@"",QBUpdateMessage?:@""];
+        NSString *installed=BLOCKTOK_PREVIEW_BUILD>0?[NSString stringWithFormat:@"%s-preview.%u",BLOCKTOK_VERSION,(unsigned)BLOCKTOK_PREVIEW_BUILD]:@BLOCKTOK_VERSION;
+        NSString *message=[NSString stringWithFormat:@"Installed BlockTok %@\nForeground checks: %@%@%@",
+            installed,automatic?@"On":@"Off",QBUpdateMessage?@"\n":@"",QBUpdateMessage?:@""];
         UIAlertController *menu=[UIAlertController alertControllerWithTitle:@"BlockTok updates"
             message:message preferredStyle:UIAlertControllerStyleAlert];
         void (^refresh)(void)=^{QBShowUpdates(window,presenter,root);};

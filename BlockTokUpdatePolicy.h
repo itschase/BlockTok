@@ -2,6 +2,7 @@
 #import <CommonCrypto/CommonDigest.h>
 
 static NSString *const QBUpdateEndpoint=@"https://api.github.com/repos/itschase/BlockTok/releases/latest";
+static NSString *const QBPreviewEndpoint=@"https://apps.itschase.workers.dev/api/blocktok/v1/update/preview";
 static NSString *const QBUpdateReleaseRoot=@"https://github.com/itschase/BlockTok/releases";
 static NSString *const QBUpdateBinary=@"BlockTok.dylib";
 static NSString *const QBUpdateChecksum=@"SHA256.txt";
@@ -21,28 +22,50 @@ static NSArray<NSNumber *> *QBUpdateVersion(id value) {
     return version;
 }
 
-// nil means invalid metadata, an empty result means no newer stable release.
-static NSDictionary *QBUpdateCandidate(id json, NSString *installed) {
+// nil means invalid metadata, an empty result means no newer release in this channel.
+static NSDictionary *QBUpdateCandidateForBuild(id json, NSString *installed, NSUInteger installedBuild) {
+    BOOL preview=installedBuild>0;
+    if(preview){
+        if(![json isKindOfClass:NSDictionary.class])return nil;
+        json=json[@"preview"];
+        if(json==NSNull.null)return @{};
+    }
     if(![json isKindOfClass:NSDictionary.class])return nil;
     for(NSString *key in @[@"draft",@"prerelease"]){
         id flag=json[key];
         if(![flag isKindOfClass:NSNumber.class]||CFGetTypeID((__bridge CFTypeRef)flag)!=CFBooleanGetTypeID())return nil;
-        if([flag boolValue])return @{};
+        if([flag boolValue]!= (preview&&[key isEqual:@"prerelease"]))return @{};
     }
     NSString *tag=[json[@"tag_name"] isKindOfClass:NSString.class]?json[@"tag_name"]:nil;
-    if(![tag hasPrefix:@"v"]||tag.length>27)return nil;
+    if(![tag hasPrefix:@"v"]||tag.length>(preview?44:27))return nil;
     NSString *version=[tag substringFromIndex:1];
+    NSString *hash=nil;
+    NSUInteger build=0;
+    if(preview){
+        NSArray *pieces=[version componentsSeparatedByString:@"-preview."];
+        if(pieces.count!=2)return nil;
+        id number=json[@"preview_build"];
+        if(![number isKindOfClass:NSNumber.class]||CFGetTypeID((__bridge CFTypeRef)number)==CFBooleanGetTypeID()||
+           [number doubleValue]<1||[number doubleValue]>99999999||
+           [number doubleValue]!=(double)[number unsignedIntegerValue])return nil;
+        build=[number unsignedIntegerValue];
+        if(![pieces[1] isEqual:[NSString stringWithFormat:@"%lu",(unsigned long)build]])return nil;
+        version=pieces[0];
+        hash=[json[@"sha256"] isKindOfClass:NSString.class]?json[@"sha256"]:nil;
+        if(hash.length!=64||[hash rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdef"] invertedSet]].location!=NSNotFound)return nil;
+    }
     NSArray<NSNumber *> *candidate=QBUpdateVersion(version), *current=QBUpdateVersion(installed);
     if(!current)return nil;
-    if(!candidate)return [version containsString:@"-"]?@{}:nil;
+    if(!candidate)return !preview&&[version containsString:@"-"]?@{}:nil;
     NSString *page=[QBUpdateReleaseRoot stringByAppendingFormat:@"/tag/%@",tag];
     if(![page isEqual:json[@"html_url"]])return nil;
     NSComparisonResult order=NSOrderedSame;
     for(NSUInteger i=0;i<3&&order==NSOrderedSame;i++)order=[candidate[i] compare:current[i]];
-    if(order!=NSOrderedDescending)return @{};
+    if(order==NSOrderedAscending||(!preview&&order==NSOrderedSame)||(preview&&build<=installedBuild))return @{};
 
     if(![json[@"assets"] isKindOfClass:NSArray.class])return nil;
     NSMutableDictionary *result=[@{@"version":version,@"page":page} mutableCopy];
+    if(preview){result[@"version"]=[NSString stringWithFormat:@"%@-preview.%lu",version,(unsigned long)build];result[@"sha256"]=hash;}
     for(id asset in json[@"assets"]){
         if(![asset isKindOfClass:NSDictionary.class])return nil;
         NSString *name=asset[@"name"];
@@ -56,6 +79,10 @@ static NSDictionary *QBUpdateCandidate(id json, NSString *installed) {
         result[name]=@{@"url":url,@"size":size};
     }
     return result[QBUpdateBinary]&&result[QBUpdateChecksum]?[result copy]:nil;
+}
+
+static inline NSDictionary *QBUpdateCandidate(id json, NSString *installed) {
+    return QBUpdateCandidateForBuild(json,installed,0);
 }
 
 static BOOL QBUpdateChecksumMatches(NSData *binary, NSData *manifest) {

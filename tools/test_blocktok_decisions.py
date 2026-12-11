@@ -225,6 +225,31 @@ int main(void) {
         check(!QBUpdateCandidate(@{@"message":@"API error"},@"1.2.1"),"failed API response cannot advertise an update");
         check(!QBUpdateVersion(@"1.02.0")&&!QBUpdateVersion(@"1.2.0-rc.1"),"strict stable version");
         check(QBUpdateEndpoint.length>0,"metadata endpoint is fixed");
+        check([QBPreviewEndpoint hasPrefix:@"https://apps.itschase.workers.dev/"],"preview metadata origin is fixed");
+        NSString *previewTag=@"v1.2.1-preview.24";
+        NSMutableArray *previewAssets=[NSMutableArray array];
+        for(NSString *name in @[QBUpdateBinary,QBUpdateChecksum]){
+            [previewAssets addObject:@{@"name":name,@"state":@"uploaded",@"size":@81,
+                @"browser_download_url":[QBUpdateReleaseRoot stringByAppendingFormat:@"/download/%@/%@",previewTag,name]}];
+        }
+        NSMutableDictionary *preview=[@{@"tag_name":previewTag,@"preview_build":@24,
+            @"html_url":[QBUpdateReleaseRoot stringByAppendingFormat:@"/tag/%@",previewTag],
+            @"draft":@NO,@"prerelease":@YES,@"assets":previewAssets,
+            @"sha256":@"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"} mutableCopy];
+        NSDictionary *previewFeed=@{@"preview":preview};
+        check([QBUpdateCandidateForBuild(previewFeed,@"1.2.1",23)[@"version"] isEqual:@"1.2.1-preview.24"],"newer preview on same semver");
+        check([QBUpdateCandidateForBuild(previewFeed,@"1.2.1",24) isEqual:@{}],"same preview");
+        check([QBUpdateCandidateForBuild(previewFeed,@"1.3.0",23) isEqual:@{}],"no preview version downgrade");
+        check([QBUpdateCandidateForBuild(@{@"preview":NSNull.null},@"1.2.1",23) isEqual:@{}],"no published preview");
+        check([QBUpdateCandidate(preview,@"1.2.0") isEqual:@{}],"stable ignores previews");
+        preview[@"preview_build"]=@YES;
+        check(!QBUpdateCandidateForBuild(previewFeed,@"1.2.1",23),"invalid build type");
+        preview[@"preview_build"]=@25;
+        check(!QBUpdateCandidateForBuild(previewFeed,@"1.2.1",23),"build must match the tag");
+        preview[@"preview_build"]=@24;
+        preview[@"sha256"]=@"bad";
+        check(!QBUpdateCandidateForBuild(previewFeed,@"1.2.1",23),"invalid pinned checksum");
+
         NSURL *source=[NSURL URLWithString:[QBUpdateReleaseRoot stringByAppendingString:@"/download/v1.10.0/BlockTok.dylib"]];
         NSURL *cdn=[NSURL URLWithString:@"https://release-assets.githubusercontent.com/github-production-release-asset/test?signature=fixture"];
         check(QBUpdateRedirectAllowed(source,cdn,0)&&!QBUpdateRedirectAllowed(source,cdn,1),"only the initial release redirect is accepted");

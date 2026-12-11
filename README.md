@@ -54,6 +54,13 @@ BlockTok is a **dylib**, not a standalone app. It does not include TikTok. Youâ€
 
 </details>
 
+### Update a preview build
+
+Numbered previews check a separate feed. Open **BlockTok Settings > Updates > Check for updates**.
+If a newer preview is offered, download and export the verified files. Stable builds stay on
+the stable release channel. A downloaded dylib cannot replace the installed one on stock iOS:
+use the same signing and install flow above, with the same bundle ID.
+
 ## How detection works
 
 BlockTok reads TikTokâ€™s native views and models on supported iOS builds. It does not read screenshots, transcribe videos, or auto-block based on captions, hashtags, or creator handles.
