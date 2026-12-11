@@ -708,7 +708,6 @@ static BOOL QBDramaDefaultConsumed;
 static NSMutableSet<NSString *> *QBDramaAttemptedAccounts;
 static CFTimeInterval QBLastDramaAttempt;
 static CFTimeInterval QBLastLiveShopAttempt;
-static NSString *QBLastLiveShopActor;
 static NSMutableSet<NSString *> *QBLiveShopAttemptedHosts;
 static NSUInteger QBLiveShopAttemptsSinceGesture;
 static NSUInteger QBDramaProfileInFlight;
@@ -1142,17 +1141,16 @@ static __weak QBController *QBActiveSearchPlayback;
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
                 UIViewController *p=QBPresenter(self.window);
                 if(!p||[p isKindOfClass:UIAlertController.class]||![account isEqualToString:QBCurrentDramaAccount()])return;
-                NSString *help=paused?@"BlockTok still checks each LIVE, but automatic blocks are paused. Complete any TikTok verification before turning automatic blocks on again.":
+                NSString *help=paused?@"BlockTok still checks each LIVE, but automatic blocks are paused from an earlier interruption or unconfirmed request. Check Blocked accounts before turning it on again. If TikTok is asking for verification, complete that first.":
                     @"Automatically block the host of a verified TikTok Shop LIVE. Creators you follow or whose follow status is unknown are skipped.";
                 UIAlertController *liveSettings=[UIAlertController alertControllerWithTitle:@"LIVE Shop" message:help preferredStyle:UIAlertControllerStyleAlert];
                 if(!enabled||paused){
-                    [liveSettings addAction:[UIAlertAction actionWithTitle:paused?@"Verification complete · Turn on":@"Turn on auto-block"
+                    [liveSettings addAction:[UIAlertAction actionWithTitle:paused?@"Turn on again":@"Turn on auto-block"
                         style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *enable){
                             if(![account isEqualToString:QBCurrentDramaAccount()]||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
                             if(paused){
                                 QBSaveLivePause(NSUserDefaults.standardUserDefaults,account,NO);
-                                QBLastLiveShopActor=nil;
-                                QBSetLiveCheck(@"LIVE Shop re-enabled explicitly after verification.");
+                                QBSetLiveCheck(@"LIVE Shop turned on again in Settings.");
                             }else if(QBLiveShoppingPaused(account))return;
                             QBSetLiveShoppingConfigured(account,YES);
                         }]];
@@ -1705,7 +1703,6 @@ static __weak QBController *QBActiveSearchPlayback;
                 [QBLiveShopAttemptedHosts addObject:uid];
                 QBLiveShopAttemptsSinceGesture++;
                 QBSetLiveCheck(@"Verified Shop host; automatic block requested.");
-                QBLastLiveShopActor=liveActor;
                 QBLastLiveShopAttempt=CACurrentMediaTime();
             }else{
                 if(!QBDramaAttemptedAccounts)QBDramaAttemptedAccounts=[NSMutableSet set];
@@ -2225,19 +2222,13 @@ static NSDictionary *QBLiveShoppingBagBinding(id value) {
     return roomID&&ownerID?@{@"room":roomID,@"owner":ownerID}:nil;
 }
 static void QBHookLiveShopSignal(void) {
-    [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *notification){
-        NSString *actor=QBLastLiveShopActor;
-        if(!actor.length||![actor isEqual:QBCurrentDramaAccount()]||!QBLiveShoppingConfigured(actor)||QBLiveShoppingPaused(actor))return;
-        BOOL recent=QBLastLiveShopAttempt>0&&CACurrentMediaTime()-QBLastLiveShopAttempt<=12.0;
-        if(!recent&&!QBActiveLiveHost.busy)return;
-        QBSaveLivePause(NSUserDefaults.standardUserDefaults,actor,YES);
-        QBSetLiveCheck(@"TikTok left the foreground during a LIVE Shop sequence. Auto-block paused until you resume.");
-    }];
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *notification){
         NSString *account=QBCurrentDramaAccount();
-        if(!QBLiveShoppingConfigured(account)||!QBLiveShoppingPaused(account))return;
+        if(!QBLiveShoppingConfigured(account))return;
         UIViewController *vc=QBActiveLiveHost.feed;
-        if(QBLiveOpenedSurface(vc))QBRecheckSettledLive(vc);
+        if(!QBLiveOpenedSurface(vc))return;
+        QBTraceLive(@"TikTok returned to the foreground; checking the current LIVE.");
+        QBRecheckSettledLive(vc);
     }];
     QBLiveShoppingBagViews=[NSMapTable weakToStrongObjectsMapTable];
     Class fragment=NSClassFromString(@"ECLiveShoppingBagAudienceItemFragment");
