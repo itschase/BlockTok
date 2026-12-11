@@ -2,7 +2,7 @@
 
 **Block accounts and mark posts Not interested without leaving the TikTok feed.** BlockTok is an iPhone tweak for filtering TikTok Shop content and Short Drama accounts. It uses TikTok’s own block and feedback actions rather than opening a profile or trying to guess what a video contains.
 
-**[Download the latest stable release](https://github.com/itschase/BlockTok/releases/latest)** · [Install](#install-with-sideloadly) · [How detection works](#how-detection-works) · [Diagnostics](#diagnostics-and-privacy)
+**[Download the latest stable release](https://github.com/itschase/BlockTok/releases/latest)** · [Install](#install-with-sideloadly) · [How detection works](#how-detection-works) · [Report a missed block](#report-a-missed-block)
 
 ## Auto-blocking
 
@@ -79,13 +79,6 @@ BlockTok reads TikTok’s native views and models on supported iOS builds. It do
 
 Before an automatic block, BlockTok checks the enabled setting, signed-in account, current post or room, creator identity, and follow status. A swipe or a delayed card cannot authorize an action against the next creator. A native request starting, a screen disappearing, or an unconfirmed response is not counted as a successful block. Manual **Block** and **Not interested** remain separate actions; BlockTok doesn’t submit LIVE **Not interested** feedback.
 
-## Diagnostics and privacy
-
-- **Deep diagnostics** is off by default. Turn it on and tap the **orange flag** before leaving a missed post. BlockTok records the visible target, available Shop or Drama evidence, follow state, and detector state, then uses the normal manual block path and confirmation setting.
-- **Copy diagnostics** copies a bounded local timeline, including detection decisions, native feedback, block results, paging, and app/window changes. It can include public creator handles and numeric IDs for marked posts. Review it before pasting or sharing.
-- **Send diagnostics** previews a separate, redacted report before you tap **Send**. It includes software versions, event timing, and recognized technical details, but excludes handles, creator/post IDs, device identifiers, URLs, and typed text. The report is sent only when you choose to send it; reports expire after seven days. **Clear session diagnostics** clears the in-app history.
-- Interruption traces distinguish opening a link, losing focus, and a change in the LIVE overlay. A menu tap or a screen change is not proof TikTok accepted feedback. BlockTok does not suppress system prompts or handle verification for you.
-
 ## Updates
 
 Open **BlockTok Settings → BlockTok updates → Check for updates**. You can also opt in to a foreground check at most once per day. The check compares installed BlockTok against the latest public stable version, not previews or TikTok’s app version.
@@ -99,6 +92,31 @@ The 1.2.1 automation and LIVE controls target **TikTok 48.1.0 on iPhone**. Older
 - **No LIVE controls or automation?** Check the TikTok version and make sure you’re in the sideloaded copy with only one BlockTok injection.
 - **A card was missed?** Use the orange flag before opening the product link or swiping, then copy the relevant lines or preview a redacted report. Don’t share your IPA, signing files, or verification links.
 - **Undo or verify a block:** In TikTok, open **Settings and privacy → Privacy → Blocked accounts**. Check the list before retrying an uncertain request.
+
+## Report a missed block
+
+If BlockTok missed a Shop or Short Drama post and you had to block it yourself, send a diagnostic report from that session. It helps tell a missing detection signal apart from a match that was skipped or a block TikTok didn’t confirm.
+
+### Capture and send a report
+
+1. On **For You**, hold the **gray ×** for about five seconds to open **BlockTok Settings**. Select **Turn on Deep diagnostics**. It’s off by default.
+2. Reproduce the issue. For a missed Shop or Drama post in **For You** or **opened Search playback**, tap the **orange flag** while the post is still on screen, before opening the product link or swiping. Use the flag **instead of** the red button for this test: it records what BlockTok saw first, then runs the normal manual block, respecting your confirmation setting.
+3. Before restarting TikTok, return to For You and reopen BlockTok Settings. Choose **Send diagnostics**, review the redacted preview, and tap **Send**. Sending is optional and never automatic.
+4. If you’re opening a [GitHub issue](https://github.com/itschase/BlockTok/issues), include the **Report ID** shown after sending and a short note about where it happened and what you expected. Don’t paste an IPA, signing files, or verification links.
+
+### When deeper logs help
+
+| What happened | What to capture |
+| --- | --- |
+| A Shop or Drama post slipped through | Tap the orange flag on that post. The report can show whether the product or episode was recognized, the creator was protected, or a check couldn’t proceed. |
+| A LIVE was missed, didn’t advance, or was interrupted | Enable Deep diagnostics before opening LIVE. After it happens, return to For You and send the report from the same session. The orange flag isn’t needed in LIVE. |
+| Not interested didn’t behave as expected | With Deep diagnostics on, use the affected control and note whether it was the gray × or TikTok’s own menu. A tap or a room change by itself does not prove TikTok accepted the feedback. |
+
+### Copy versus send
+
+**Send diagnostics** shares a redacted report with the maintainer. It includes versions, event timing, detector decisions, and recognized technical details, but excludes creator handles and IDs, device identifiers, URLs, and typed text. Sent reports expire after seven days.
+
+**Copy diagnostics** puts the fuller timeline on your clipboard without sending it. The copy can contain public handles and numeric creator/post IDs from marked misses, so review it before sharing. You can turn Deep diagnostics off after testing or use **Clear session diagnostics** to clear the in-app history.
 
 ## Build and verify
 
