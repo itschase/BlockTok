@@ -22,10 +22,18 @@ FUNCTIONS = (
     + between("static NSString *QBPostID(", "static char QBCellModelKey;")
     + between("static BOOL QBModelsMatch(", "static BOOL QBCenter(")
     + between("static NSString *QBConsistentID(", "static const char *QBType(")
+    + between("static const char *QBType(", "static char QBLiveAppearanceKey;")
     + between("static BOOL QBExplicitStatus(", "static BOOL QBSubmitBlock(")
 )
 
 CASES = r"""
+@interface LiveNumericFixture : NSObject
+@property(nonatomic) unsigned long long roomID;
+@property(nonatomic) int rank;
+@end
+@implementation LiveNumericFixture
+@end
+
 static unsigned checks;
 static void check(BOOL condition, const char *name) {
     if (!condition) { fprintf(stderr, "Failure: %s\n", name); exit(1); }
@@ -78,6 +86,27 @@ int main(void) {
         check(!QBMayAutoBlockDrama(@"1",@"1",@"2",@"post-a",@"post-a",NO), "without native proof no automatic block");
         check(!QBMayAutoBlockDrama(nil,@"1",@"2",@"post-a",@"post-a",YES), "automatic mode requires explicit consent");
         check(!QBMayAutoBlockDrama(@"1",@"1",nil,@"post-a",@"post-a",YES), "missing creator identity stops before sending");
+        NSDictionary *liveOwner=@{@"userID":@"4321",@"idStr":@"4321",@"secUid":@"creator-A",@"displayID":@"artist.a"};
+        NSDictionary *liveTarget=QBLiveOwnerTarget(liveOwner);
+        check([liveTarget isEqual:QBDirectTarget(a)], "LIVE verified identity uses the usual block payload");
+        check(QBLiveOwnerTarget(@{@"userID":@"4321",@"idStr":@"9876",@"secUid":@"creator-A",@"displayID":@"artist.a"})==nil,
+              "conflicting LIVE host IDs fail closed");
+        check(QBLiveOwnerTarget(@{@"userID":@"4321",@"secUid":@"creator-A",@"nickname":@"artist.a"})==nil,
+              "LIVE nickname cannot stand in for a handle");
+        LiveNumericFixture *numeric=[LiveNumericFixture new];
+        numeric.roomID=18446744073709551610ULL;
+        numeric.rank=3;
+        check([QBLivePositiveInteger(numeric,@"roomID") isEqual:@"18446744073709551610"], "unsigned native room ID keeps full precision");
+        check([QBLivePositiveInteger(numeric,@"rank") isEqual:@"3"], "native integer Shopping rank is accepted");
+        numeric.rank=-1;
+        check(!QBLivePositiveInteger(numeric,@"rank"), "negative rank cannot qualify");
+        BOOL conflict=NO;
+        check(!QBLiveConsistentInteger(@{@"userID":@"12",@"idStr":@"34"}, @[@"userID",@"idStr"], &conflict)&&conflict, "conflicting scalar and string aliases reject the identity");
+        check(!QBLivePositiveInteger(@{@"id":@"01"},@"id"), "noncanonical identifiers are not accepted");
+        NSDictionary *room=@{@"room":@"3",@"target":liveTarget};
+        check(QBLiveSnapshotMatches(room,room), "same room and host match");
+        check(!QBLiveSnapshotMatches(room,@{@"room":@"4",@"target":liveTarget}), "moving to another room cancels LIVE blocking");
+        check(!QBLiveSnapshotMatches(room,@{@"room":@"3",@"target":QBDirectTarget(different)}), "changed host cancels LIVE blocking");
         NSInteger status = -100;
         check(QBExplicitStatus(@{@"status_code":@0}, &status) && status == 0, "explicit numeric success");
         check(QBExplicitStatus(@{@"status_code":@"0"}, &status) && status == 0, "explicit string success");

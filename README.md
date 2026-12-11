@@ -30,6 +30,8 @@ Short Drama auto-block starts on in the preview and can be turned off in Setting
 
 My For You feed was getting flooded with TikTok Shop posts and accounts posting movie and TV clips. On some posts I’d hold down and there wasn’t even a “Not interested” option. So I’d open the profile, block the account, and come back to a feed that had refreshed. I finally got tired of doing that over and over. I couldn’t find a block button for For You, so I made one.
 
+In a supported opened LIVE, the red Block button targets the verified host. It does not mark the LIVE Not interested.
+
 ## Install with Sideloadly
 
 You’ll need [Sideloadly](https://sideloadly.io/), an iPhone, an Apple Account, your own compatible TikTok IPA, and the [BlockTok dylib](https://github.com/itschase/BlockTok/releases/download/v1.1.0/BlockTok.dylib). BlockTok doesn’t include TikTok.
