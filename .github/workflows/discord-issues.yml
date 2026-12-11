@@ -1,0 +1,21 @@
+name: Discord alert for new issues
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+
+jobs:
+  alert:
+    if: github.repository_owner == 'itschase'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Send issue link
+        env:
+          DISCORD_ISSUES_WEBHOOK: ${{ secrets.DISCORD_ISSUES_WEBHOOK }}
+        run: node tools/discord-issue-alert.mjs
