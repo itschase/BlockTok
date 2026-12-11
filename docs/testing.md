@@ -61,7 +61,7 @@ The macOS build runs the same identity and reply checks used by the tweak agains
 
 - Open a controlled account's LIVE. Use the red button and confirm the host's exact handle. Change rooms before confirming and verify that nothing is sent. Guests, viewers, and the signed-in account must not be targets.
 - **LIVE Shop auto-block** is a separate setting, off by default, saved per signed-in TikTok account. Verify an enabled account remains on after force-closing and reopening TikTok, a second account remains off until enabled, and turning it off stays off after another restart. An uncertain request pauses automatic blocks without changing the saved preference. With it on, only an opened host with native Shop LIVE room data, room goods and a native shop/showcase, or a Shopping Ranking entry matching that same room owner can qualify. A retail category, a badge, a label alone, other leaderboard entries, or an old room's rank must not trigger a block.
-- Verify outcomes against Blocked accounts. Neither LIVE blocking mode should mark a stream Not interested, change the global LIVE preference, or fabricate a skip.
+- Verify outcomes against Blocked accounts. After confirmed success, verify the room advances once if it is still showing and a next LIVE exists. Swipe during the request to verify it does not skip the new room. Try two distinct Shop hosts in succession; a delayed native cart may become eligible after the room settles. Neither LIVE blocking mode should mark a stream Not interested, change the global LIVE preference, or fabricate a skip.
 
 ## Report
 
