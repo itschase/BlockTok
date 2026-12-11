@@ -1522,7 +1522,7 @@ static __weak QBController *QBActiveSearchPlayback;
 @property(nonatomic) CFTimeInterval nextShopProbeAt;
 @property(nonatomic) NSUInteger shopSendTicket;
 @property(nonatomic,copy) NSString *shopSendPost;
-- (void)recheckShopAfterConfirmedFeedBlock:(NSString *)postID actor:(NSString *)actor;
+- (void)recheckFeedAfterConfirmedBlock:(NSString *)postID actor:(NSString *)actor;
 @property(nonatomic,copy) NSString *shopRenderRetryPost;
 - (void)considerShop;
 - (void)blockTarget:(NSDictionary *)target postID:(NSString *)postID sender:(UIButton *)sender automatic:(BOOL)automatic shop:(BOOL)shop;
@@ -2388,14 +2388,14 @@ static __weak QBController *QBActiveSearchPlayback;
         });
     });
 }
-- (void)recheckShopAfterConfirmedFeedBlock:(NSString *)postID actor:(NSString *)actor {
+- (void)recheckFeedAfterConfirmedBlock:(NSString *)postID actor:(NSString *)actor {
     if(!actor.length||!postID.length)return;
     __weak QBController *weakSelf=self;
     for(NSNumber *delay in @[@0.25,@0.65,@1.15,@2.1]){
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(delay.doubleValue*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
             QBController *active=weakSelf;
-            if(active!=QBActiveFeed||![actor isEqual:QBCurrentDramaAccount()]||![active readyForShopCheck])return;
-            NSString *next=QBPostID(QBCurrentPost(active.feed,NO));
+            if(!active||![actor isEqual:QBCurrentDramaAccount()]||![active verifiedDramaSurface])return;
+            NSString *next=QBPostID(QBCurrentPost(active.feed,active.searchPlayback));
             if(next.length&&![next isEqual:postID]){
                 [active considerDrama];
                 [active considerShop];
@@ -2586,8 +2586,16 @@ static __weak QBController *QBActiveSearchPlayback;
                     if(sig.numberOfArguments==2&&sig.methodReturnType[0]=='v')((void(*)(id,SEL))objc_msgSend)(self.feed,next);
                 }
                 [self finish:nil];
-                if(!self.liveHostPlayback&&!self.searchPlayback&&canAutoAdvance)
-                    [self recheckShopAfterConfirmedFeedBlock:postID actor:automatic?feedActor:manualFeedActor];
+                if(!self.liveHostPlayback&&canAutoAdvance)
+                    [self recheckFeedAfterConfirmedBlock:postID actor:automatic?feedActor:manualFeedActor];
+                if(automatic){
+                    // A swipe or surface change can finish while the transport is busy.
+                    // Wake only current UI detectors: they must prove the new target again.
+                    [QBActiveFeed considerDrama];
+                    [QBActiveFeed considerShop];
+                    [QBActiveSearchPlayback considerDrama];
+                    if(QBActiveLiveHost!=self)QBRecheckSettledLive(QBActiveLiveHost.feed);
+                }
                 if(self.liveHostPlayback){
                     QBTraceLiveRoom(@{@"room":postID,@"target":target});
                     if(liveAuto&&!QBLiveShoppingConsentMatches()){
