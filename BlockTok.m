@@ -1578,9 +1578,13 @@ static __weak QBController *QBActiveSearchPlayback;
 @property(nonatomic,strong) QBOverlayPosition *blockPosition;
 @property(nonatomic,strong) QBOverlayPosition *feedbackPosition;
 @property(nonatomic,strong) UIButton *diagnosticButton;
+@property(nonatomic,strong) UIButton *reportButton;
+@property(nonatomic,strong) NSLayoutConstraint *reportTop;
+@property(nonatomic,strong) NSLayoutConstraint *reportTrailing;
 @property(nonatomic,strong) NSLayoutConstraint *diagnosticTop;
 @property(nonatomic,strong) NSLayoutConstraint *diagnosticTrailing;
 - (void)updateDiagnosticButton;
+- (void)updateReportButton;
 - (void)tap:(UIButton *)sender;
 @property(nonatomic,strong) QBOverlayPosition *draggedPosition;
 - (void)updatePlacement;
@@ -1823,6 +1827,9 @@ static __weak QBController *QBActiveSearchPlayback;
             QBTraceEvent(@"Diagnostics",enable?@"Deep diagnostics enabled.":@"Deep diagnostics disabled.",nil);
             [QBActiveFeed updateDiagnosticButton];
             [QBActiveSearchPlayback updateDiagnosticButton];
+            [QBActiveFeed updateReportButton];
+            [QBActiveSearchPlayback updateReportButton];
+            [QBActiveLiveHost updateReportButton];
         }]];
     [dialog addAction:[UIAlertAction actionWithTitle:@"BlockTok updates" style:UIAlertActionStyleDefault
         handler:^(__unused UIAlertAction *action){QBShowUpdates(window,presenter,root);}]];
@@ -1986,6 +1993,69 @@ static __weak QBController *QBActiveSearchPlayback;
     }
     self.diagnosticButton.hidden=YES;
 }
+- (void)updateReportButton {
+    UIView *root=self.feed.viewIfLoaded;
+    BOOL surface=self.liveHostPlayback?QBLiveOpenedSurface(self.feed):
+        (self.searchPlayback?self==QBActiveSearchPlayback&&[self stableSearchPlayback]:QBVerifiedForYou(self.feed));
+    CGRect safe=root.safeAreaLayoutGuide.layoutFrame;
+    CGFloat size=QBDiagnosticButtonSize;
+    if(!QBDeepDiagnostics()||!surface||!root.window||self.button.hidden||
+       CGRectGetWidth(safe)<size+16||CGRectGetHeight(safe)<size+16){
+        self.reportButton.hidden=YES;return;
+    }
+    if(!self.reportButton){
+        UIButton *button=[UIButton buttonWithType:UIButtonTypeSystem];
+        button.translatesAutoresizingMaskIntoConstraints=NO;
+        button.accessibilityLabel=@"Send diagnostics";
+        button.accessibilityHint=@"Opens the report preview.";
+        button.accessibilityIdentifier=@"BlockTok.diagnostics.send";
+        button.tintColor=UIColor.whiteColor;
+        button.backgroundColor=[UIColor colorWithRed:0.14 green:0.26 blue:0.51 alpha:0.96];
+        button.layer.cornerRadius=size/2;
+        [button setImage:[UIImage systemImageNamed:@"paperplane.fill"] forState:UIControlStateNormal];
+        [button addTarget:self action:@selector(openDiagnosticsReport:) forControlEvents:UIControlEventTouchUpInside];
+        [root addSubview:button];
+        self.reportButton=button;
+        self.reportTop=[button.topAnchor constraintEqualToAnchor:root.safeAreaLayoutGuide.topAnchor];
+        self.reportTrailing=[button.trailingAnchor constraintEqualToAnchor:root.safeAreaLayoutGuide.trailingAnchor];
+        [NSLayoutConstraint activateConstraints:@[self.reportTop,self.reportTrailing,
+            [button.widthAnchor constraintEqualToConstant:size],[button.heightAnchor constraintEqualToConstant:size]]];
+    }
+    NSMutableArray<NSValue *> *occupied=[NSMutableArray array];
+    for(QBOverlayPosition *position in @[self.blockPosition,self.feedbackPosition?:self.blockPosition]){
+        CGRect frame=CGRectMake(CGRectGetMaxX(safe)+position.trailing.constant-QBButtonSize,
+            CGRectGetMinY(safe)+position.top.constant,QBButtonSize,QBButtonSize);
+        [occupied addObject:[NSValue valueWithCGRect:CGRectInset(frame,-4,-4)]];
+    }
+    if(self.diagnosticButton&&!self.diagnosticButton.hidden){
+        CGRect frame=CGRectMake(CGRectGetMaxX(safe)+self.diagnosticTrailing.constant-size,
+            CGRectGetMinY(safe)+self.diagnosticTop.constant,size,size);
+        [occupied addObject:[NSValue valueWithCGRect:CGRectInset(frame,-4,-4)]];
+    }
+    CGFloat x=CGRectGetMaxX(safe)-size-12;
+    CGFloat first=fmin(CGRectGetMaxY(safe)-size-8,CGRectGetMinY(safe)+249);
+    for(CGFloat y=first;y>=CGRectGetMinY(safe)+8;y-=size+5){
+        CGRect frame=CGRectMake(x,y,size,size);
+        BOOL clear=YES;
+        for(NSValue *other in occupied)if(CGRectIntersectsRect(frame,other.CGRectValue)){clear=NO;break;}
+        if(!clear)continue;
+        self.reportTop.constant=y-CGRectGetMinY(safe);
+        self.reportTrailing.constant=x+size-CGRectGetMaxX(safe);
+        self.reportButton.hidden=NO;
+        self.reportButton.enabled=QBReportTrace.count||QBReportMarks.count||QBReportExternalOpens.count;
+        if(root.subviews.lastObject!=self.reportButton)[root bringSubviewToFront:self.reportButton];
+        return;
+    }
+    self.reportButton.hidden=YES;
+}
+- (void)openDiagnosticsReport:(UIButton *)sender {
+    if(sender!=self.reportButton||sender.hidden||!QBDeepDiagnostics())return;
+    UIView *root=self.feed.viewIfLoaded;
+    UIWindow *window=root.window;
+    UIViewController *presenter=QBPresenter(window);
+    if(QBUpdateCanPresent(window,presenter,root)&&[root isDescendantOfView:presenter.viewIfLoaded])
+        QBPreviewReport(window,presenter,root);
+}
 - (void)updatePlacement{
     UIView *root=self.feed.viewIfLoaded;
     if(!root||!self.blockPosition||self.dragging)return;
@@ -2005,6 +2075,7 @@ static __weak QBController *QBActiveSearchPlayback;
     [self applyOrigin:blockOrigin forPosition:block inView:root];
     if(feedback)[self applyOrigin:feedback.saved?QBOriginForFraction(feedback.fraction,movement):feedbackDefault forPosition:feedback inView:root];
     [self updateDiagnosticButton];
+    [self updateReportButton];
 }
 - (void)requestConfirmation:(NSString *)handle completion:(void(^)(void))completion{
     UIViewController *p=QBPresenter(self.window);
@@ -3022,6 +3093,7 @@ static void QBRefreshSearchOverlay(UIViewController *vc){
         existing.button.hidden=!(eligible||transitioning);
         existing.button.enabled=eligible&&!existing.busy;
         [existing updateDiagnosticButton];
+        [existing updateReportButton];
         if(eligible){
             QBActiveSearchPlayback=existing;
             [existing updatePlacement];
@@ -3232,6 +3304,7 @@ static void QBRefreshLiveHost(UIViewController *vc) {
     if(eligible&&QBLiveLastCheck.length==0)QBSetLiveCheck(@"Opened LIVE detected; Block button shown.");
     if(!control)return;
     control.button.hidden=!eligible;
+    if(!eligible)control.reportButton.hidden=YES;
     if(eligible){
         if(vc.view.subviews.lastObject!=control.button)[vc.view bringSubviewToFront:control.button];
         [control updatePlacement];
