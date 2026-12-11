@@ -22,7 +22,7 @@ Block accounts TikTok labels **Short Drama** or creators whose posts carry a rec
 
 ## Manual controls & settings
 
-<img src="docs/blocktok-preview.webp" width="100%" alt="BlockTok's red Block button shown on TikTok's For You feed" />
+<img src="docs/blocktok-banner.png" width="100%" alt="BlockTok feature overview with Block and Not Interested buttons on TikTok's For You feed" />
 
 - **Red Block:** Block the visible creator on For You or in supported full-screen search playback, or block the host of an opened LIVE. Confirmation is on by default.
 - **Gray × Not interested:** Send TikTok's native feedback on For You. BlockTok can advance after TikTok confirms it, without blocking the creator or changing LIVE recommendations.
