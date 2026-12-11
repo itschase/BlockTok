@@ -380,10 +380,38 @@ static NSDictionary *QBCurrentLiveHost(UIViewController *vc) {
     NSDictionary *showing=QBLiveRoomSnapshot(QBGet(model,@"currentShowingRoom"));
     return QBLiveSnapshotMatches(current,showing)?current:nil;
 }
+// The room's Shopping Ranking must be visible and explicitly identify the
+// current room owner as its ranked subject. Never read the ranking roster.
+static BOOL QBLiveHasOwnerShoppingRank(id room, NSDictionary *host) {
+    if(!QBLiveSnapshotMatches(host,QBLiveRoomSnapshot(room))||
+       !QBGetTrue(room,NSSelectorFromString(@"hasEcomRankInfo")))return NO;
+    Class rankClass=NSClassFromString(@"HTSLiveEcomRankInfo");
+    Class entryClass=NSClassFromString(@"HTSLiveEcomRankInfo_Rank");
+    id info=QBGet(room,@"ecomRankInfo");
+    if(!rankClass||![info isKindOfClass:rankClass]||!QBGetTrue(info,NSSelectorFromString(@"canShowRank"))||
+       !QBGetTrue(info,NSSelectorFromString(@"hasSelfInfo")))return NO;
+    id entry=QBGet(info,@"selfInfo");
+    if(!entryClass||![entry isKindOfClass:entryClass]||!QBGetTrue(entry,NSSelectorFromString(@"hasUser")))return NO;
+    Class userClass=NSClassFromString(@"HTSLiveUser");
+    id user=QBGet(entry,@"user");
+    if(!userClass||![user isKindOfClass:userClass]||![host[@"target"] isEqual:QBLiveOwnerTarget(user)])return NO;
+    SEL rank=NSSelectorFromString(@"rank");
+    NSMethodSignature *sig=[entry methodSignatureForSelector:rank];
+    if(!sig||sig.numberOfArguments!=2||strcmp(sig.methodReturnType,@encode(long long)))return NO;
+    @try{return ((long long(*)(id,SEL))objc_msgSend)(entry,rank)>0;}
+    @catch(__unused NSException *exception){return NO;}
+}
 static NSString *QBCurrentDramaAccount(void) {
     id service=QBGet(NSClassFromString(@"AWEUserService"),@"sharedService");
     if(!QBGetTrue(service,NSSelectorFromString(@"isLogin")))return nil;
     return QBDirectTarget(QBGet(service,@"currentLoginUser"))[@"user_id"];
+}
+static NSString *QBLiveShoppingConsentAccount;
+static BOOL QBLiveShoppingConsentMatches(void) {
+    if(!QBLiveShoppingConsentAccount.length)return NO;
+    if([QBLiveShoppingConsentAccount isEqualToString:QBCurrentDramaAccount()])return YES;
+    QBLiveShoppingConsentAccount=nil;
+    return NO;
 }
 static NSString *QBDramaConsentAccount;
 static BOOL QBDramaDefaultConsumed;
@@ -601,6 +629,7 @@ static void QBRefreshSearchOverlay(UIViewController *vc);
 @class QBController;
 static __weak QBController *QBPendingFeedback;
 static __weak QBController *QBActiveFeed;
+static __weak QBController *QBActiveLiveHost;
 static __weak QBController *QBActiveSearchPlayback;
 @interface QBController:NSObject
 @property(nonatomic,weak) UIViewController *feed;
@@ -730,9 +759,10 @@ static __weak QBController *QBActiveSearchPlayback;
     BOOL drama=supportsDrama&&QBDramaConsentMatches();
     BOOL supportsShop=QBShopSupported();
     BOOL shop=supportsShop&&QBShopConsentMatches();
-    NSString *message=[NSString stringWithFormat:@"Block confirmation: %@\nShort Drama auto-block: %@\nTikTok Shop auto-block: %@",
+    NSString *message=[NSString stringWithFormat:@"Block confirmation: %@\nShort Drama auto-block: %@\nTikTok Shop auto-block: %@\nShopping Ranking auto-block: %@",
         confirm?@"On":@"Off",supportsDrama?(drama?@"On":@"Off"):@"Unavailable on this TikTok version",
-        supportsShop?(shop?@"On":@"Off"):@"Unavailable on this TikTok version"];
+        supportsShop?(shop?@"On":@"Off"):@"Unavailable on this TikTok version",
+        supportsDrama?(QBLiveShoppingConsentMatches()?@"On for this session":@"Off"):@"Unavailable on this TikTok version"];
     UIAlertController *dialog=[UIAlertController alertControllerWithTitle:@"BlockTok Settings"
         message:message preferredStyle:UIAlertControllerStyleAlert];
     [dialog addAction:[UIAlertAction actionWithTitle:confirm?@"Turn off block confirmation":@"Turn on block confirmation"
@@ -796,6 +826,26 @@ static __weak QBController *QBActiveSearchPlayback;
                     }]];
                     [confirmShop addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
                     [activePresenter presentViewController:confirmShop animated:YES completion:nil];
+                });
+            }]];
+    }
+    if(supportsDrama&&QBCurrentDramaAccount().length){
+        BOOL live=QBLiveShoppingConsentMatches();
+        NSString *account=[QBCurrentDramaAccount() copy];
+        [dialog addAction:[UIAlertAction actionWithTitle:live?@"Turn off Shopping Ranking auto-block":@"Enable Shopping Ranking auto-block"
+            style:live?UIAlertActionStyleDefault:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action){
+                if(live){QBLiveShoppingConsentAccount=nil;return;}
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+                    UIViewController *p=QBPresenter(self.window);
+                    if(!p||[p isKindOfClass:UIAlertController.class]||![account isEqualToString:QBCurrentDramaAccount()])return;
+                    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"Auto-block ranked shopping hosts?"
+                        message:@"When you open a LIVE, BlockTok will block its host only if TikTok identifies the host in that room’s Shopping Ranking. This ends when you switch accounts or restart TikTok."
+                        preferredStyle:UIAlertControllerStyleAlert];
+                    [alert addAction:[UIAlertAction actionWithTitle:@"Enable for this session" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *enable){
+                        if([account isEqualToString:QBCurrentDramaAccount()])QBLiveShoppingConsentAccount=account;
+                    }]];
+                    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+                    [p presentViewController:alert animated:YES completion:nil];
                 });
             }]];
     }
@@ -1170,15 +1220,20 @@ static __weak QBController *QBActiveSearchPlayback;
     [self blockTarget:target postID:postID sender:sender automatic:automatic shop:NO];
 }
 - (void)blockTarget:(NSDictionary *)target postID:(NSString *)postID sender:(UIButton *)sender automatic:(BOOL)automatic shop:(BOOL)shop {
-    if(QBDramaProfileInFlight||self.busy||self.dragging||self.feedbackActive||(shop&&(!automatic||![self readyForShopCheck])))return;
+    if(QBDramaProfileInFlight||self.busy||self.dragging||self.feedbackActive||
+       (QBActiveLiveHost!=self&&QBActiveLiveHost.busy)||
+       (self.liveHostPlayback&&(QBActiveFeed.busy||QBActiveFeed.feedbackActive||QBActiveSearchPlayback.busy))||
+       (shop&&(!automatic||![self readyForShopCheck])))return;
+    BOOL liveAuto=automatic&&self.liveHostPlayback;
     self.window=self.feed.viewIfLoaded.window;
-    NSString *reason=shop?@"TikTok Shop":@"Drama";
+    NSString *reason=liveAuto?@"Shopping Ranking":(shop?@"TikTok Shop":@"Drama");
     void (^pauseAutomatic)(NSString *)=^(NSString *message){
         if(shop){
             QBShopPaused=YES;
             QBShopConsentAccount=nil;
             [NSUserDefaults.standardUserDefaults removeObjectForKey:QBShopOptInKey];
-        }else QBDramaConsentAccount=nil;
+        }else if(liveAuto)QBLiveShoppingConsentAccount=nil;
+        else QBDramaConsentAccount=nil;
         [self feedbackNotice:[NSString stringWithFormat:@"%@ auto-block paused. %@",reason,message]];
     };
     id manager=QBDirectManager();SEL sel=QBDirectSelector(manager);
@@ -1202,10 +1257,15 @@ static __weak QBController *QBActiveSearchPlayback;
         if(QBDirectSelector(manager)!=sel){[self finish:automatic?nil:@"Native transport changed. No block was sent."];return;}
         if(automatic){
             NSString *account=QBCurrentDramaAccount(),*uid=target[@"user_id"];
-            BOOL scope=[self verifiedDramaSurface]&&(!shop||!self.searchPlayback);
-            if(!scope||!QBMayAutoBlockDrama(shop?QBShopConsentAccount:QBDramaConsentAccount,account,uid,postID,QBPostID(current),
-                (shop?QBVerifiedShopSignal(current,self.feed.viewIfLoaded):QBVerifiedDramaSignal(current,self.feed.viewIfLoaded)))||
-                [QBDramaAttemptedAccounts containsObject:uid]||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive){
+            BOOL approved=liveAuto?
+                (QBLiveShoppingConsentMatches()&&
+                 QBMayAutoBlockDramaProfile(QBLiveShoppingConsentAccount,account,uid,
+                    QBLiveHasOwnerShoppingRank(QBGet(self.feed,@"currentRoom"),@{@"room":postID,@"target":target}))):
+                ([self verifiedDramaSurface]&&(!shop||!self.searchPlayback)&&
+                 QBMayAutoBlockDrama(shop?QBShopConsentAccount:QBDramaConsentAccount,account,uid,postID,QBPostID(current),
+                    shop?QBVerifiedShopSignal(current,self.feed.viewIfLoaded):QBVerifiedDramaSignal(current,self.feed.viewIfLoaded)));
+            if(!approved||[QBDramaAttemptedAccounts containsObject:uid]||QBDramaAttemptedAccounts.count>=8||
+               UIApplication.sharedApplication.applicationState!=UIApplicationStateActive){
                 [self finish:nil];return;
             }
             if(!QBDramaAttemptedAccounts)QBDramaAttemptedAccounts=[NSMutableSet set];
@@ -1500,7 +1560,7 @@ static NSDictionary *QBVerifiedOpenDramaProfile(UIViewController *vc) {
 }
 static BOOL QBDramaProfileAvailable(void) {
     return QBVerifiedDramaBuild()&&QBDramaConsentMatches()&&!QBDramaProfileInFlight&&
-        !QBActiveFeed.busy&&!QBActiveFeed.feedbackActive&&!QBActiveSearchPlayback.busy&&QBDramaAttemptedAccounts.count<8&&
+        !QBActiveFeed.busy&&!QBActiveFeed.feedbackActive&&!QBActiveSearchPlayback.busy&&!QBActiveLiveHost.busy&&QBDramaAttemptedAccounts.count<8&&
         (QBLastDramaAttempt<=0||CACurrentMediaTime()-QBLastDramaAttempt>=12.0);
 }
 static void QBConsiderOpenedDramaProfile(UIViewController *vc) {
@@ -1571,6 +1631,26 @@ static void QBRefreshLiveHost(UIViewController *vc) {
     if(eligible){
         if(vc.view.subviews.lastObject!=control.button)[vc.view bringSubviewToFront:control.button];
         [control updatePlacement];
+        QBActiveLiveHost=control;
+        if(!control.busy&&!control.dragging&&QBLiveShoppingConsentMatches()&&
+           QBDramaAttemptedAccounts.count<8&&(QBLastDramaAttempt<=0||CACurrentMediaTime()-QBLastDramaAttempt>=12.0)){
+            // A layout pass may occur frequently. Queue at most one settled
+            // check per second, and never pursue a room after navigation.
+            CFTimeInterval now=CACurrentMediaTime();
+            if(now<control.nextDramaProbeAt||control.dramaCheckQueued)return;
+            control.nextDramaProbeAt=now+1.5;
+            NSDictionary *first=QBCurrentLiveHost(vc);
+            if(!first||[QBDramaAttemptedAccounts containsObject:first[@"target"][@"user_id"]]||
+               !QBLiveHasOwnerShoppingRank(QBGet(vc,@"currentRoom"),first))return;
+            control.dramaCheckQueued=YES;
+            __weak QBController *weakControl=control;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,900*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+                QBController *c=weakControl;c.dramaCheckQueued=NO;
+                if(c!=QBActiveLiveHost||!QBLiveShoppingConsentMatches()||
+                   !QBLiveSnapshotMatches(first,QBCurrentLiveHost(c.feed)))return;
+                [c blockTarget:first[@"target"] postID:first[@"room"] sender:c.button automatic:YES];
+            });
+        }
     }
 }
 static void QBHookLiveHost(void) {
