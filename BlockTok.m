@@ -383,6 +383,7 @@ static char QBLiveAppearanceKey;
 static NSString *QBLiveLastCheck=@"No opened LIVE screen was detected.";
 // Fixed diagnostic events only. No identity, payload, URL or response body.
 static NSMutableArray<NSString *> *QBLiveTrace;
+static NSUInteger QBLiveEarlierEvents;
 static NSString *QBLivePreviousTraceEvent;
 static CFTimeInterval QBLiveTraceEpoch,QBLivePreviousTraceTime;
 static void QBTraceLive(NSString *event) {
@@ -396,7 +397,7 @@ static void QBTraceLive(NSString *event) {
     QBLivePreviousTraceEvent=event;
     QBLivePreviousTraceTime=now;
     [QBLiveTrace addObject:[NSString stringWithFormat:@"+%.1fs %@",now-QBLiveTraceEpoch,event]];
-    if(QBLiveTrace.count>28)[QBLiveTrace removeObjectAtIndex:0];
+    if(QBLiveTrace.count>512){[QBLiveTrace removeObjectAtIndex:0];QBLiveEarlierEvents++;}
 }
 static void QBSetLiveCheck(NSString *status) {
     QBLiveLastCheck=status;
@@ -538,7 +539,10 @@ static BOOL QBLiveShoppingEvidence(UIViewController *vc, NSDictionary *host) {
         NSDictionary *binding=[QBLiveShoppingBagViews objectForKey:bag];
         if(QBVisible(bag)&&[bag isDescendantOfView:vc.viewIfLoaded]&&
            [binding[@"room"] isEqual:host[@"room"]]&&
-           [binding[@"owner"] isEqual:host[@"target"][@"user_id"]])return YES;
+           [binding[@"owner"] isEqual:host[@"target"][@"user_id"]]){
+            QBTraceLive(@"Shop signal: native shopping bag matches the current LIVE host.");
+            return YES;
+        }
     }
     for(id value in QBLiveRoomCandidates(vc)){
         id room=QBLiveUnwrapRoom(value);
@@ -547,7 +551,10 @@ static BOOL QBLiveShoppingEvidence(UIViewController *vc, NSDictionary *host) {
            ![host[@"target"][@"user_id"] isEqual:snapshot[@"owner"]])continue;
         if(QBGetTrue(room,NSSelectorFromString(@"isShopLiveRoom"))||
            (QBGetTrue(room,NSSelectorFromString(@"hasCommerceGoods"))&&
-            QBGetTrue(room,NSSelectorFromString(@"hasCommerceInfo"))))return YES;
+            QBGetTrue(room,NSSelectorFromString(@"hasCommerceInfo")))){
+            QBTraceLive(@"Shop signal: TikTok room commerce data.");
+            return YES;
+        }
 
         id owner=QBGet(room,@"owner");
         id entrance=QBGet(owner,@"ecommerceEntrance");
@@ -558,7 +565,10 @@ static BOOL QBLiveShoppingEvidence(UIViewController *vc, NSDictionary *host) {
         if(entranceClass&&[entrance isKindOfClass:entranceClass]&&
            (QBGetTrue(room,NSSelectorFromString(@"hasCommerceGoods"))||QBGetTrue(room,NSSelectorFromString(@"existedCommerceGoods")))&&
            ((shopClass&&[shop isKindOfClass:shopClass]&&QBString(shop,@"shopId").length)||
-            (showcaseClass&&[showcase isKindOfClass:showcaseClass]&&QBString(showcase,@"showcaseName").length)))return YES;
+            (showcaseClass&&[showcase isKindOfClass:showcaseClass]&&QBString(showcase,@"showcaseName").length))){
+            QBTraceLive(@"Shop signal: host shop or showcase with room goods.");
+            return YES;
+        }
 
         Class infoClass=NSClassFromString(@"HTSLiveEcomRankInfo");
         Class entryClass=NSClassFromString(@"HTSLiveEcomRankInfo_Rank");
@@ -571,7 +581,10 @@ static BOOL QBLiveShoppingEvidence(UIViewController *vc, NSDictionary *host) {
         NSString *userID=userClass&&[user isKindOfClass:userClass]?QBLiveConsistentInteger(user,@[@"userID",@"userIDString",@"idStr",@"id_p"],&conflict):nil;
         NSString *rankedID=rankedClass&&[ranked isKindOfClass:rankedClass]?QBLiveConsistentInteger(ranked,@[@"idStr",@"id_p"],&conflict):nil;
         NSString *hostID=host[@"target"][@"user_id"];
-        if(!conflict&&(userID||rankedID)&&(!userID||[userID isEqual:hostID])&&(!rankedID||[rankedID isEqual:hostID]))return YES;
+        if(!conflict&&(userID||rankedID)&&(!userID||[userID isEqual:hostID])&&(!rankedID||[rankedID isEqual:hostID])){
+            QBTraceLive(@"Shop signal: room ranking matches the current host.");
+            return YES;
+        }
     }
     return NO;
 }
@@ -1047,6 +1060,7 @@ static __weak QBController *QBActiveSearchPlayback;
     [dialog addAction:[UIAlertAction actionWithTitle:@"Copy LIVE diagnostics" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
         NSString *shopStatus=QBLiveShoppingConfigured(QBCurrentDramaAccount())?(QBLiveShoppingConsentMatches()?@"On":@"On (paused)"):@"Off";
         NSString *history=QBLiveTrace.count?[QBLiveTrace componentsJoinedByString:@"\n"]:@"No LIVE events captured.";
+        if(QBLiveEarlierEvents)history=[NSString stringWithFormat:@"Earlier events omitted: %lu\n%@",(unsigned long)QBLiveEarlierEvents,history];
         NSString *report=[NSString stringWithFormat:@"BlockTok %s LIVE diagnostics\nTikTok %@ | iOS %@\nLIVE Shop: %@ | Chain: %lu/8\nLast LIVE check: %@\n%@",
             BLOCKTOK_VERSION,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"?",
             UIDevice.currentDevice.systemVersion,shopStatus,(unsigned long)QBLiveShopAttemptsSinceGesture,QBLiveLastCheck,history];
@@ -2020,8 +2034,13 @@ static void QBHookLiveShopSignal(void) {
             dispatch_async(dispatch_get_main_queue(),^{
                 UIViewController *vc=QBActiveLiveHost.feed;
                 if(vc&&QBGet(vc,@"viewModel")==object){
-                    if(event==@selector(scrollViewWillBeginDragging:)&&payload==QBLiveCollection(vc)&&QBLiveOpenedSurface(vc))
+                    if(event==@selector(scrollViewWillBeginDragging:)&&payload==QBLiveCollection(vc)&&QBLiveOpenedSurface(vc)){
                         QBLiveShopAttemptsSinceGesture=0;
+                        QBTraceLive(@"LIVE pager drag reset the chain.");
+                    }else if(event==NSSelectorFromString(@"setCurrentShowingRoom:"))
+                        QBTraceLive(@"TikTok reported a change to the shown LIVE room.");
+                    else
+                        QBTraceLive(@"LIVE pager settled; rechecking the visible host.");
                     QBRecheckSettledLive(vc);
                 }
             });
