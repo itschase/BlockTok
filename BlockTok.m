@@ -329,6 +329,26 @@ static BOOL QBMayAutoBlockDrama(NSString *consentAccount, NSString *activeAccoun
 static const char *QBType(const char *type){while(type&&*type&&strchr("rnNoORV",*type))type++;return type;}
 // 48.1.0: match the room slide controller's room against its visible model,
 // not against a feed preview, a guest, or a user listed in a ranking.
+typedef NS_ENUM(NSInteger,QBFollowState){QBFollowUnknown=-1,QBNotFollowing=0,QBFollowing=1};
+static QBFollowState QBReadNativeFollow(id subject, SEL statusSelector, SEL followSelector) {
+    if(!subject||!statusSelector||!followSelector)return QBFollowUnknown;
+    @try{
+        NSMethodSignature *f=[subject methodSignatureForSelector:followSelector];
+        if(!f||f.numberOfArguments!=2||strcmp(QBType(f.methodReturnType),@encode(BOOL)))return QBFollowUnknown;
+        if(((BOOL(*)(id,SEL))objc_msgSend)(subject,followSelector))return QBFollowing;
+        NSMethodSignature *n=[subject methodSignatureForSelector:statusSelector];
+        if(!n||n.numberOfArguments!=2||strcmp(QBType(n.methodReturnType),@encode(long long)))return QBFollowUnknown;
+        long long value=((long long(*)(id,SEL))objc_msgSend)(subject,statusSelector);
+        if(value==0)return QBNotFollowing;
+        if(value==1||value==2)return QBFollowing;
+    }@catch(__unused NSException *exception){}
+    return QBFollowUnknown;
+}
+static QBFollowState QBFeedFollowState(id user) {
+    Class model=NSClassFromString(@"AWEUserModel");
+    if(!model||![user isKindOfClass:model])return QBFollowUnknown;
+    return QBReadNativeFollow(user,NSSelectorFromString(@"followStatus"),NSSelectorFromString(@"following"));
+}
 static NSString *QBLivePositiveInteger(id object, NSString *name) {
     id value=QBGet(object,name);
     if([object isKindOfClass:NSDictionary.class]||value){
@@ -1126,6 +1146,7 @@ static __weak QBController *QBActiveSearchPlayback;
         }
         if(QBDirectSelector(manager)!=sel){[self finish:automatic?nil:@"Native transport changed. No block was sent."];return;}
         if(automatic){
+            if(!self.liveHostPlayback&&QBFeedFollowState(QBAuthor(current))!=QBNotFollowing){[self finish:nil];return;}
             NSString *account=QBCurrentDramaAccount(),*uid=target[@"user_id"];
             if(!QBMayAutoBlockDrama(QBDramaConsentAccount,account,uid,postID,QBPostID(current),
                 QBVerifiedDramaSignal(current,self.feed.viewIfLoaded))||[QBDramaAttemptedAccounts containsObject:uid]||
@@ -1417,6 +1438,7 @@ static NSDictionary *QBVerifiedOpenDramaProfile(UIViewController *vc) {
     NSDictionary *target=QBDirectTarget(user);
     UIViewController *visibleProfile=QBProfile(window,nil,@[]);
     if(!target||!QBHasNativeDramaCategory(user)||!visibleProfile||
+       QBFeedFollowState(user)!=QBNotFollowing||QBFeedFollowState(QBProfileUser(visibleProfile))!=QBNotFollowing||
        ![target isEqual:QBDirectTarget(QBProfileUser(visibleProfile))])return nil;
     for(NSString *key in @[@"user",@"userModel",@"profileUser",@"targetUser",@"userInfo"]){
         id other=QBGet(vc,key);
