@@ -292,6 +292,11 @@ static NSDictionary *QBDirectTarget(id user){
     if(!sec.length||sec.length>256||[sec rangeOfCharacterFromSet:safe.invertedSet].location!=NSNotFound||!handle.length)return nil;
     return @{@"user_id":uid,@"sec_user_id":sec,@"handle":handle};
 }
+static BOOL QBIsShortDramaCategory(id category, BOOL hasCategory) {
+    if(!hasCategory||![category isKindOfClass:NSString.class])return NO;
+    NSString *name=[(NSString *)category stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    return [name compare:@"Short Drama" options:NSCaseInsensitiveSearch|NSLiteralSearch]==NSOrderedSame;
+}
 static BOOL QBMayAutoBlockDrama(NSString *consentAccount, NSString *activeAccount, NSString *targetAccount,
                                 NSString *expectedPost, NSString *actualPost, BOOL nativeProof) {
     return nativeProof&&consentAccount.length&&[consentAccount isEqualToString:activeAccount]&&
@@ -327,23 +332,37 @@ static BOOL QBOrganicDramaPost(id model) {
     }
     return YES;
 }
-// 48.1.0 ships this native Swift view type in its MicroSeries module.
-// Neither post captions nor plain labels are evidence. The same cell must
-// expose the current centered post and its complete creator identity.
-static BOOL QBVerifiedDramaControl(id post, UIView *root) {
+// Both native signals must belong to the centered post's matching creator.
+static BOOL QBVerifiedDramaSignal(id post, UIView *root) {
     if(!QBOrganicDramaPost(post)||!root.window)return NO;
+    NSDictionary *target=QBDirectTarget(QBAuthor(post));
+    if(!target)return NO;
+    // 48.1.0 declares AWEAwemeModel.author as AWEUserModel and its category as NSString.
+    // Do not accept alternate projections, captions, bios, or post-level categories.
+    Class userClass=NSClassFromString(@"AWEUserModel");
+    id author=QBGet(post,@"author");
+    BOOL category=userClass&&[author isKindOfClass:userClass]&&[target isEqual:QBDirectTarget(author)]&&
+        QBIsShortDramaCategory(QBGet(author,@"category"),QBGetTrue(author,NSSelectorFromString(@"haveCategory")));
     NSMutableArray *views=[NSMutableArray array];QBViews(root,views);
-    for(UIView *v in views){
-        const char *name=class_getName(v.class);
-        if(!name||strcmp(name,"_TtC21TikTokMicroSeriesImplP33_92633D17A5C65C222B1C131486CA008419DramaTapToWatchView"))continue;
-        for(UIView *ancestor=v.superview;ancestor&&ancestor!=root;ancestor=ancestor.superview){
-            if(![ancestor isKindOfClass:UITableViewCell.class]&&![ancestor isKindOfClass:UICollectionViewCell.class])continue;
-            if(!QBCenter(ancestor,root))break;
-            id captured=objc_getAssociatedObject(ancestor,&QBCellModelKey);
-            id direct=QBModel(QBGet(ancestor,@"viewController"))?:QBModel(QBGet(ancestor,@"yy_viewController"))?:QBModel(ancestor);
-            if((captured&&!QBModelsMatch(captured,post))||(direct&&!QBModelsMatch(direct,post)))break;
-            if(QBModelsMatch(captured?:direct,post))return YES;
-            break;
+    for(UIView *cell in views){
+        if(![cell isKindOfClass:UITableViewCell.class]&&![cell isKindOfClass:UICollectionViewCell.class])continue;
+        if(!QBCenter(cell,root))continue;
+        id captured=objc_getAssociatedObject(cell,&QBCellModelKey);
+        id direct=QBModel(QBGet(cell,@"viewController"))?:QBModel(QBGet(cell,@"yy_viewController"))?:QBModel(cell);
+        if((captured&&!QBModelsMatch(captured,post))||(direct&&!QBModelsMatch(direct,post)))continue;
+        if(!QBModelsMatch(captured?:direct,post)||![target isEqual:QBDirectTarget(QBAuthor(captured?:direct))])continue;
+        if(category)return YES;
+
+        // This exact Swift view is native MicroSeries UI, not text a creator can type.
+        NSMutableArray *contents=[NSMutableArray array];QBViews(cell,contents);
+        for(UIView *v in contents){
+            const char *name=class_getName(v.class);
+            if(!name||strcmp(name,"_TtC21TikTokMicroSeriesImplP33_92633D17A5C65C222B1C131486CA008419DramaTapToWatchView"))continue;
+            UIView *ancestor=v.superview;
+            for(;ancestor&&ancestor!=cell;ancestor=ancestor.superview){
+                if([ancestor isKindOfClass:UITableViewCell.class]||[ancestor isKindOfClass:UICollectionViewCell.class])break;
+            }
+            if(ancestor==cell)return YES;
         }
     }
     return NO;
@@ -529,7 +548,7 @@ static __weak QBController *QBActiveFeed;
                         if(!confirmPresenter||[confirmPresenter isKindOfClass:UIAlertController.class]||
                            ![account isEqualToString:QBCurrentDramaAccount()])return;
                         UIAlertController *confirmDrama=[UIAlertController alertControllerWithTitle:@"Auto-block Short Drama?"
-                            message:@"BlockTok will block the creator of a verified TikTok drama card shown on For You. This is an account block, not a hide. It ends when you switch accounts or restart TikTok."
+                            message:@"BlockTok will block creators whose TikTok profile category is Short Drama, or whose post has TikTok’s built-in drama card, when shown on For You. This is an account block, not a hide. It ends when you switch accounts or restart TikTok."
                             preferredStyle:UIAlertControllerStyleAlert];
                         [confirmDrama addAction:[UIAlertAction actionWithTitle:@"Enable for this session" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *confirmAction){
                             if([account isEqualToString:QBCurrentDramaAccount()]){
@@ -779,7 +798,7 @@ static __weak QBController *QBActiveFeed;
         NSString *uid=target[@"user_id"];
         if([QBDramaAttemptedAccounts containsObject:uid?:@""]||
            !QBMayAutoBlockDrama(QBDramaConsentAccount,QBCurrentDramaAccount(),uid,postID,postID,
-              QBVerifiedDramaControl(post,controller.feed.viewIfLoaded))){
+              QBVerifiedDramaSignal(post,controller.feed.viewIfLoaded))){
             controller.dramaCheckQueued=NO;return;
         }
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,450*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
@@ -789,7 +808,7 @@ static __weak QBController *QBActiveFeed;
             id current=QBCurrentPost(currentController.feed,NO);
             if(![target isEqual:QBDirectTarget(QBAuthor(current))]||
                !QBMayAutoBlockDrama(QBDramaConsentAccount,QBCurrentDramaAccount(),uid,postID,QBPostID(current),
-                  QBVerifiedDramaControl(current,currentController.feed.viewIfLoaded)))return;
+                  QBVerifiedDramaSignal(current,currentController.feed.viewIfLoaded)))return;
             [currentController blockTarget:target postID:postID sender:currentController.button automatic:YES];
         });
     });
@@ -815,7 +834,7 @@ static __weak QBController *QBActiveFeed;
         if(automatic){
             NSString *account=QBCurrentDramaAccount(),*uid=target[@"user_id"];
             if(!QBMayAutoBlockDrama(QBDramaConsentAccount,account,uid,postID,QBPostID(current),
-                QBVerifiedDramaControl(current,self.feed.viewIfLoaded))||[QBDramaAttemptedAccounts containsObject:uid]||
+                QBVerifiedDramaSignal(current,self.feed.viewIfLoaded))||[QBDramaAttemptedAccounts containsObject:uid]||
                 !QBVerifiedForYou(self.feed)||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive){
                 [self finish:nil];return;
             }

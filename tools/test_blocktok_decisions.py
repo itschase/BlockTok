@@ -58,6 +58,12 @@ int main(void) {
         check(QBFeedbackPostMatches(@"1",@"1"), "native feedback remains on the original post");
         check(!QBFeedbackPostMatches(@"1",@"2"), "scrolling cancels feedback");
         check(!QBFeedbackPostMatches(@"",@"")&&!QBFeedbackPostMatches(@"1",nil), "missing post IDs cannot send feedback");
+        check(QBIsShortDramaCategory(@"Short Drama",YES), "exact trusted profile category matches independently of a card");
+        check(QBIsShortDramaCategory(@" short drama ",YES), "category ignores only case and surrounding whitespace");
+        check(!QBIsShortDramaCategory(@"Short Drama",NO), "category not populated by native author does not qualify");
+        check(!QBIsShortDramaCategory(@"Short Drama Channel",YES), "lookalike category does not qualify");
+        check(!QBIsShortDramaCategory(@"Drama",YES), "broader category does not qualify");
+        check(!QBIsShortDramaCategory(@42,YES)&&!QBIsShortDramaCategory(nil,YES), "numeric and absent payloads do not qualify");
         check(QBMayAutoBlockDrama(@"1",@"1",@"2",@"post-a",@"post-a",YES), "verified session, creator, post, and native proof pass");
         check(!QBMayAutoBlockDrama(@"1",@"3",@"2",@"post-a",@"post-a",YES), "account switching revokes the previous consent");
         check(!QBMayAutoBlockDrama(@"1",@"1",@"1",@"post-a",@"post-a",YES), "automatic mode never targets the signed-in account");

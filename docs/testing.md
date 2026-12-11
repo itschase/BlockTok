@@ -46,7 +46,7 @@ The macOS build runs the same identity and reply checks used by the tweak agains
 ## 1.2.0 candidate: Short Drama and LIVE
 
 - On TikTok 48.1.0, open BlockTok Settings and explicitly enable automatic drama blocking for the session. Keep a separate recovery account and check Blocked accounts after any attempt.
-- Use a supported native “Tap to watch this drama” card on For You. A normal upload using those words in a caption, an ad, a different tab, and a view that cannot be matched to the current creator must not auto-block. Matching a profile category alone is not supported.
+- Use a supported native “Tap to watch this drama” card on For You. A normal upload using those words in a caption, an ad, a different tab, and a view that cannot be matched to the current creator must not auto-block. Also test a creator whose TikTok profile category is exactly Short Drama on a post with no drama card. This path requires TikTok to supply the category on the centered post’s native author; it never fetches or opens the profile. A matching bio or display name must not trigger it.
 - Quickly swipe away before the post settles, leave For You, switch TikTok accounts, and restart TikTok. Old consent must not apply after changing accounts or restarting. Auto-blocking stops when a request returns an uncertain outcome. There is no retry, and the same creator cannot be auto-blocked twice in one app session.
 - LIVE feedback is not included in the candidate. Do not interpret a removed preview as accepted feedback; the ordinary native video path is separate. A read-only binary inspection identifies distinct live-room services but does not prove which For You preview context and callback confirm a LIVE dislike.
 
