@@ -173,7 +173,7 @@ static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArra
 @interface QBReportPreviewController : UIViewController
 @property(nonatomic,copy) NSDictionary *report;
 @property(nonatomic,strong) UIBarButtonItem *sendButton;
-- (void)confirmPublicIssue;
+- (void)chooseDelivery;
 - (void)upload:(BOOL)publicIssue;
 @end
 
@@ -184,14 +184,7 @@ static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArra
     self.view.backgroundColor=UIColor.systemBackgroundColor;
     self.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemCancel
         target:self action:@selector(cancel)];
-    __weak QBReportPreviewController *weakSelf=self;
-    self.sendButton=[[UIBarButtonItem alloc] initWithTitle:@"Send" image:nil primaryAction:nil menu:
-        [UIMenu menuWithTitle:@"Send diagnostics" children:@[
-            [UIAction actionWithTitle:@"Send privately" image:[UIImage systemImageNamed:@"lock"] identifier:nil
-                handler:^(__unused UIAction *action){[weakSelf upload:NO];}],
-            [UIAction actionWithTitle:@"Create public GitHub issue" image:[UIImage systemImageNamed:@"globe"] identifier:nil
-                handler:^(__unused UIAction *action){[weakSelf confirmPublicIssue];}]
-        ]]];
+    self.sendButton=[[UIBarButtonItem alloc] initWithTitle:@"Send" style:UIBarButtonItemStyleDone target:self action:@selector(chooseDelivery)];
     self.navigationItem.rightBarButtonItem=self.sendButton;
     UITextView *preview=[UITextView new];
     preview.editable=NO;
@@ -222,13 +215,15 @@ static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArra
     objc_setAssociatedObject(alert,&QBOwnedPresentationKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [self presentViewController:alert animated:YES completion:nil];
 }
-- (void)confirmPublicIssue {
+- (void)chooseDelivery {
     if(!self.viewIfLoaded.window||self.presentedViewController||!self.sendButton.enabled)return;
-    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"Create a public GitHub issue?"
-        message:@"Anyone can read and copy this redacted report on GitHub. The server copy expires after 7 days, but the public GitHub copy does not. Nothing is posted unless you confirm." preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"Send diagnostics"
+        message:@"Private reports expire after 7 days. If you choose to post on GitHub, anyone can read and copy the redacted report there, and the GitHub copy does not expire." preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
     __weak QBReportPreviewController *weakSelf=self;
-    [alert addAction:[UIAlertAction actionWithTitle:@"Send for public posting" style:UIAlertActionStyleDefault
+    [alert addAction:[UIAlertAction actionWithTitle:@"Send privately" style:UIAlertActionStyleDefault
+        handler:^(__unused UIAlertAction *action){[weakSelf upload:NO];}]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Post publicly on GitHub" style:UIAlertActionStyleDefault
         handler:^(__unused UIAlertAction *action){[weakSelf upload:YES];}]];
     objc_setAssociatedObject(alert,&QBOwnedPresentationKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [self presentViewController:alert animated:YES completion:nil];
