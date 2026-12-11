@@ -1063,7 +1063,7 @@ static __weak QBController *QBActiveSearchPlayback;
     });
 }
 - (BOOL)readyForShopCheck {
-    if(self!=QBActiveFeed||self.searchPlayback||self.busy||self.dragging||self.feedbackActive||
+    if(QBDramaProfileInFlight||![self verifiedDramaSurface]||self.searchPlayback||self.busy||self.dragging||self.feedbackActive||
        UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||!QBShopSupported()||
        !QBShopConsentMatches()||!QBVerifiedForYou(self.feed)||QBDramaAttemptedAccounts.count>=8||
        (QBLastDramaAttempt>0&&CACurrentMediaTime()-QBLastDramaAttempt<12.0))return NO;
@@ -1146,7 +1146,7 @@ static __weak QBController *QBActiveSearchPlayback;
         if(QBDirectSelector(manager)!=sel){[self finish:automatic?nil:@"Native transport changed. No block was sent."];return;}
         if(automatic){
             NSString *account=QBCurrentDramaAccount(),*uid=target[@"user_id"];
-            BOOL scope=shop?(!self.searchPlayback&&self==QBActiveFeed&&QBVerifiedForYou(self.feed)):[self verifiedDramaSurface];
+            BOOL scope=[self verifiedDramaSurface]&&(!shop||!self.searchPlayback);
             if(!scope||!QBMayAutoBlockDrama(shop?QBShopConsentAccount:QBDramaConsentAccount,account,uid,postID,QBPostID(current),
                 (shop?QBVerifiedShopSignal(current,self.feed.viewIfLoaded):QBVerifiedDramaSignal(current,self.feed.viewIfLoaded)))||
                 [QBDramaAttemptedAccounts containsObject:uid]||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive){
