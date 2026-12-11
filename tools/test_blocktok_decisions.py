@@ -113,6 +113,14 @@ int main(void) {
         check([sequence[2][0] isEqual:sequence[3][0]]&&[sequence[2][3] isEqual:@3]&&[sequence[3][3] isEqual:@32],
             "millisecond tie retains both operations without a manufactured timestamp");
         check([QBReportCodes(@"external",@"#2 | Type: requested | GBLStreamMediaCoverView").firstObject isEqual:@"requested"], "cover does not relabel open");
+        NSString *manualPrelude=@"#1 | Type: observed | LIVE labels: v31 r31 h31 prior30 b30 | Handoff prelude | Last BlockTok LIVE Block tap 538 ms ago, visit 30 (timing only) | Native selector: tap:";
+        NSArray *manualDetails=QBReportDetails(@"external",manualPrelude);
+        check([manualDetails containsObject:@"Native selector: tap:"]&&
+            [manualDetails containsObject:@"LIVE labels: v31 r31 h31 prior30 b30"]&&
+            [QBReportCodes(@"external",manualPrelude).firstObject isEqual:@"observed"],
+            "prior room tap survives export as context on an observed row");
+        check(![QBReportDetails(@"external",@"#1 | Type: observed | Handoff prelude | no nearby block send observed") containsObject:@"Native selector: tap:"],
+            "pre-block open does not acquire a manual tap");
         check([QBReportDetails(@"external",@"#2 | Type: requested | App image UUID: 11111111-1111-1111-1111-111111111111 | App call site: f2 +0x1234 | App call site: https://example.invalid") count]==2,
               "upload preserves valid image UUID and return offset but rejects URL-shaped data");
         NSArray *images=@[@"App image UUID: 11111111-1111-1111-1111-111111111111",

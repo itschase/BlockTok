@@ -489,6 +489,9 @@ static NSMutableArray<NSArray *> *QBReportNativeActions;
 static NSMutableOrderedSet<NSArray *> *QBReportContexts;
 static NSString *QBLastActionType;
 static CFTimeInterval QBLastActionAt;
+static CFTimeInterval QBLastLiveManualTapAt;
+static NSUInteger QBLastLiveManualTapVisit;
+static __weak UIViewController *QBLastLiveManualTapController;
 static CFTimeInterval QBReportContextUntil;
 static void QBTraceEvent(NSString *scope, NSString *event, NSString *context) {
     if(!NSThread.isMainThread||!event.length)return;
@@ -1841,6 +1844,7 @@ static __weak QBController *QBActiveSearchPlayback;
             [QBReportExternalOpens removeAllObjects];
             [QBReportNativeActions removeAllObjects];
             [QBReportContexts removeAllObjects];QBReportContextUntil=0;QBResetLiveDiagBlock();
+            QBLastLiveManualTapAt=0;QBLastLiveManualTapVisit=0;QBLastLiveManualTapController=nil;
             [QBLiveTrace removeAllObjects];QBLiveEarlierEvents=0;
             QBLivePreviousTraceEvent=nil;QBLiveTraceEpoch=CACurrentMediaTime();
         }]];
@@ -2288,6 +2292,12 @@ static __weak QBController *QBActiveSearchPlayback;
     if(self.liveHostPlayback){
         NSDictionary *host=QBCurrentLiveHost(self.feed);
         if(!host){QBSetLiveCheck(@"Screen detected, but host identity was incomplete or changed.");[self feedbackNotice:@"TikTok hasn’t provided a verifiable LIVE host yet. No block was sent."];return;}
+        if(QBDeepDiagnostics()&&sender==self.button){
+            QBTraceObservedLiveRoom(host);
+            QBLastLiveManualTapAt=CACurrentMediaTime();
+            QBLastLiveManualTapVisit=QBObservedRoom&&[QBLiveTraceRoomLabels[host[@"room"]] unsignedIntegerValue]==QBObservedRoom?QBObservedVisit:0;
+            QBLastLiveManualTapController=self.feed;
+        }
         [self blockTarget:host[@"target"] postID:host[@"room"] sender:sender automatic:NO];
         return;
     }
@@ -3770,6 +3780,9 @@ static void QBTraceLiveInterruptionLink(NSString *event, NSUInteger incident, QB
     NSString *action=now-QBLastActionAt<=5.0?(QBLastActionType?:@"unknown"):@"unknown";
     NSString *prelude=[NSString stringWithFormat:@"%@ | %@ | nearby action type: %@ (timing only)",
         opening?@"Handoff prelude":@"Popup context",entry,action];
+    if(opening&&QBLastLiveManualTapController==control.feed&&QBLastLiveManualTapAt>0&&now-QBLastLiveManualTapAt<=5.0)
+        prelude=[prelude stringByAppendingFormat:@" | Last BlockTok LIVE Block tap %.0f ms ago, visit %@ (timing only) | Native selector: tap:",
+            (now-QBLastLiveManualTapAt)*1000,QBLastLiveManualTapVisit?[@(QBLastLiveManualTapVisit) stringValue]:@"unknown"];
     if(opening&&QBLiveDiagPresentationAt>0&&now-QBLiveDiagPresentationAt<=5.0)
         prelude=[prelude stringByAppendingFormat:@" | presentation requested %.0f ms ago; visibility independent | UI class: %@",
             (now-QBLiveDiagPresentationAt)*1000,QBLiveDiagPresentationClass];
