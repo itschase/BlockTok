@@ -81,6 +81,16 @@ int main(void) {
         check(QBFeedbackPostMatches(@"1",@"1"), "native feedback remains on the original post");
         check(!QBFeedbackPostMatches(@"1",@"2"), "scrolling cancels feedback");
         check(!QBFeedbackPostMatches(@"",@"")&&!QBFeedbackPostMatches(@"1",nil), "missing post IDs cannot send feedback");
+        NSDictionary *rendererProof=@{@"renderer":@YES,@"post":@"1",@"target":QBDirectTarget(a),@"products":@[@"123"]};
+        check(QBKeepShopRendererBinding(rendererProof,@"1",QBDirectTarget(a)), "weaker callback cannot discard exact renderer proof");
+        check(!QBKeepShopRendererBinding(rendererProof,@"2",QBDirectTarget(a)), "different post cannot reuse renderer proof");
+        check(!QBKeepShopRendererBinding(rendererProof,@"1",QBDirectTarget(different)), "different creator cannot reuse renderer proof");
+        check(QBMayNavigateInFlight(YES,YES,YES,NO,YES), "active verified automatic request permits early paging");
+        check(!QBMayNavigateInFlight(NO,YES,YES,NO,YES), "unstarted native request never pages early");
+        check(!QBMayNavigateInFlight(YES,YES,YES,YES,YES), "external handoff never pages early");
+        check(!QBMayNavigateInFlight(YES,YES,NO,NO,YES), "background playback never pages early");
+        check(!QBMayNavigateInFlight(YES,NO,YES,NO,YES), "manual transaction still waits for confirmation");
+        check(!QBMayNavigateInFlight(YES,YES,YES,NO,NO), "replaced controller transaction cannot page early");
         check(QBIsShortDramaCategory(@"Short Drama",YES), "exact trusted profile category matches independently of a card");
         check(QBIsShortDramaCategory(@" short drama ",YES), "category ignores only case and surrounding whitespace");
         check(!QBIsShortDramaCategory(@"Short Drama",NO), "category not populated by native author does not qualify");

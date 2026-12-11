@@ -359,6 +359,14 @@ static BOOL QBShopRendererProof(BOOL adStatusVerified, BOOL boundCommerceModel, 
     return (closedLoop&&QBShopProductIDsValid(aggregateIDs))||
         (platformProduct&&platformID&&QBShopProductIDsValid(@[platformID]));
 }
+// A secondary anchor callback must not erase stronger proof for the same post.
+static BOOL QBKeepShopRendererBinding(NSDictionary *existing,NSString *postID,NSDictionary *target) {
+    return [existing[@"renderer"] boolValue]&&
+        QBShopBindingMatches(target,existing[@"target"],postID,existing[@"post"],existing[@"products"]);
+}
+static BOOL QBMayNavigateInFlight(BOOL started,BOOL automatic,BOOL active,BOOL handoff,BOOL stillCurrent) {
+    return started&&automatic&&active&&!handoff&&stillCurrent;
+}
 static const char *QBType(const char *type){while(type&&*type&&strchr("rnNoORV",*type))type++;return type;}
 // 48.1.0: match the room slide controller's room against its visible model,
 // not against a feed preview, a guest, or a user listed in a ranking.
@@ -461,7 +469,7 @@ static void QBTraceEvent(NSString *scope, NSString *event, NSString *context) {
         NSMutableArray *trace=mark?QBReportMarks:QBReportTrace;
         NSArray *row=@[@(now-QBLiveTraceEpoch),scope,event];
         [trace addObject:row];
-        if(trace.count>(mark?16:220))[trace removeObjectAtIndex:0];
+        if(trace.count>(mark?32:420))[trace removeObjectAtIndex:0];
         if([scope isEqual:@"External open"]){
             if(!QBReportExternalOpens)QBReportExternalOpens=[NSMutableArray array];
             [QBReportExternalOpens addObject:row];
@@ -889,9 +897,10 @@ static BOOL QBManualFeedBlockKnown(NSString *actor, NSString *target) {
     return actor.length&&target.length&&[QBConfirmedManualFeedBlocks containsObject:@[actor,target]];
 }
 static CFTimeInterval QBLastDramaAttempt;
+static NSUInteger QBAutoSendSequence,QBAutoSendLease;
 static const CFTimeInterval QBFeedBlockCooldown=3.0;
 static const CFTimeInterval QBFeedProbeSpacing=0.65;
-static const int64_t QBFeedSettleMillis=180;
+static const int64_t QBFeedSettleMillis=130;
 static CFTimeInterval QBLastLiveShopAttempt;
 static NSString *QBLiveRecentExternalAccount;
 static CFTimeInterval QBLiveRecentExternalAt;
@@ -1176,6 +1185,8 @@ static void QBCaptureFeedShopBinding(id model, id sourceContext, BOOL reconfigur
     NSString *postID=QBPostID(aweme);
     NSDictionary *target=QBDirectTarget(QBAuthor(aweme));
     if(!postID.length||!target||!QBOrganicDramaPost(aweme))return;
+    NSDictionary *existing=QBShopPostBindings[postID];
+    if(QBKeepShopRendererBinding(existing,postID,target))return;
     if(reconfigured)[QBShopPostBindings removeObjectForKey:postID];
     if(![model isKindOfClass:modelClass]||!QBShopNativeFlag(model,@"isFullClosedLoop",YES)||
        !QBShopNativeFlag(model,@"isAd",NO))return;
@@ -1504,6 +1515,8 @@ static __weak QBController *QBActiveSearchPlayback;
 @property(nonatomic) BOOL dragging;
 @property(nonatomic) BOOL dramaCheckQueued;
 @property(nonatomic) CFTimeInterval nextDramaProbeAt;
+@property(nonatomic,copy) NSString *deferredDramaPost;
+@property(nonatomic) NSUInteger deferredDramaTicket;
 - (void)considerDrama;
 @property(nonatomic) BOOL shopCheckQueued;
 @property(nonatomic) CFTimeInterval nextShopProbeAt;
@@ -2216,6 +2229,26 @@ static __weak QBController *QBActiveSearchPlayback;
     }
     return YES;
 }
+// Queue a fresh verification, never a native request against an off-screen post.
+- (void)recheckDramaAfterCooldown:(NSString *)actor {
+    if(!actor.length||![actor isEqual:QBCurrentDramaAccount()]||![self verifiedDramaSurface])return;
+    NSTimeInterval delay=QBFeedCooldownRemaining(CACurrentMediaTime(),QBLastDramaAttempt,QBFeedBlockCooldown);
+    if(delay<=0)return;
+    NSString *postID=[QBPostID(QBCurrentPost(self.feed,self.searchPlayback)) copy];
+    if(!postID.length||[self.deferredDramaPost isEqual:postID])return;
+    self.deferredDramaPost=postID;
+    NSUInteger ticket=++self.deferredDramaTicket;
+    __weak QBController *weakSelf=self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)((delay+0.04)*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+        QBController *current=weakSelf;
+        if(!current||current.deferredDramaTicket!=ticket)return;
+        current.deferredDramaPost=nil;
+        if(![actor isEqual:QBCurrentDramaAccount()]||
+           !QBFeedbackPostMatches(postID,QBPostID(QBCurrentPost(current.feed,current.searchPlayback))))return;
+        current.nextDramaProbeAt=0;
+        [current considerDrama];
+    });
+}
 - (void)considerDrama {
     if(self.dramaCheckQueued||
        !QBVerifiedDramaBuild()||![self verifiedDramaSurface]||
@@ -2229,7 +2262,11 @@ static __weak QBController *QBActiveSearchPlayback;
     __weak QBController *weakSelf=self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,QBFeedSettleMillis*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
         QBController *controller=weakSelf;
-        if(![actor isEqual:QBCurrentDramaAccount()]||![controller readyForDramaCheck]){controller.dramaCheckQueued=NO;return;}
+        if(![actor isEqual:QBCurrentDramaAccount()]||![controller readyForDramaCheck]){
+            controller.dramaCheckQueued=NO;
+            [controller recheckDramaAfterCooldown:actor];
+            return;
+        }
         id post=QBCurrentPost(controller.feed,controller.searchPlayback);
         NSString *postID=[QBPostID(post) copy];
         NSDictionary *target=QBDirectTarget(QBAuthor(post));
@@ -2263,6 +2300,7 @@ static __weak QBController *QBActiveSearchPlayback;
             currentController.dramaCheckQueued=NO;
             if(![actor isEqual:QBCurrentDramaAccount()]||![currentController readyForDramaCheck]){
                 if(QBDeepDiagnostics())QBTraceAction(scope,@"Matched drama; send blocked by playback or detector state at recheck.",target);
+                [currentController recheckDramaAfterCooldown:actor];
                 return;
             }
             id current=QBCurrentPost(currentController.feed,currentController.searchPlayback);
@@ -2358,7 +2396,10 @@ static __weak QBController *QBActiveSearchPlayback;
             QBController *active=weakSelf;
             if(active!=QBActiveFeed||![actor isEqual:QBCurrentDramaAccount()]||![active readyForShopCheck])return;
             NSString *next=QBPostID(QBCurrentPost(active.feed,NO));
-            if(next.length&&![next isEqual:postID])[active considerShop];
+            if(next.length&&![next isEqual:postID]){
+                [active considerDrama];
+                [active considerShop];
+            }
         });
     }
 }
@@ -2369,6 +2410,11 @@ static __weak QBController *QBActiveSearchPlayback;
     [self blockTarget:target postID:postID sender:sender automatic:automatic shop:shop markedAccount:nil];
 }
 - (void)blockTarget:(NSDictionary *)target postID:(NSString *)postID sender:(UIButton *)sender automatic:(BOOL)automatic shop:(BOOL)shop markedAccount:(NSString *)markedAccount {
+    if(automatic&&QBAutoSendLease){
+        if(QBDeepDiagnostics())QBTraceAction(self.liveHostPlayback?@"LIVE · Shop":(shop?@"For You · Shop":@"Short Drama"),
+            @"Automatic candidate blocked by playback: busy=1 | another verified block is awaiting reply.",target);
+        return;
+    }
     if(QBDramaProfileInFlight||self.busy||self.dragging||self.feedbackActive||
        (QBActiveLiveHost!=self&&QBActiveLiveHost.busy)||
        (self.liveHostPlayback&&(QBActiveFeed.busy||QBActiveFeed.feedbackActive||QBActiveSearchPlayback.busy))||
@@ -2494,6 +2540,9 @@ static __weak QBController *QBActiveSearchPlayback;
         CFTimeInterval sentAt=CACurrentMediaTime();
         NSString *publicHandle=QBHandle(@{@"uniqueID":target[@"handle"]?:@""});
         if(deep)QBTraceEvent(@"Block timing",[NSString stringWithFormat:@"#%lu sent on %@",(unsigned long)traceID,traceScope],publicHandle);
+        __block BOOL pagerRequested=NO;
+        NSUInteger lease=automatic?++QBAutoSendSequence:0;
+        if(lease)QBAutoSendLease=lease;
         BOOL started=QBSubmitBlock(manager,sel,target,^(NSError *error,id response){
             NSInteger status=0;BOOL known=QBExplicitStatus(response,&status);
             BOOL success=!error&&known&&status==0;
@@ -2506,6 +2555,7 @@ static __weak QBController *QBActiveSearchPlayback;
                         (unsigned long)traceID,(CACurrentMediaTime()-sentAt)*1000,result,
                         (long)UIApplication.sharedApplication.applicationState,self.busy&&self.generation==generation],publicHandle);
                 }
+                if(lease&&QBAutoSendLease==lease)QBAutoSendLease=0;
                 if(!self.busy||self.generation!=generation)return;
                 QBTraceAction(traceScope,success?@"TikTok confirmed the block.":(known&&status!=0?@"TikTok declined the block.":@"TikTok block response was not confirmed."),target);
                 if(!success){
@@ -2531,7 +2581,7 @@ static __weak QBController *QBActiveSearchPlayback;
                 BOOL canAutoAdvance=!automatic||([feedActor isEqual:QBCurrentDramaAccount()]&&(shop?QBShopConsentMatches():QBDramaConsentMatches())&&
                     UIApplication.sharedApplication.applicationState==UIApplicationStateActive&&
                     ![QBPresenter(self.window) isKindOfClass:UIAlertController.class]);
-                if(canAutoAdvance&&!self.liveHostPlayback&&!self.searchPlayback&&[postID isEqual:QBPostID(visible)]&&[target isEqual:QBDirectTarget(QBAuthor(visible))]){
+                if(!pagerRequested&&canAutoAdvance&&!self.liveHostPlayback&&!self.searchPlayback&&[postID isEqual:QBPostID(visible)]&&[target isEqual:QBDirectTarget(QBAuthor(visible))]){
                     SEL next=NSSelectorFromString(@"scrollToNextVideo");NSMethodSignature *sig=[self.feed methodSignatureForSelector:next];
                     if(sig.numberOfArguments==2&&sig.methodReturnType[0]=='v')((void(*)(id,SEL))objc_msgSend)(self.feed,next);
                 }
@@ -2552,7 +2602,7 @@ static __weak QBController *QBActiveSearchPlayback;
                     if([liveActor isEqual:QBCurrentDramaAccount()]&&QBLiveShoppingConsentMatches())
                         QBLiveCheckAfterBlock(self.feed,postID);
                     [self feedbackNotice:@"LIVE host blocked."];
-                    if([liveActor isEqual:QBCurrentDramaAccount()]&&
+                    if(!pagerRequested&&[liveActor isEqual:QBCurrentDramaAccount()]&&
                        !QBLiveAdvanceAfterBlock(self.feed,postID,target)){
                         __weak UIViewController *weakVC=self.feed;
                         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
@@ -2564,7 +2614,7 @@ static __weak QBController *QBActiveSearchPlayback;
                 }
                 else if(self.searchPlayback){
                     [self feedbackNotice:automatic?@"Short Drama creator blocked.":@"Account blocked."];
-                    BOOL moved=canAutoAdvance&&[self advanceSearchAfterBlock:postID target:target];
+                    BOOL moved=pagerRequested||(canAutoAdvance&&[self advanceSearchAfterBlock:postID target:target]);
                     QBTraceAction(traceScope,moved?@"Requested next search video.":@"No safe next search video was available.",target);
                     QBLastSearchDramaCheck=moved?@"Block confirmed; next search video requested.":
                         @"Block confirmed; no safe next search video was available.";
@@ -2574,12 +2624,46 @@ static __weak QBController *QBActiveSearchPlayback;
             });
         });
         if(!started){
+            if(lease&&QBAutoSendLease==lease)QBAutoSendLease=0;
             QBTraceAction(traceScope,@"Block transport did not start.",target);
             if(automatic){[self finish:nil];pauseAutomatic(@"Check Blocked accounts before retrying.");}
             else [self finish:@"Native request could not be started. Check Blocked accounts before retrying."];
             return;
         }
+        // Navigation is independent of the native reply but only starts after
+        // the request did, while the exact original surface is still visible.
+        if(QBMayNavigateInFlight(started,automatic,
+              UIApplication.sharedApplication.applicationState==UIApplicationStateActive,QBLivePendingExternalOpen(),
+              self.busy&&self.generation==generation)){
+            if(liveAuto&&QBLiveShoppingConsentMatches()){
+                pagerRequested=QBLiveAdvanceAfterBlock(self.feed,postID,target);
+            }else if(!self.liveHostPlayback&&[feedActor isEqual:QBCurrentDramaAccount()]&&
+                     (shop?QBShopConsentMatches():QBDramaConsentMatches())&&[self verifiedDramaSurface]){
+                UIView *root=self.feed.viewIfLoaded;
+                UIViewController *top=QBPresenter(root.window);
+                id shown=QBCurrentPost(self.feed,self.searchPlayback);
+                if(root.window.isKeyWindow&&QBCenter(root,root.window)&&top.isViewLoaded&&
+                   ![top isKindOfClass:UIAlertController.class]&&[root isDescendantOfView:top.view]&&
+                   QBFeedbackPostMatches(postID,QBPostID(shown))&&[target isEqual:QBDirectTarget(QBAuthor(shown))]){
+                    if(self.searchPlayback)pagerRequested=[self advanceSearchAfterBlock:postID target:target];
+                    else{
+                        id list=QBGet(self.feed,@"tableView");
+                        UIScrollView *scroll=[list isKindOfClass:UIScrollView.class]?list:nil;
+                        SEL next=NSSelectorFromString(@"scrollToNextVideo");
+                        NSMethodSignature *sig=[self.feed methodSignatureForSelector:next];
+                        if(scroll&&!scroll.tracking&&!scroll.dragging&&!scroll.decelerating&&
+                           sig.numberOfArguments==2&&sig.methodReturnType[0]=='v'){
+                            ((void(*)(id,SEL))objc_msgSend)(self.feed,next);
+                            pagerRequested=YES;
+                        }
+                    }
+                }
+            }
+        }
+        if(deep&&pagerRequested)QBTraceEvent(@"Block timing",
+            [NSString stringWithFormat:@"#%lu pager accepted while awaiting block reply on %@",(unsigned long)traceID,traceScope],publicHandle);
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,20*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+            if(lease&&QBAutoSendLease==lease)QBAutoSendLease=0;
             if(!self.busy||self.generation!=generation)return;
             QBTraceAction(traceScope,@"Timed out waiting for block confirmation.",target);
             if(deep&&QBDeepDiagnostics())QBIncident(@"Block timing",[NSString stringWithFormat:@"#%lu timed out; appState=%ld",
@@ -2849,17 +2933,21 @@ static void QBRecheckPresentedShopPost(NSString *postID) {
        !QBFeedbackPostMatches(postID,QBPostID(QBCurrentPost(c.feed,NO))))return;
     if([c.shopRenderRetryPost isEqual:postID])return;
     c.shopRenderRetryPost=postID;
+    c.nextShopProbeAt=0;
     [c considerShop];
     __weak QBController *weakController=c;
     NSInteger generation=c.generation;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,1350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-        QBController *active=weakController;
-        if(![active.shopRenderRetryPost isEqual:postID])return;
-        active.shopRenderRetryPost=nil;
-        if(active!=QBActiveFeed||active.generation!=generation||
-           !QBFeedbackPostMatches(postID,QBPostID(QBCurrentPost(active.feed,NO))))return;
-        [active considerShop];
-    });
+    NSString *actor=[QBCurrentDramaAccount() copy];
+    for(NSNumber *delay in @[@0.42,@0.86,@1.35]){
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(delay.doubleValue*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+            QBController *active=weakController;
+            if(![active.shopRenderRetryPost isEqual:postID])return;
+            if(delay.doubleValue>=1.35)active.shopRenderRetryPost=nil;
+            if(active!=QBActiveFeed||active.generation!=generation||![actor isEqual:QBCurrentDramaAccount()]||
+               !QBFeedbackPostMatches(postID,QBPostID(QBCurrentPost(active.feed,NO))))return;
+            [active considerShop];
+        });
+    }
 }
 static IMP QBShopAnchorUpdateOrig;
 static void QBShopAnchorUpdate(UIView *card, SEL sel, id model) {
@@ -2925,7 +3013,7 @@ static NSDictionary *QBVerifiedOpenDramaProfile(UIViewController *vc) {
     return target;
 }
 static BOOL QBDramaProfileAvailable(void) {
-    return QBVerifiedDramaBuild()&&QBDramaConsentMatches()&&!QBDramaProfileInFlight&&
+    return QBVerifiedDramaBuild()&&QBDramaConsentMatches()&&!QBDramaProfileInFlight&&!QBAutoSendLease&&
         !QBActiveFeed.busy&&!QBActiveFeed.feedbackActive&&!QBActiveSearchPlayback.busy&&!QBActiveLiveHost.busy&&QBDramaAttemptedAccounts.count<8&&
         (QBLastDramaAttempt<=0||CACurrentMediaTime()-QBLastDramaAttempt>=QBFeedBlockCooldown);
 }
@@ -3080,7 +3168,7 @@ static void QBRefreshLiveHost(UIViewController *vc) {
             QBSetLiveCheck(@"LIVE host and Shop signal verified.");
             control.dramaCheckQueued=YES;
             __weak QBController *weakControl=control;
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,900*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,500*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
                 QBController *c=weakControl;c.dramaCheckQueued=NO;
                 if(c!=QBActiveLiveHost||![account isEqual:QBCurrentDramaAccount()]||!QBLiveShoppingConsentMatches()||CACurrentMediaTime()>c.liveProbeUntil||
                    !QBLiveSnapshotMatches(first,QBCurrentLiveHost(c.feed)))return;

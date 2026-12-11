@@ -63,7 +63,9 @@ static NSArray<NSString *> *QBReportCodes(NSString *scope, NSString *event) {
         @[@"callback",@"observed"],@[@"sending native",@"sent"],@[@"Sending native",@"sent"],@[@" sent on ",@"sent"],
         @[@"post or room changed",@"changed"],@[@"changed before send",@"identity_changed"],
         @[@"manual feed block already confirmed",@"attempted"],@[@"Manual block",@"manual"],
-        @[@"blocked by playback",@"state"],@[@"touch ended",@"observed"],
+        @[@"blocked by playback",@"state"],@[@"waiting for block cooldown",@"pending"],
+        @[@"renderer displayed, but its model did not bind",@"not_verified"],@[@"without verified first-party product data",@"not_verified"],
+        @[@"touch ended",@"observed"],
         @[@"evidence detected",@"matched"],@[@"Shop signal verified",@"matched"],
         @[@"native renderer visible but not bound",@"not_verified"],@[@"post not verified as organic video",@"not_verified"],
         @[@"no native",@"signal_absent"],@[@"No native",@"signal_absent"],@[@"No qualifying",@"signal_absent"]
