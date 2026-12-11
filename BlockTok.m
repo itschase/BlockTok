@@ -3306,6 +3306,23 @@ static NSString *QBInterruptionSnapshot(void) {
         QBLastVisibleTrace=@{@"time":@(CACurrentMediaTime()),@"summary":snapshot};
     return snapshot;
 }
+static NSUInteger QBExternalTraceSequence,QBExternalTraceOperation;
+static CFTimeInterval QBExternalTraceRequestedAt,QBExternalTraceReturnedAt;
+static BOOL QBExternalTraceBackgrounded;
+static void QBTraceExternalLifecycle(NSString *name, NSString *snapshot) {
+    if(!QBExternalTraceOperation)return;
+    CFTimeInterval now=CACurrentMediaTime();
+    if([name isEqual:UIApplicationDidEnterBackgroundNotification]&&now-QBExternalTraceRequestedAt<=2.0){
+        QBExternalTraceBackgrounded=YES;
+        QBIncident(@"External open",[NSString stringWithFormat:@"#%lu Entered background after open request | %@",
+            (unsigned long)QBExternalTraceOperation,snapshot],nil);
+    }else if([name isEqual:UIApplicationDidBecomeActiveNotification]&&QBExternalTraceBackgrounded){
+        QBExternalTraceBackgrounded=NO;
+        QBExternalTraceReturnedAt=now;
+        QBIncident(@"External open",[NSString stringWithFormat:@"#%lu Became active after open request | %@",
+            (unsigned long)QBExternalTraceOperation,snapshot],nil);
+    }
+}
 static void QBObserveInterruptions(void) {
     NSNotificationCenter *center=NSNotificationCenter.defaultCenter;
     NSArray *names=@[UIApplicationWillResignActiveNotification,UIApplicationDidEnterBackgroundNotification,
@@ -3320,27 +3337,42 @@ static void QBObserveInterruptions(void) {
             UIWindow *changed=[note.object isKindOfClass:UIWindow.class]?note.object:nil;
             NSString *windowDetails=changed?[NSString stringWithFormat:@" | eventWindow=%@ root=%@ level=%.1f",
                 QBDiagClass(changed),QBDiagClass(changed.rootViewController),changed.windowLevel]:@"";
-            QBIncident(@"Interruption",
-                [NSString stringWithFormat:@"%@%@ | %@",label,windowDetails,QBInterruptionSnapshot()],nil);
+            NSString *snapshot=QBInterruptionSnapshot();
+            QBIncident(@"Interruption",[NSString stringWithFormat:@"%@%@ | %@",label,windowDetails,snapshot],nil);
+            QBTraceExternalLifecycle(note.name,snapshot);
         }];
     }
     QBUpdateInterruptionMonitor();
 }
 static NSTimer *QBInterruptionTimer;
 static NSString *QBPreviousInterruptionSnapshot;
+static BOOL QBPreviousLiveCover;
 static void QBUpdateInterruptionMonitor(void) {
     [QBInterruptionTimer invalidate];QBInterruptionTimer=nil;
     QBPreviousInterruptionSnapshot=nil;
-    if(!QBDeepDiagnostics()){QBLastVisibleTrace=nil;return;}
+    QBPreviousLiveCover=NO;
+    if(!QBDeepDiagnostics()){
+        QBLastVisibleTrace=nil;QBExternalTraceOperation=0;QBExternalTraceBackgrounded=NO;
+        return;
+    }
     QBInterruptionTimer=[NSTimer timerWithTimeInterval:0.5 repeats:YES block:^(__unused NSTimer *tick){
         if(UIApplication.sharedApplication.applicationState!=UIApplicationStateActive){
             QBPreviousInterruptionSnapshot=nil;return;
         }
         UIView *live=QBActiveLiveHost.feed.viewIfLoaded;
-        if(!live.window||!QBCenter(live,live.window)){QBPreviousInterruptionSnapshot=nil;return;}
+        if(!live.window||!QBCenter(live,live.window)){QBPreviousInterruptionSnapshot=nil;QBPreviousLiveCover=NO;return;}
         NSString *snapshot=QBInterruptionSnapshot();
         if([snapshot isEqual:QBPreviousInterruptionSnapshot])return;
         QBPreviousInterruptionSnapshot=snapshot;
+        BOOL cover=[snapshot containsString:@"center=GBLStreamMediaCoverView"];
+        if(cover!=QBPreviousLiveCover){
+            QBPreviousLiveCover=cover;
+            NSString *event=cover?@"Native LIVE stream cover appeared":@"Native LIVE stream cover cleared";
+            if(QBExternalTraceOperation&&QBExternalTraceReturnedAt>0&&CACurrentMediaTime()-QBExternalTraceReturnedAt<=8.0){
+                QBIncident(@"External open",[NSString stringWithFormat:@"#%lu %@ | %@",
+                    (unsigned long)QBExternalTraceOperation,event,snapshot],nil);
+            }else QBIncident(@"Interruption",[NSString stringWithFormat:@"%@ | %@",event,snapshot],nil);
+        }
         QBTraceEvent(@"LIVE UI",snapshot,nil);
     }];
     [NSRunLoop.mainRunLoop addTimer:QBInterruptionTimer forMode:NSDefaultRunLoopMode];
@@ -3435,17 +3467,25 @@ static NSString *QBExternalCallerKind(void) {
     NSString *bundle=[NSBundle.mainBundle.bundlePath stringByAppendingString:@"/"];
     NSString *executable=NSBundle.mainBundle.executablePath;
     NSArray<NSNumber *> *frames=NSThread.callStackReturnAddresses;
+    NSString *first=nil;
+    NSMutableOrderedSet<NSString *> *known=[NSMutableOrderedSet orderedSet];
     for(NSUInteger i=1;i<MIN(frames.count,12);i++){
         Dl_info info={0};
         if(!dladdr((const void *)(uintptr_t)frames[i].unsignedLongLongValue,&info)||!info.dli_fname||
            (own.dli_fbase&&info.dli_fbase==own.dli_fbase))continue;
         NSString *path=[NSString stringWithUTF8String:info.dli_fname];
         if(!path.length||[path hasPrefix:@"/System/"]||[path hasPrefix:@"/usr/lib/"])continue;
-        if([path isEqual:executable])return @"Caller frame: app executable";
-        if([path hasPrefix:bundle])return @"Caller frame: bundled module";
-        return @"Caller frame: outside app bundle";
+        NSString *name=path.lastPathComponent.lowercaseString;
+        if([name isEqual:@"asjtok.dylib"]||[name isEqual:@"asjtiktok.dylib"])[known addObject:@"Stack frame: ASJTok"];
+        if([name isEqual:@"infinitok.dylib"])[known addObject:@"Stack frame: Infinitok"];
+        if([name isEqual:@"gtok.dylib"])[known addObject:@"Stack frame: GTok"];
+        if([name isEqual:@"loadcontrol.dylib"])[known addObject:@"Stack frame: LoadControl"];
+        if([name isEqual:@"zxpluginsinject.dylib"])[known addObject:@"Stack frame: zxPluginsInject"];
+        if(!first)first=[path isEqual:executable]?@"Caller frame: app executable":
+            ([path hasPrefix:bundle]?@"Caller frame: bundled module":@"Caller frame: outside app bundle");
     }
-    return @"Caller frame: unverified";
+    return known.count?[NSString stringWithFormat:@"%@ | %@",first?:@"Caller frame: unverified",
+        [known.array componentsJoinedByString:@" | "]]:(first?:@"Caller frame: unverified");
 }
 static void QBObserveExternalOpenRequests(void) {
     SEL selector=@selector(openURL:options:completionHandler:);
@@ -3460,10 +3500,14 @@ static void QBObserveExternalOpenRequests(void) {
             QBLiveRecentExternalAt=CACurrentMediaTime();
         }
         if(NSThread.isMainThread&&QBDeepDiagnostics()&&(QBDiagPlayback(nil)||QBLastVisibleTrace)){
+            QBExternalTraceOperation=++QBExternalTraceSequence;
+            QBExternalTraceRequestedAt=CACurrentMediaTime();
+            QBExternalTraceReturnedAt=0;
+            QBExternalTraceBackgrounded=NO;
             NSString *scheme=[url isKindOfClass:NSURL.class]?url.scheme.lowercaseString:nil;
             NSString *kind=([scheme isEqual:@"https"]||[scheme isEqual:@"http"])?@"web":(scheme.length?@"other scheme":@"unverified");
-            QBIncident(@"External open",[NSString stringWithFormat:@"%@ request; destination unverified | %@ | %@",
-                kind,QBExternalCallerKind(),QBInterruptionSnapshot()],nil);
+            QBIncident(@"External open",[NSString stringWithFormat:@"#%lu %@ request; destination unverified | %@ | %@",
+                (unsigned long)QBExternalTraceOperation,kind,QBExternalCallerKind(),QBInterruptionSnapshot()],nil);
         }
         ((void(*)(id,SEL,id,id,id))original)(app,selector,url,options,completion);
     });

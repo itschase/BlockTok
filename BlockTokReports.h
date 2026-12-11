@@ -16,6 +16,12 @@ static NSString *QBReportScope(NSString *scope) {
 
 // Only literals from this table may leave the device. No substring is exported.
 static NSArray<NSString *> *QBReportCodes(NSString *scope, NSString *event) {
+    if([scope isEqual:@"external"]){
+        if([event containsString:@"Entered background after open request"])return @[@"background"];
+        if([event containsString:@"Became active after open request"])return @[@"foreground"];
+        if([event containsString:@"Native LIVE stream cover appeared"])return @[@"stream_cover"];
+        if([event containsString:@"Native LIVE stream cover cleared"])return @[@"visible"];
+    }
     if([scope isEqual:@"miss"]){
         NSMutableArray *codes=[NSMutableArray arrayWithObject:@"observed"];
         if([event containsString:@"drama=matched"]||[event containsString:@"shop=matched"])[codes addObject:@"matched"];
@@ -82,6 +88,11 @@ static NSArray<NSString *> *QBReportDetails(NSString *scope, NSString *event) {
         @[@"Caller frame: bundled module",@"Caller frame: bundled module"],
         @[@"Caller frame: outside app bundle",@"Caller frame: outside app bundle"],
         @[@"Caller frame: unverified",@"Caller frame: unverified"],
+        @[@"Stack frame: ASJTok",@"Stack frame: ASJTok"],@[@"Stack frame: Infinitok",@"Stack frame: Infinitok"],
+        @[@"Stack frame: GTok",@"Stack frame: GTok"],@[@"Stack frame: LoadControl",@"Stack frame: LoadControl"],
+        @[@"Stack frame: zxPluginsInject",@"Stack frame: zxPluginsInject"],
+        @[@"Native LIVE stream cover appeared",@"Native LIVE stream cover appeared"],
+        @[@"Native LIVE stream cover cleared",@"Native LIVE stream cover cleared"],
         @[@"Search detail owner did not bind",@"Search owner mismatch"],
         @[@"LIVE external handoff observed",@"LIVE handoff awaiting playback return"],
         @[@"decision at mark: Drama=unsupported",@"TikTok version unsupported for native detectors"],

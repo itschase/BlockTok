@@ -234,6 +234,16 @@ int main(void) {
         check([QBReportDetails(@"external",@"other scheme request; destination unverified | Caller frame: bundled module | https://example.invalid/?token=synthetic")
             isEqual:@[@"Other open requested",@"Caller frame: bundled module"]],
             "caller category survives without exporting a path or URL");
+        NSDictionary *handoff=QBRedactedReport(@[
+            @[@1,@"External open",@"#7 Other open requested | Caller frame: bundled module | Stack frame: GTok"],
+            @[@2,@"External open",@"#7 Entered background after open request"],
+            @[@3,@"External open",@"#7 Became active after open request"],
+            @[@4,@"External open",@"#7 Native LIVE stream cover cleared"]
+        ],@[],@"1.2.1",@"48.1.0",@"27.2.1");
+        NSArray *handoffEvents=handoff[@"events"];
+        check([handoffEvents[1][2] isEqual:@"background"]&&[handoffEvents[2][2] isEqual:@"foreground"]&&
+            [handoffEvents[3][2] isEqual:@"visible"]&&[handoffEvents[3][3] isEqual:@7],
+            "the same handoff operation survives lifecycle and cover transitions");
         check(!QBRedactedReport(@[],@[],@"1.2.1",@"48.1.0",@"27.2.1"),"empty report cannot be submitted");
         check(!QBRedactedReport(@[],@[],@"1.2.1",@"48.1.0 token=private",@"27.2.1"),"text in a version is rejected");
         printf("%u BlockTok decision checks passed (no iPhone or network).\n", checks);
