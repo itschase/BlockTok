@@ -24,9 +24,12 @@ FUNCTIONS = (
     + between("static NSString *QBConsistentID(", "static const char *QBType(")
     + between("static const char *QBType(", "static QBFollowState QBFeedFollowState(")
     + between("static NSString *QBLivePositiveInteger(", "static char QBLiveAppearanceKey;")
-    + between("static NSString *const QBLiveShoppingPreferenceKey", "static BOOL QBLiveShoppingPaused(")
+    + between("static NSString *const QBLiveShoppingPreferenceKey", "static NSString *const QBUnifiedShopPreferenceKey")
     + between("static NSString *const QBUnifiedShopPreferenceKey", "static BOOL QBLiveShoppingConfigured(")
+    + between("static BOOL QBHasFeedShopAttempt(", "static NSMutableOrderedSet<NSArray<NSString *> *> *QBConfirmedManualFeedBlocks")
     + between("static BOOL QBExplicitStatus(", "static BOOL QBSubmitBlock(")
+    + between("static NSString *QBDecimalID(", "static void QBSetLiveCheck(")
+    + (ROOT / "BlockTokReports.h").read_text(encoding="utf-8").split("@interface QBReportPreviewController", 1)[0]
 )
 
 CASES = r"""
@@ -142,19 +145,24 @@ int main(void) {
         check(!QBLiveSnapshotMatches(room,@{@"room":@"3",@"target":QBDirectTarget(different)}), "changed host cancels LIVE blocking");
         NSString *domain=[@"com.itschase.blocktok.fixture." stringByAppendingString:NSUUID.UUID.UUIDString];
         NSUserDefaults *defaults=[[NSUserDefaults alloc] initWithSuiteName:domain];
-        check(!QBLiveShoppingSaved(defaults,@"account-a"), "LIVE Shopping starts off");
-        [defaults setObject:@{@"account-a":@YES} forKey:QBLiveShoppingPreferenceKey];
         NSUserDefaults *reopened=[[NSUserDefaults alloc] initWithSuiteName:domain];
-        check(QBLiveShoppingSaved(reopened,@"account-a")&&!QBLiveShoppingSaved(reopened,@"account-b"), "LIVE Shopping is saved and account-scoped");
-        [reopened setObject:@{@"account-b":@YES} forKey:QBLiveShoppingPreferenceKey];
-        check(!QBLiveShoppingSaved(defaults,@"account-a")&&QBLiveShoppingSaved(defaults,@"account-b"), "turning it off preserves the other account preference");
-        QBSaveLivePause(defaults,@"account-b",YES);
-        check(QBLivePauseSaved(reopened,@"account-b")&&!QBLivePauseSaved(reopened,@"account-a"), "a foreground interruption persists only for the affected account");
+        check(QBSeparateShopSaved(defaults,@"account-a",YES)&&QBSeparateShopSaved(defaults,@"account-a",NO), "both Shop switches default on");
+        check(!QBSeparateShopSaved(defaults,nil,YES)&&!QBSeparateShopSaved(defaults,nil,NO)&&!QBDramaConfigured(defaults,nil), "no automation while signed out");
+        check(QBDramaConfigured(defaults,@"account-a")&&QBDramaConfigured(defaults,@"account-b"), "Drama defaults on for each new account");
+        [defaults setBool:YES forKey:QBDramaLegacyOffKey];
+        check(!QBDramaConfigured(reopened,@"account-a")&&QBDramaConfigured(reopened,@"account-b"), "legacy Drama opt-out migrates once");
+        QBSaveAccountPreference(defaults,QBDramaPreferenceKey,@"account-b",NO);
+        check(!QBDramaConfigured(reopened,@"account-b"), "explicit Drama off persists");
+        [defaults setObject:@{@"account-d":@NO} forKey:QBLiveShoppingPreferenceKey];
+        check(!QBSeparateShopSaved(reopened,@"account-d",YES)&&QBSeparateShopSaved(reopened,@"account-d",NO), "legacy LIVE explicit off stays off");
+        [defaults setObject:@{@"account-c":@NO} forKey:QBUnifiedShopPreferenceKey];
+        check(!QBSeparateShopSaved(reopened,@"account-c",YES)&&!QBSeparateShopSaved(reopened,@"account-c",NO), "explicit combined off beats defaults");
         QBSaveSeparateShop(reopened,@"account-b",YES,NO);
+        check(!QBSeparateShopSaved(defaults,@"account-b",YES)&&QBSeparateShopSaved(defaults,@"account-b",NO),"explicit LIVE off does not change For You");
         QBSaveSeparateShop(reopened,@"account-b",YES,YES);
-        check(QBLivePauseSaved(defaults,@"account-b"), "a preference toggle cannot clear an interruption");
-        QBSaveLivePause(reopened,@"account-b",NO);
-        check(!QBLivePauseSaved(defaults,@"account-b"), "explicit resume clears the stored pause");
+        [defaults setObject:@{@"account-b":@YES} forKey:@"com.itschase.blocktok.live-shopping-pause.v1"];
+        QBSaveSeparateShop(defaults,@"account-b",YES,YES);
+        check(QBSeparateShopSaved(reopened,@"account-b",YES), "an old LIVE pause cannot override the enabled setting");
         check(QBLiveProbeWindow(0)==10.0&&QBLiveProbeWindow(3)==10.0,"standard LIVE detection window");
         check(QBLiveProbeWindow(4)==16.0&&QBLiveProbeWindow(40)==16.0,"confirmed streak extends reads within a bounded window, not block retries");
         [defaults setObject:@{@"account-a":@YES} forKey:QBUnifiedShopPreferenceKey];
@@ -162,6 +170,15 @@ int main(void) {
         QBSaveSeparateShop(defaults,@"account-a",NO,NO);
         check(!QBSeparateShopSaved(reopened,@"account-a",NO)&&QBSeparateShopSaved(reopened,@"account-a",YES),"turning off For You Shop does not change LIVE");
         [defaults removePersistentDomainForName:domain];
+        NSMutableSet *shopAttempts=[NSMutableSet set];
+        for(NSUInteger i=0;i<12;i++)[shopAttempts addObject:@[@"actor",[@(i) stringValue]]];
+        NSSet *fullDrama=[NSSet setWithArray:@[@"a",@"b",@"c",@"d",@"e",@"f",@"g",@"h"]];
+        check(!QBFeedAttemptRejected(YES,fullDrama,shopAttempts,@"actor",@"new"), "Shop keeps running beyond eight attempts and a full Drama budget");
+        check(QBFeedAttemptRejected(NO,fullDrama,shopAttempts,@"actor",@"new"), "independent Short Drama budget is unchanged");
+        check(QBHasFeedShopAttempt(shopAttempts,@"actor",@"9"), "do not send again to a previously attempted Shop creator");
+        check(!QBHasFeedShopAttempt(shopAttempts,@"other",@"9"), "Shop deduplication is scoped to the signed-in actor");
+        check(QBFeedCooldownRemaining(10.5,10,3)==2.5&&QBFeedCooldownRemaining(13,10,3)==0, "Shop detection can defer until existing send cooldown ends");
+        check(QBFeedCooldownRemaining(1,0,3)==0, "first verified Shop match need not wait on a cooldown");
         NSInteger status = -100;
         check(QBExplicitStatus(@{@"status_code":@0}, &status) && status == 0, "explicit numeric success");
         check(QBExplicitStatus(@{@"status_code":@"0"}, &status) && status == 0, "explicit string success");
@@ -170,6 +187,111 @@ int main(void) {
         check(!QBExplicitStatus(@{@"status_code":@"0oops"}, &status), "partial parse is not success");
         check(!QBExplicitStatus(@{}, &status), "empty reply cannot be success");
         check(!QBExplicitStatus(@[], &status), "wrong reply shape cannot be success");
+        check([QBDecimalID(@"7317866398574330923") isEqual:@"7317866398574330923"], "diagnostics keep numeric public IDs");
+        check(!QBDecimalID(@"7317?token=x"), "diagnostics discard nonnumeric ID fields");
+        check(!QBDecimalID(@"1234567890123456789012345"), "diagnostics discard oversized IDs");
+        check(!QBDecimalID(@"１２３"), "diagnostics discard non-ASCII digits");
+        check(!QBDecimalID((id)@123), "diagnostics discard unexpected object types");
+        check([QBMissReason(YES,NO,YES,NO,QBNotFollowing,NO,YES,NO) isEqual:@"off"],"disabled is distinct from no signal");
+        check([QBMissReason(YES,YES,NO,NO,QBNotFollowing,YES,YES,NO) hasPrefix:@"identity"],"a changed target is not actionable");
+        check([QBMissReason(YES,YES,YES,YES,QBNotFollowing,YES,YES,NO) isEqual:@"already attempted"],"prior attempt is distinct");
+        check([QBMissReason(YES,YES,YES,NO,QBFollowing,YES,YES,NO) isEqual:@"followed"],"follow protection");
+        check([QBMissReason(YES,YES,YES,NO,QBFollowUnknown,YES,YES,NO) isEqual:@"unknown follow status"],"unknown follow protection");
+        check([QBMissReason(YES,YES,YES,NO,QBNotFollowing,YES,NO,NO) isEqual:@"blocked by current state"],"state can disqualify a matching signal");
+        check(QBTraceHookSignature([NSMethodSignature signatureWithObjCTypes:"v@:@@@?"],@[@"@",@"@",@"@?"]),"typed LIVE feedback ABI");
+        check(!QBTraceHookSignature([NSMethodSignature signatureWithObjCTypes:"v@:@@@"],@[@"@",@"@",@"@?"]),"plain object cannot substitute for completion block");
+        check(!QBTraceHookSignature([NSMethodSignature signatureWithObjCTypes:"v@:"],@[@"@"]),"missing argument cannot install the hook");
+        check(!QBTraceHookSignature([NSMethodSignature signatureWithObjCTypes:"v@:q"],@[@"@"]),"scalar argument cannot substitute for a native object");
+
+        NSString *tag=@"v1.10.0";
+        NSMutableArray *assets=[NSMutableArray array];
+        for(NSString *name in @[QBUpdateBinary,QBUpdateChecksum]){
+            [assets addObject:@{@"name":name,@"state":@"uploaded",@"size":@81,
+                @"browser_download_url":[QBUpdateReleaseRoot stringByAppendingFormat:@"/download/%@/%@",tag,name]}];
+        }
+        NSMutableDictionary *release=[@{@"tag_name":tag,@"html_url":[QBUpdateReleaseRoot stringByAppendingFormat:@"/tag/%@",tag],
+            @"draft":@NO,@"prerelease":@NO,@"assets":assets} mutableCopy];
+        check([QBUpdateCandidate(release,@"1.2.1")[@"version"] isEqual:@"1.10.0"],"numeric version comparison");
+        check([QBUpdateCandidate(release,@"1.10.0") isEqual:@{}],"current version");
+        check([QBUpdateCandidate(release,@"2.0.0") isEqual:@{}],"older release");
+        release[@"prerelease"]=@YES;
+        check([QBUpdateCandidate(release,@"1.2.1") isEqual:@{}],"prerelease");
+        release[@"prerelease"]=@NO;
+        release[@"draft"]=@YES;
+        check([QBUpdateCandidate(release,@"1.2.1") isEqual:@{}],"draft");
+        release[@"draft"]=@NO;
+        [assets addObject:assets.firstObject];
+        check(!QBUpdateCandidate(release,@"1.2.1"),"duplicate intended asset is ambiguous");
+        check(!QBUpdateCandidate(@{@"message":@"API error"},@"1.2.1"),"failed API response cannot advertise an update");
+        check(!QBUpdateVersion(@"1.02.0")&&!QBUpdateVersion(@"1.2.0-rc.1"),"strict stable version");
+        check(QBUpdateEndpoint.length>0,"metadata endpoint is fixed");
+        check(QBUpdateNoticeEligible(YES,@"1.2.1-preview.2",@"1.2.1-preview.1"),"show a newer preview notice");
+        check(!QBUpdateNoticeEligible(YES,@"1.2.1-preview.2",@"1.2.1-preview.2"),"notice shown only once per version");
+        check(!QBUpdateNoticeEligible(NO,@"1.2.1-preview.2",nil)&&!QBUpdateNoticeEligible(YES,nil,nil),"no shared state without opt-in or update");
+        check([QBPreviewEndpoint hasPrefix:@"https://apps.itschase.workers.dev/"],"preview metadata origin is fixed");
+        NSString *previewTag=@"v1.2.1-preview.24";
+        NSMutableArray *previewAssets=[NSMutableArray array];
+        for(NSString *name in @[QBUpdateBinary,QBUpdateChecksum]){
+            [previewAssets addObject:@{@"name":name,@"state":@"uploaded",@"size":@81,
+                @"browser_download_url":[QBUpdateReleaseRoot stringByAppendingFormat:@"/download/%@/%@",previewTag,name]}];
+        }
+        NSMutableDictionary *preview=[@{@"tag_name":previewTag,@"preview_build":@24,
+            @"html_url":[QBUpdateReleaseRoot stringByAppendingFormat:@"/tag/%@",previewTag],
+            @"draft":@NO,@"prerelease":@YES,@"assets":previewAssets,
+            @"sha256":@"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"} mutableCopy];
+        NSDictionary *previewFeed=@{@"preview":preview};
+        check([QBUpdateCandidateForBuild(previewFeed,@"1.2.1",23)[@"version"] isEqual:@"1.2.1-preview.24"],"newer preview on same semver");
+        check([QBUpdateCandidateForBuild(previewFeed,@"1.2.1",24) isEqual:@{}],"same preview");
+        check([QBUpdateCandidateForBuild(previewFeed,@"1.3.0",23) isEqual:@{}],"no preview version downgrade");
+        check([QBUpdateCandidateForBuild(@{@"preview":NSNull.null},@"1.2.1",23) isEqual:@{}],"no published preview");
+        check([QBUpdateCandidate(preview,@"1.2.0") isEqual:@{}],"stable ignores previews");
+        preview[@"preview_build"]=@YES;
+        check(!QBUpdateCandidateForBuild(previewFeed,@"1.2.1",23),"invalid build type");
+        preview[@"preview_build"]=@25;
+        check(!QBUpdateCandidateForBuild(previewFeed,@"1.2.1",23),"build must match the tag");
+        preview[@"preview_build"]=@24;
+        preview[@"sha256"]=@"bad";
+        check(!QBUpdateCandidateForBuild(previewFeed,@"1.2.1",23),"invalid pinned checksum");
+
+        NSURL *source=[NSURL URLWithString:[QBUpdateReleaseRoot stringByAppendingString:@"/download/v1.10.0/BlockTok.dylib"]];
+        NSURL *cdn=[NSURL URLWithString:@"https://release-assets.githubusercontent.com/github-production-release-asset/test?signature=fixture"];
+        check(QBUpdateRedirectAllowed(source,cdn,0)&&!QBUpdateRedirectAllowed(source,cdn,1),"only the initial release redirect is accepted");
+        check(!QBUpdateRedirectAllowed(source,[NSURL URLWithString:@"https://release-assets.githubusercontent.com.example.org/github-production-release-asset/test"],0),"redirect host is exact");
+        NSData *payload=[@"abc" dataUsingEncoding:NSASCIIStringEncoding];
+        NSData *manifest=[@"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  BlockTok.dylib\n" dataUsingEncoding:NSASCIIStringEncoding];
+        check(QBUpdateChecksumMatches(payload,manifest),"known matching SHA-256");
+        check(!QBUpdateChecksumMatches([@"abcd" dataUsingEncoding:NSASCIIStringEncoding],manifest),"wrong bytes fail");
+        check(!QBUpdateChecksumMatches(payload,[@"invalid  BlockTok.dylib\n" dataUsingEncoding:NSASCIIStringEncoding]),"invalid checksum fails");
+        NSDictionary *redacted=QBRedactedReport(@[
+            @[@2,@"Block timing",@"#9 sent on LIVE @synthetic 1234567890123456789"],
+            @[@3,@"External open",@"web request https://example.invalid/?token=private"],
+            @[@4,@"Text input",@"typed private secret"],
+        ],@[@[@1,@"Marked miss",@"#3 @synthetic post=773332211 drama=matched"]],@"1.2.1",@"48.1.0",@"27.2.1");
+        check([redacted[@"events"] isEqual:@[@[@1000,@"miss",@"observed",@3,@[@"Drama matched"]],
+            @[@1000,@"miss",@"matched",@3,@[@"Drama matched"]],
+            @[@2000,@"block",@"sent",@9,@[@"LIVE"]],@[@3000,@"external",@"observed",@0,@[]]]],
+            "fixed technical evidence and operation numbers ship in order");
+        check([QBReportDetails(@"interruption",@"Window became key | eventWindow=OECTuringPresentView root=OECTuringNavigationController | @synthetic sameWindow=0")
+            isEqual:@[@"Separate key window",@"Window became key",@"OECTuringPresentView",@"OECTuringNavigationController"]],
+            "window and controller survive without exporting arbitrary text");
+        check([QBReportDetails(@"external",@"other scheme request; destination unverified | Caller frame: bundled module | https://example.invalid/?token=synthetic")
+            isEqual:@[@"Other open requested",@"Caller frame: bundled module"]],
+            "caller category survives without exporting a path or URL");
+        NSDictionary *handoff=QBRedactedReport(@[
+            @[@1,@"External open",@"#7 Other open requested | Caller frame: bundled module | Stack frame: GTok"],
+            @[@2,@"External open",@"#7 Entered background after open request"],
+            @[@3,@"External open",@"#7 Became active after open request"],
+            @[@4,@"External open",@"#7 Native LIVE stream cover cleared"]
+        ],@[],@"1.2.1",@"48.1.0",@"27.2.1");
+        NSArray *handoffEvents=handoff[@"events"];
+        check([handoffEvents[1][2] isEqual:@"background"]&&[handoffEvents[2][2] isEqual:@"foreground"]&&
+            [handoffEvents[3][2] isEqual:@"visible"]&&[handoffEvents[3][3] isEqual:@7],
+            "the same handoff operation survives lifecycle and cover transitions");
+        check([QBReportDetails(@"feedback",@"LIVE | Menu candidate only | UI class: IESLiveMenu | Native selector: dislikeAction: | UI class: https://example.invalid/")
+            isEqual:@[@"LIVE",@"dislikeAction",@"UI class: IESLiveMenu",@"Native selector: dislikeAction:"]],
+            "runtime names survive without accepting a URL disguised as a class");
+        check(!QBRedactedReport(@[],@[],@"1.2.1",@"48.1.0",@"27.2.1"),"empty report cannot be submitted");
+        check(!QBRedactedReport(@[],@[],@"1.2.1",@"48.1.0 token=private",@"27.2.1"),"text in a version is rejected");
         printf("%u BlockTok decision checks passed (no iPhone or network).\n", checks);
     }
 }
@@ -181,14 +303,14 @@ def main():
         scratch = Path(directory)
         source = scratch / "checks.m"
         source.write_text(
-            "#import <Foundation/Foundation.h>\n#import <objc/message.h>\n"
-            "#include <stdio.h>\n#include <stdlib.h>\n" + FUNCTIONS + CASES,
+            "#import <Foundation/Foundation.h>\n#import <objc/message.h>\n#import \"BlockTokUpdatePolicy.h\"\n"
+            "#include <stdio.h>\n#include <stdlib.h>\n#include <math.h>\n" + FUNCTIONS + CASES,
             encoding="utf-8",
         )
         executable = scratch / "checks"
         subprocess.run(
             ["xcrun", "--sdk", "macosx", "clang", "-fobjc-arc", "-Wall", "-Wextra",
-             "-Werror", "-framework", "Foundation", str(source), "-o", str(executable)],
+             "-Werror", "-I", str(ROOT), "-framework", "Foundation", str(source), "-o", str(executable)],
             check=True,
         )
         subprocess.run([executable], check=True)

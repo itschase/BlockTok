@@ -47,7 +47,7 @@ The macOS build runs the same identity and reply checks used by the tweak agains
 
 - On a fresh TikTok 48.1.0 install, Short Drama auto-block starts on for the first verified signed-in account. Check BlockTok Settings shows it on; turn it off and restart to ensure it stays off. Test on an account you control and check Blocked accounts.
 - Use a supported native “Tap to watch this drama” card on For You. A normal upload using those words in a caption, an ad, a different tab, and a view that cannot be matched to the current creator must not auto-block. Also test a creator whose TikTok profile category is exactly Short Drama on a post with no drama card. This path requires TikTok to supply the category on the centered post’s native author; it never fetches or opens the profile. A matching bio or display name must not trigger it. You can also intentionally open an account profile with that exact category should it appear only on the profile. Test that merely seeing the account in a search result, backing out before it settles, or opening your own profile does not block it.
-- Quickly swipe away before the post settles, leave For You, switch TikTok accounts, and restart TikTok. Switching accounts in the same app process pauses the mode; restarting applies the saved on/off preference to the first verified account. Auto-blocking stops when a request returns an uncertain outcome. There is no retry, and the same creator cannot be auto-blocked twice in one app session.
+- Quickly swipe away before the post settles, leave For You, switch TikTok accounts, and restart TikTok. Switching accounts uses the newly verified account’s settings. Check that queued actions from the old account cannot send after switching. Auto-blocking stops when a request returns an uncertain outcome. There is no retry, and the same creator cannot be auto-blocked twice in one app session.
 - LIVE feedback is not included in 1.2.0. Do not interpret a removed preview as accepted feedback; the ordinary native video path is separate. A read-only binary inspection identifies distinct live-room services but does not prove which For You preview context and callback confirm a LIVE dislike.
 
 ## TikTok Shop auto-block
@@ -60,10 +60,10 @@ The macOS build runs the same identity and reply checks used by the tweak agains
 ## Blocking LIVE hosts
 
 - Open a controlled account's LIVE. Use the red button and confirm the host's exact handle. Change rooms before confirming and verify that nothing is sent. Guests, viewers, and the signed-in account must not be targets.
-- **LIVE Shop auto-block** is a separate setting, off by default, saved per signed-in TikTok account. Verify an enabled account remains on after force-closing and reopening TikTok, a second account remains off until enabled, and turning it off stays off after another restart. An uncertain request pauses automatic blocks without changing the saved preference. With it on, only an opened host with native Shop LIVE room data, room goods and a native shop/showcase, or a Shopping Ranking entry matching that same room owner can qualify. A retail category, a badge, a label alone, other leaderboard entries, or an old room's rank must not trigger a block.
-- After four confirmed automatic blocks in a row, verify the next room has an extended detection window. Check beyond eight distinct qualifying hosts without a chain cutoff, then stay in a regular LIVE and confirm Shop checks wind down without a block. Swipe to verify a fresh window. Repeat after an uncertain request and confirm that neither action clears the separate account-level pause. Verify outcomes against Blocked accounts. After confirmed success, verify the room advances once if it is still showing and a next LIVE exists. Swipe during the request to verify it does not skip the new room. Try three distinct Shop hosts in succession, including LIVE Auctions. The confirmation of one block starts a bounded check for the next room even without a scroll callback. Verify a late Shop signal is picked up, and that waiting in the old room never sends a second block for the same host. Neither LIVE blocking mode should mark a stream Not interested, change the global LIVE preference, or fabricate a skip.
+- **LIVE Shop auto-block** is a separate setting, on by default for each verified TikTok account. Verify that it remains on after reopening TikTok, a new account starts on, and an explicit off choice persists after restarting or switching accounts. An uncertain request is not retried against the same host in that session. With it on, only an opened host with native Shop LIVE room data, room goods and a native shop/showcase, or a Shopping Ranking entry matching that same room owner can qualify. A retail category, a badge, a label alone, other leaderboard entries, or an old room's rank must not trigger a block.
+- After four confirmed automatic blocks in a row, verify the next room has an extended detection window. Check beyond eight distinct qualifying hosts without a chain cutoff, then stay in a regular LIVE and confirm Shop checks wind down without a block. Swipe to verify a fresh window. Repeat after an uncertain request and verify a different eligible host can still be blocked. Verify outcomes against Blocked accounts. After confirmed success, verify the room advances once if it is still showing and a next LIVE exists. Swipe during the request to verify it does not skip the new room. Try three distinct Shop hosts in succession, including LIVE Auctions. The confirmation of one block starts a bounded check for the next room even without a scroll callback. Verify a late Shop signal is picked up, and that waiting in the old room never sends a second block for the same host. Neither LIVE blocking mode should mark a stream Not interested, change the global LIVE preference, or fabricate a skip.
 
-- Switch to the Home Screen and back while viewing a LIVE. Confirm returning rechecks the visible host without saving a new pause just from the app switch. In a separate failed-response test, confirm the failed or unconfirmed block still pauses automation across a restart. Old saved pauses are not silently cleared.
+- Switch to the Home Screen and back while viewing a LIVE. Confirm returning rechecks the visible host. In a failed-response test, verify the current host is not retried automatically in that session and that the next eligible host can still be blocked.
 
 - Follow a qualifying Shop LIVE host and a qualifying Shop or Short Drama creator. Verify auto-block leaves them alone, the LIVE diagnostic says the host was protected, and manual Block still works. Repeat with missing follow data and verify no automatic action. Unfollow a controlled test host and verify a fresh room read can become eligible.
 
@@ -71,8 +71,49 @@ The macOS build runs the same identity and reply checks used by the tweak agains
 
 The session copy includes successful and skipped manual blocks, For You feedback, Shop and Drama detection, search paging, and LIVE outcomes. Try each once, then compare the different feature labels in a single copy.
 
-After a missed Shop LIVE, leave the stream without opening another, then hold the gray × on For You and select **Copy diagnostics**. The copy includes public host handles, per-launch room labels, device model, versions, pager outcomes, pause state, and chain count. It does not export raw IDs, unique device identifiers, verification links, or network data.
+After a missed Shop LIVE, leave the stream without opening another, then hold the gray × on For You and select **Copy diagnostics**. The copy includes public host handles, per-launch room labels, device model, versions, pager outcomes, LIVE Shop setting, and chain count. A local copy may also contain numeric creator and post IDs from marked misses. The redacted Send diagnostics export omits these and the public handles. Neither includes unique device identifiers, verification links, or raw network payloads.
 
 Open an issue with: build commit, TikTok version, iOS version, iPhone model, content type, exact symptom, whether the intended account appeared in the blocked list, and reproducible steps. Redact usernames and personal content in screenshots.
 
 No device test is recorded as passing until someone actually completes it.
+
+
+## 1.2.1 preview: Deep diagnostics
+
+1. With Deep diagnostics off, confirm there is no orange button and normal controls still work. Hold the gray × to open BlockTok settings and turn Deep diagnostics on.
+2. On a missed Shop or Short Drama post, tap the orange flag **before** opening the product card or swiping. Confirm the setting for manual block confirmation still applies. **Copy diagnostics** should include a numbered mark before the manual block appears. Repeat in opened Search playback, not its grid.
+3. Scroll rapidly, then tap only after the next item settles. Confirm BlockTok does not block a different author than the one in the marked snapshot. Check that followed creators remain protected from automatic blocks.
+4. In LIVE, let an interruption occur naturally. Note what you saw, return to For You, and copy diagnostics. Check for the block callback, app activity, presenter or window changes, and whether LIVE checks continued. The preview does not suppress dialogs or redirect links.
+5. Disable Deep diagnostics and confirm the orange control disappears. **Clear session diagnostics** removes both the recent timeline and the retained marked misses. No report leaves the device unless you share it.
+
+### Native feedback and pop-up trace
+
+With **Deep diagnostics** on, try TikTok’s built-in **Not interested** on For You, separately from the gray ×. Where the native action is offered, repeat in LIVE using the menu you normally use. Copy the timeline after each attempt. Look for the playback action, native handler, notification or pager removal, and the subsequent room/post state. A screen change by itself is not confirmation. The preview observes LIVE feedback but does not add a LIVE feedback shortcut or submit any extra feedback. Verify that keyboard input and unrelated app activity are not included.
+
+On return from an interruption, note whether the gray cover was actually on screen. Compare that observation to any presentation request and the later shown sample. A request without a shown sample leaves the outcome unverified.
+
+### GitHub update checks
+
+Open **BlockTok updates** from BlockTok Settings. With foreground checks off, use **Check for updates**. When GitHub's stable release is older than the build on the phone, expect “No newer stable BlockTok release.” Enable foreground checks and transition to the Home Screen and back. Repeated foreground transitions within a day should not launch another automatic check.
+
+When an official stable release is newer, expect an availability message before choosing **Download BlockTok**. Verify the exported dylib and checksum with preflight on the computer. A verified export is the acceptance point for the in-app update flow. Signing and upgrading are separate device checks. The offline fixtures use synthetic release metadata and bytes, so they can verify newer versions and checksum failures without publishing a test release.
+
+### Sending a redacted report
+
+Enable **Deep diagnostics**, generate a playback trace, then open BlockTok Settings and choose **Send diagnostics**. The preview shows software versions, relative times, events, operation numbers, and recognized technical details such as window and renderer classes. Creator handles and IDs, device identifiers, URL strings, and typed text are excluded. Cancel once to verify that opening the preview does not send a report. Then reopen it and tap **Send** without an invite. Compare the receipt ID with the private inbox. Reports expire after seven days. **Copy diagnostics** is still available for full local review.
+
+For the LIVE interruption regression, confirm that another key window defers BlockTok's automatic action and advance, then verify the original room is still the only eligible target after playback returns. A manually blocked host should not get an automatic block if the same host remains visible on return. An external open that occurs before a block is a separate event, and the trace does not identify its destination from backgrounding alone.
+
+With TikTok 48.1.0, compare a native Drama card in For You and one opened from Search. If a card is missed, leave the video centered and use the orange marker. Check whether the report found no native proof, saw an unbound renderer, or could not verify an organic video. After a confirmed Search block, verify that any requested advance lands on a full playback item. A short row, off-center item, or moving scroll view must not trigger an advance.
+
+LIVE host controls and automatic Shop and Short Drama detection are build-gated to TikTok 48.1.0 in this preview. On another TikTok version, a successful manual For You or Search block does not exercise those paths. Compare LIVE interruptions on the same TikTok version, first with only BlockTok injected and LIVE Shop off, then with the feature on. This separates a version change from the effects of other bundled tweaks.
+
+If LIVE opens another app while LIVE Shop is enabled, return and confirm that BlockTok waits until the playback window regains focus and the recognized stream cover is gone. A handoff does not disable LIVE Shop. Compare the same LIVE flow with automation off. Record what actually opened and whether the gray cover cleared without tapping. A caller frame category is evidence about the open request, not proof of the destination.
+
+### Fresh-account defaults
+
+On supported TikTok 48.1.0, confirm all three switches are on for a newly verified account. Turn each off, switch to a second account, then switch back and check that the saved off choices survive. Verify that signed-out playback never starts an automatic block.
+
+### Consecutive For You Shop posts
+
+With For You Shop on, test more than eight distinct, qualifying unfollowed creators across consecutive posts. A native Shop match arriving during the cooldown should be rechecked when the request can send. Swipe away during that wait and confirm only a freshly verified visible post can be blocked. Confirm no duplicate requests and no additional automatic request after an unconfirmed outcome.

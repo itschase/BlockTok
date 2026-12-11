@@ -58,6 +58,12 @@ int main(void) {
     near(underSaved.x,330); near(underSaved.y,210);
     CGPoint aboveBottom=QBDefaultBelowSavedButton(CGPointMake(330,732),40,travel);
     near(aboveBottom.x,330); near(aboveBottom.y,692);
-    puts("36 BlockTok placement checks passed.");
+    CGRect page=CGRectMake(0,800,390,800);
+    CGRect below=CGRectMake(0,1600,390,800);
+    assert(QBSearchAdvanceGeometry(page,page,below));
+    assert(!QBSearchAdvanceGeometry(page,CGRectOffset(page,0,160),below));
+    assert(!QBSearchAdvanceGeometry(page,page,CGRectMake(0,1600,390,60)));
+    assert(!QBSearchAdvanceGeometry(page,page,CGRectOffset(below,0,-1600)));
+    puts("40 BlockTok placement and paging checks passed.");
     return 0;
 }
