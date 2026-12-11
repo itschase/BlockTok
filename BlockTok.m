@@ -608,7 +608,7 @@ static BOOL QBLiveAdvanceAfterBlock(UIViewController *vc, NSString *expectedRoom
                 QBTraceLive(@"Advance skipped: TikTok reports no next LIVE.");return NO;
             }
             BOOL moved=((BOOL(*)(id,SEL,NSUInteger,BOOL))objc_msgSend)(vc,slide,0,YES);
-            QBTraceLive(moved?@"TikTok's pager accepted the advance.":@"TikTok's pager declined the advance.");
+            QBTraceLive(moved?@"TikTok's pager accepted the advance request; awaiting room observation.":@"TikTok's pager declined the advance request.");
             return moved;
         }@catch(__unused NSException *exception){QBTraceLive(@"TikTok's pager did not complete the advance call.");return NO;}
     }
@@ -781,6 +781,10 @@ static BOOL QBLiveShoppingConsentMatches(void) {
 static NSString *QBDramaConsentAccount;
 static BOOL QBDramaDefaultConsumed;
 static NSMutableSet<NSString *> *QBDramaAttemptedAccounts;
+static NSMutableOrderedSet<NSArray<NSString *> *> *QBConfirmedManualFeedBlocks;
+static BOOL QBManualFeedBlockKnown(NSString *actor, NSString *target) {
+    return actor.length&&target.length&&[QBConfirmedManualFeedBlocks containsObject:@[actor,target]];
+}
 static CFTimeInterval QBLastDramaAttempt;
 static CFTimeInterval QBLastLiveShopAttempt;
 static NSMutableSet<NSString *> *QBLiveShopAttemptedHosts;
@@ -1869,7 +1873,7 @@ static __weak QBController *QBActiveSearchPlayback;
     NSString *uid=QBDecimalID(target[@"user_id"]);
     NSString *account=QBCurrentDramaAccount();
     BOOL observedIdentity=uid.length&&QBDecimalID(postID).length;
-    BOOL attempted=uid.length&&[QBDramaAttemptedAccounts containsObject:uid];
+    BOOL attempted=uid.length&&([QBDramaAttemptedAccounts containsObject:uid]||QBManualFeedBlockKnown(account,uid));
     BOOL dramaOn=![NSUserDefaults.standardUserDefaults boolForKey:QBDramaDisabledKey];
     BOOL shopOn=QBFeedShoppingConfigured(account);
     BOOL budget=QBDramaAttemptedAccounts.count<8&&(QBLastDramaAttempt<=0||CACurrentMediaTime()-QBLastDramaAttempt>=12);
@@ -2049,11 +2053,21 @@ static __weak QBController *QBActiveSearchPlayback;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,450*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
             QBController *currentController=weakSelf;
             currentController.dramaCheckQueued=NO;
-            if(![currentController readyForDramaCheck])return;
+            if(![currentController readyForDramaCheck]){
+                if(QBDeepDiagnostics())QBTraceAction(scope,@"Matched drama; send blocked by playback or detector state at recheck.",target);
+                return;
+            }
             id current=QBCurrentPost(currentController.feed,currentController.searchPlayback);
-            if(![target isEqual:QBDirectTarget(QBAuthor(current))]||
-               !QBMayAutoBlockDrama(QBDramaConsentAccount,QBCurrentDramaAccount(),uid,postID,QBPostID(current),
-                  QBVerifiedDramaSignal(current,currentController.feed.viewIfLoaded)))return;
+            NSString *currentPostID=QBPostID(current);
+            if(!QBFeedbackPostMatches(postID,currentPostID)||![target isEqual:QBDirectTarget(QBAuthor(current))]){
+                if(QBDeepDiagnostics())QBTraceAction(scope,@"Matched drama; post or creator changed before send.",target);
+                return;
+            }
+            if(!QBMayAutoBlockDrama(QBDramaConsentAccount,QBCurrentDramaAccount(),uid,postID,currentPostID,
+                  QBVerifiedDramaSignal(current,currentController.feed.viewIfLoaded))){
+                if(QBDeepDiagnostics())QBTraceAction(scope,@"Matched drama; native proof or account authorization no longer verified.",target);
+                return;
+            }
             [currentController blockTarget:target postID:postID sender:currentController.button automatic:YES];
         });
     });
@@ -2180,6 +2194,7 @@ static __weak QBController *QBActiveSearchPlayback;
                 @"The visible post changed. No block was sent."];return;
         }
         if(QBDirectSelector(manager)!=sel){[self finish:automatic?nil:@"Native transport changed. No block was sent."];return;}
+        NSString *manualFeedActor=!automatic&&!self.liveHostPlayback?[QBCurrentDramaAccount() copy]:nil;
         if(automatic){
             QBFollowState follow=QBFeedFollowState(QBAuthor(current));
             if(!self.liveHostPlayback&&follow!=QBNotFollowing){
@@ -2187,6 +2202,11 @@ static __weak QBController *QBActiveSearchPlayback;
                 [self finish:nil];return;
             }
             NSString *account=QBCurrentDramaAccount(),*uid=target[@"user_id"];
+            if(!liveAuto&&QBManualFeedBlockKnown(account,uid)){
+                if(QBDeepDiagnostics())QBTraceAction(traceScope,@"Skipped: manual feed block already confirmed this session.",target);
+                [self finish:nil];
+                return;
+            }
             BOOL approved=liveAuto?
                 (QBLiveShoppingConsentMatches()&&
                  QBLiveFollowState(self.feed,@{@"room":postID,@"target":target})==QBNotFollowing&&
@@ -2241,6 +2261,11 @@ static __weak QBController *QBActiveSearchPlayback;
                         pauseAutomatic(@"Check Blocked accounts before retrying.");
                     }else [self finish:message];
                     return;
+                }
+                if(manualFeedActor.length&&[target[@"user_id"] length]){
+                    if(!QBConfirmedManualFeedBlocks)QBConfirmedManualFeedBlocks=[NSMutableOrderedSet orderedSet];
+                    [QBConfirmedManualFeedBlocks addObject:@[manualFeedActor,target[@"user_id"]]];
+                    if(QBConfirmedManualFeedBlocks.count>128)[QBConfirmedManualFeedBlocks removeObjectAtIndex:0];
                 }
                 // Never advance a different post that appeared during the request.
                 id visible=self.liveHostPlayback?nil:QBCurrentPost(self.feed,self.searchPlayback);
