@@ -99,6 +99,9 @@ int main(void) {
         QBKeepBoundEvidence(bounded,@"newer",@{@"proof":@4},2,4);
         check([bounded[@"newer"][@"proof"] isEqual:@4]&&bounded[@"newest"], "refresh existing proof without evicting another post");
         check([QBReportScope(@"BlockTok network") isEqual:@"network"], "own transport has an independent redacted scope");
+        check([QBReportCodes(@"external",@"#2 | Type: requested | GBLStreamMediaCoverView").firstObject isEqual:@"requested"], "cover does not relabel open");
+        check([QBReportCodes(@"block",@"#2 | Type: observed | pager accepted | Native reply confirmed").firstObject isEqual:@"observed"], "pager state does not relabel correlation");
+        check([QBReportCodes(@"interruption",@"#3 | Type: window_key | GBLStreamMediaCoverView").firstObject isEqual:@"window_key"], "window without open");
         check([QBReportCodes(@"interruption",@"Scene became active").firstObject isEqual:@"foreground"]&&
               [QBReportCodes(@"interruption",@"Scene will deactivate").firstObject isEqual:@"background"],
               "scene transitions remain identifiable without new arbitrary label values");

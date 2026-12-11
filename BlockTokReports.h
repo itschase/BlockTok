@@ -18,6 +18,21 @@ static NSString *QBReportScope(NSString *scope) {
 
 // Event codes are fixed. Runtime symbol details are validated separately.
 static NSArray<NSString *> *QBReportCodes(NSString *scope, NSString *event) {
+    NSArray *fields=[event componentsSeparatedByString:@" | "];
+    if(fields.count>1&&[fields[1] hasPrefix:@"Type: "]){
+        NSString *code=[fields[1] substringFromIndex:6];
+        if([@[@"requested",@"success",@"failed",@"background",@"foreground",@"stream_cover",@"visible",
+              @"observed",@"changed",@"window_key",@"window_resigned",@"shown",@"not_verified"] containsObject:code])return @[code];
+    }
+    if([scope isEqual:@"external"]){
+        NSString *head=fields.firstObject;
+        if([head containsString:@"Entered background after open request"])return @[@"background"];
+        if([head containsString:@"Became active after open request"])return @[@"foreground"];
+        if([head containsString:@"Native LIVE stream cover appeared"])return @[@"stream_cover"];
+        if([head containsString:@"Native LIVE stream cover cleared"])return @[@"visible"];
+        return @[@"observed"];
+    }
+    if([scope isEqual:@"interruption"]||[scope isEqual:@"presentation"])event=fields.firstObject;
     if([scope isEqual:@"network"]){
         if([event containsString:@"request started"])return @[@"sent"];
         if([event containsString:@"transport error"]||[event containsString:@"HTTP failure response"])return @[@"failed"];
@@ -197,6 +212,10 @@ static NSArray<NSString *> *QBReportDetails(NSString *scope, NSString *event) {
     if([scope isEqual:@"live"]&&![details containsObject:@"LIVE"])[details addObject:@"LIVE"];
     for(NSString *piece in [event componentsSeparatedByString:@" | "]){
         if(details.count>=20)break;
+        if([piece hasPrefix:@"LIVE labels: "]){
+            NSRegularExpression *re=[NSRegularExpression regularExpressionWithPattern:@"\\ALIVE labels: v[0-9]{1,4} r[0-9]{1,4} h[0-9]{1,4} prior[0-9]{1,4} b[0-9]{1,8}\\z" options:0 error:NULL];
+            if([re numberOfMatchesInString:piece options:0 range:NSMakeRange(0,piece.length)]) [details addObject:piece];
+        }
         if([piece hasPrefix:@"Diag: "]){
             NSString *stage=[piece substringFromIndex:6];
             if(QBReportKnownStage(stage))[details addObject:stage];

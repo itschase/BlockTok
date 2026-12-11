@@ -443,16 +443,36 @@ static NSMutableArray<NSString *> *QBLiveTrace;
 static NSUInteger QBLiveEarlierEvents;
 static NSString *QBLivePreviousTraceEvent,*QBLiveTraceContext;
 static NSMutableDictionary<NSString *,NSNumber *> *QBLiveTraceRoomLabels;
+static NSMutableDictionary<NSString *,NSNumber *> *QBLiveTraceHosts;
+static NSUInteger QBObservedVisit,QBObservedRoom,QBObservedHost,QBPreviousRoom;
+static NSString *QBCurrentDramaAccount(void);
 static void QBTraceLiveRoom(NSDictionary *host) {
-    NSString *name=host[@"target"][@"handle"],*room=host[@"room"];
-    NSString *handle=[name isKindOfClass:NSString.class]&&name.length?QBHandle(@{@"uniqueID":name}):nil;
+    NSString *room=host[@"room"];
     if(![room isKindOfClass:NSString.class]||!room.length){QBLiveTraceContext=nil;return;}
     if(!QBLiveTraceRoomLabels)QBLiveTraceRoomLabels=[NSMutableDictionary dictionary];
     NSNumber *label=QBLiveTraceRoomLabels[room];
     if(!label&&QBLiveTraceRoomLabels.count<512){
         label=@(QBLiveTraceRoomLabels.count+1);QBLiveTraceRoomLabels[room]=label;
     }
-    QBLiveTraceContext=[NSString stringWithFormat:@"room %@ · %@",label?:@"?",handle?:@"host unverified"];
+    QBLiveTraceContext=[NSString stringWithFormat:@"room %@",label?:@"?"];
+}
+static void QBTraceObservedLiveRoom(NSDictionary *host) {
+    if(!QBDeepDiagnostics())return;
+    NSNumber *room=QBLiveTraceRoomLabels[host[@"room"]?:@""];
+    if(!room)return;
+    NSString *user=host[@"target"][@"user_id"];
+    if(!QBLiveTraceHosts)QBLiveTraceHosts=[NSMutableDictionary dictionary];
+    if(user.length&&!QBLiveTraceHosts[user]&&QBLiveTraceHosts.count<512)
+        QBLiveTraceHosts[user]=@(QBLiveTraceHosts.count+1);
+    QBObservedHost=[QBLiveTraceHosts[user?:@""] unsignedIntegerValue];
+    if(QBObservedRoom!=room.unsignedIntegerValue){
+        QBPreviousRoom=QBObservedRoom;QBObservedRoom=room.unsignedIntegerValue;QBObservedVisit++;
+    }
+}
+static NSString *QBLiveLabels(NSUInteger block) {
+    return [NSString stringWithFormat:@"LIVE labels: v%lu r%lu h%lu prior%lu b%lu",
+        (unsigned long)QBObservedVisit,(unsigned long)QBObservedRoom,(unsigned long)QBObservedHost,
+        (unsigned long)QBPreviousRoom,(unsigned long)block];
 }
 static NSString *QBLiveDeviceModel(void) {
     struct utsname info;
@@ -463,10 +483,16 @@ static NSMutableArray<NSArray *> *QBReportTrace,*QBReportMarks;
 static NSMutableArray<NSArray *> *QBReportExternalOpens;
 static NSMutableArray<NSArray *> *QBReportNativeActions;
 static NSMutableOrderedSet<NSArray *> *QBReportContexts;
+static NSString *QBLastActionType;
+static CFTimeInterval QBLastActionAt;
 static CFTimeInterval QBReportContextUntil;
 static void QBTraceEvent(NSString *scope, NSString *event, NSString *context) {
     if(!NSThread.isMainThread||!event.length)return;
     CFTimeInterval now=CACurrentMediaTime();
+    if(QBDeepDiagnostics()&&([scope isEqual:@"Playback action"]||[scope isEqual:@"Playback touch"])){
+        QBLastActionType=[scope isEqual:@"Playback action"]?@"control action":@"touch ended";
+        QBLastActionAt=now;
+    }
     if(!QBLiveTrace){
         QBLiveTrace=[NSMutableArray array];
         QBLiveTraceEpoch=now;
@@ -3220,7 +3246,9 @@ static void QBRefreshLiveHost(UIViewController *vc) {
                 double seconds=QBLiveProbeWindow(QBLiveShopConfirmedStreak);
                 control.liveProbeUntil=now+seconds;
                 QBTraceLiveRoom(first);
+                QBTraceObservedLiveRoom(first);
                 QBTraceLive(seconds>10?@"New host: extended Shop detection window.":@"New host: standard Shop detection window.");
+                if(QBDeepDiagnostics())QBTraceEvent(@"LIVE",[NSString stringWithFormat:@"Room visit observed | Type: changed | %@",QBLiveLabels(0)],nil);
                 QBRecheckSettledLive(vc);
             }
             if(now>=control.liveProbeUntil){
@@ -3627,6 +3655,13 @@ static NSString *QBInterruptionSnapshot(void) {
         QBDiagClass(control.feed),QBDiagClass(presenter),[objc_getAssociatedObject(presenter,&QBOwnedPresentationKey) boolValue],cover,center,alpha,
         QBDiagClass(keyWindow),keyWindow==window,control.button.hidden,control.busy,control.dramaCheckQueued,control.shopCheckQueued,
         control.liveHostPlayback?(QBLiveTraceContext?:@"room unverified"):@"feed"];
+    if(control.liveHostPlayback){
+        NSDictionary *visible=QBCurrentLiveHost(control.feed);
+        if(visible){QBTraceLiveRoom(visible);QBTraceObservedLiveRoom(visible);}
+        snapshot=[snapshot stringByAppendingFormat:@" | %@ | latest action type: %@",
+            visible?QBLiveLabels(0):@"LIVE labels: v0 r0 h0 prior0 b0",
+            CACurrentMediaTime()-QBLastActionAt<=5.0?(QBLastActionType?:@"unknown"):@"unknown"];
+    }
     if(keyWindow)[uiClasses addObject:QBDiagClass(keyWindow)];
     if(keyWindow.rootViewController)[uiClasses addObject:QBDiagClass(keyWindow.rootViewController)];
     for(NSString *name in uiClasses)
@@ -3639,16 +3674,23 @@ static NSString *QBInterruptionSnapshot(void) {
 static void QBTraceLiveInterruptionLink(NSString *event, NSUInteger incident, QBController *control) {
     UIViewController *live=QBLiveDiagController;
     CFTimeInterval age=CACurrentMediaTime()-QBLiveDiagSent;
-    if(!QBLiveDiagBlock||!live||live!=control.feed||age<0||age>8.0)return;
+    if(!control.liveHostPlayback)return;
+    if(!QBLiveDiagBlock||!live||live!=control.feed||age<0||age>8.0){
+        QBIncident(@"LIVE Block context",[NSString stringWithFormat:@"#%lu | Type: observed | %@ | no nearby block observed | pager unknown | %@",
+            (unsigned long)incident,event,QBLiveLabels(0)],nil);
+        return;
+    }
     NSString *room=QBCurrentLiveHost(live)[@"room"];
     NSString *relation=!room.length?@"room unverified":
         ([room isEqual:QBLiveDiagRoom]?@"same room":@"post or room changed");
     NSString *reply=QBLiveDiagReply?[NSString stringWithFormat:@" | Diag: %@",QBLiveDiagReply]:@" | busy=1";
-    QBIncident(@"LIVE Block context",[NSString stringWithFormat:@"#%lu LIVE | %@ | %@ #%lu, %.0f ms after send; pager %@; %@%@",
-        (unsigned long)QBLiveDiagBlock,QBLiveDiagAuto?@"Automatic block candidate":@"Manual block requested",
-        event,(unsigned long)incident,age*1000,QBLiveDiagPager?:@"not called",relation,reply],nil);
+    QBIncident(@"LIVE Block context",[NSString stringWithFormat:@"#%lu | Type: observed | %@ | %@ | %@ | %.0f ms after send; pager %@; %@%@",
+        (unsigned long)incident,event,QBLiveLabels(QBLiveDiagBlock),QBLiveDiagAuto?@"Automatic block candidate":@"Manual block requested",
+        age*1000,QBLiveDiagPager?:@"not called",relation,reply],nil);
 }
 static NSUInteger QBExternalTraceSequence,QBExternalTraceOperation;
+static NSUInteger QBWindowIncident;
+static CFTimeInterval QBWindowIncidentAt;
 static CFTimeInterval QBExternalTraceRequestedAt,QBExternalTraceReturnedAt;
 static BOOL QBExternalTraceBackgrounded;
 static void QBTraceExternalLifecycle(NSString *name, NSString *snapshot) {
@@ -3656,12 +3698,12 @@ static void QBTraceExternalLifecycle(NSString *name, NSString *snapshot) {
     CFTimeInterval now=CACurrentMediaTime();
     if([name isEqual:UIApplicationDidEnterBackgroundNotification]&&now-QBExternalTraceRequestedAt<=2.0){
         QBExternalTraceBackgrounded=YES;
-        QBIncident(@"External open",[NSString stringWithFormat:@"#%lu Entered background after open request | %@",
+        QBIncident(@"External open",[NSString stringWithFormat:@"#%lu | Type: background | Entered background after open request | %@",
             (unsigned long)QBExternalTraceOperation,snapshot],nil);
     }else if([name isEqual:UIApplicationDidBecomeActiveNotification]&&QBExternalTraceBackgrounded){
         QBExternalTraceBackgrounded=NO;
         QBExternalTraceReturnedAt=now;
-        QBIncident(@"External open",[NSString stringWithFormat:@"#%lu Became active after open request | %@",
+        QBIncident(@"External open",[NSString stringWithFormat:@"#%lu | Type: foreground | Became active after open request | %@",
             (unsigned long)QBExternalTraceOperation,snapshot],nil);
     }
 }
@@ -3684,7 +3726,15 @@ static void QBObserveInterruptions(void) {
             NSString *snapshot=QBInterruptionSnapshot();
             if(changed)windowDetails=[windowDetails stringByAppendingFormat:@" | UI class: %@ | UI class: %@",
                 QBDiagClass(changed),QBDiagClass(changed.rootViewController)];
-            QBIncident(@"Interruption",[NSString stringWithFormat:@"%@%@ | %@",label,windowDetails,snapshot],nil);
+            BOOL windowEvent=changed!=nil;
+            if(windowEvent&&(!QBWindowIncident||CACurrentMediaTime()-QBWindowIncidentAt>1.0)){
+                QBWindowIncident=++QBExternalTraceSequence;
+                QBWindowIncidentAt=CACurrentMediaTime();
+            }
+            NSString *code=i==1||i==7?@"background":i==3||i==6?@"foreground":
+                i==4?@"window_key":i==5?@"window_resigned":@"observed";
+            QBIncident(@"Interruption",[NSString stringWithFormat:@"#%lu | Type: %@ | %@%@ | %@",
+                (unsigned long)(windowEvent?QBWindowIncident:QBExternalTraceOperation),code,label,windowDetails,snapshot],nil);
             QBTraceExternalLifecycle(note.name,snapshot);
         }];
     }
@@ -3715,8 +3765,8 @@ static void QBUpdateInterruptionMonitor(void) {
             QBPreviousLiveCover=cover;
             NSString *event=cover?@"Native LIVE stream cover appeared":@"Native LIVE stream cover cleared";
             if(QBExternalTraceOperation&&QBExternalTraceReturnedAt>0&&CACurrentMediaTime()-QBExternalTraceReturnedAt<=8.0){
-                QBIncident(@"External open",[NSString stringWithFormat:@"#%lu %@ | %@",
-                    (unsigned long)QBExternalTraceOperation,event,snapshot],nil);
+                QBIncident(@"External open",[NSString stringWithFormat:@"#%lu | Type: %@ | %@ | %@",
+                    (unsigned long)QBExternalTraceOperation,cover?@"stream_cover":@"visible",event,snapshot],nil);
             }else QBIncident(@"Interruption",[NSString stringWithFormat:@"%@ | %@",event,snapshot],nil);
         }
         QBTraceEvent(@"LIVE UI",snapshot,nil);
@@ -3859,15 +3909,16 @@ static void QBObserveExternalOpenRequests(void) {
         }
         NSUInteger observedOperation=0;
         if(NSThread.isMainThread&&QBDeepDiagnostics()&&(QBDiagPlayback(nil)||QBLastVisibleTrace)){
-            QBExternalTraceOperation=++QBExternalTraceSequence;
-            observedOperation=QBExternalTraceOperation;
+            BOOL overlapping=QBExternalTraceOperation&&CACurrentMediaTime()-QBExternalTraceRequestedAt<=2.0;
+            observedOperation=++QBExternalTraceSequence;
+            QBExternalTraceOperation=overlapping?0:observedOperation;
             QBExternalTraceRequestedAt=CACurrentMediaTime();
             QBExternalTraceReturnedAt=0;
             QBExternalTraceBackgrounded=NO;
             NSString *scheme=[url isKindOfClass:NSURL.class]?url.scheme.lowercaseString:nil;
             NSString *kind=([scheme isEqual:@"https"]||[scheme isEqual:@"http"])?@"web":(scheme.length?@"other scheme":@"unverified");
-            QBIncident(@"External open",[NSString stringWithFormat:@"#%lu %@ request; destination unverified | %@ | %@",
-                (unsigned long)QBExternalTraceOperation,kind,QBExternalCallerKind(),QBInterruptionSnapshot()],nil);
+            QBIncident(@"External open",[NSString stringWithFormat:@"#%lu | Type: requested | %@ request; destination unverified | %@ | %@",
+                (unsigned long)observedOperation,kind,QBExternalCallerKind(),QBInterruptionSnapshot()],nil);
             QBTraceLiveInterruptionLink([kind isEqual:@"web"]?@"web request;":
                 ([kind isEqual:@"other scheme"]?@"other scheme request;":@"external request;"),
                 observedOperation,QBDiagPlayback(nil));
@@ -3880,8 +3931,9 @@ static void QBObserveExternalOpenRequests(void) {
         ((void(*)(id,SEL,id,id,id))original)(app,selector,url,options,^(BOOL accepted){
             if(callback)callback(accepted);
             dispatch_async(dispatch_get_main_queue(),^{
-                QBIncident(@"External open",[NSString stringWithFormat:@"#%lu | Diag: %@",
-                    (unsigned long)observedOperation,accepted?@"External open accepted by iOS":@"External open declined by iOS"],nil);
+                QBIncident(@"External open",[NSString stringWithFormat:@"#%lu | Type: %@ | Diag: %@",
+                    (unsigned long)observedOperation,accepted?@"success":@"failed",
+                    accepted?@"External open accepted by iOS":@"External open declined by iOS"],nil);
             });
         });
     });
@@ -3963,7 +4015,7 @@ static void QBObservePlaybackActions(void) {
                 if(control&&popup){
                     NSUInteger ticket=++QBPresentationSequence;
                     NSString *destination=QBDiagClass(popup);
-                    QBIncident(@"Presentation",[NSString stringWithFormat:@"#%lu %@ | %@ requested %@ | BlockTok dialog=%d",
+                    QBIncident(@"Presentation",[NSString stringWithFormat:@"#%lu | Type: requested | %@ | %@ requested %@ | BlockTok dialog=%d",
                         (unsigned long)ticket,QBDiagSurface(control),QBDiagClass(source),destination,
                         [objc_getAssociatedObject(popup,&QBOwnedPresentationKey) boolValue]],nil);
                     if(control.liveHostPlayback&&![objc_getAssociatedObject(popup,&QBOwnedPresentationKey) boolValue])
@@ -3976,8 +4028,8 @@ static void QBObservePlaybackActions(void) {
                         BOOL shown=UIApplication.sharedApplication.applicationState==UIApplicationStateActive&&
                             candidate.presentingViewController&&window&&QBVisible(candidate.viewIfLoaded)&&
                             !candidate.isBeingPresented&&!candidate.isBeingDismissed;
-                        QBIncident(@"Presentation",[NSString stringWithFormat:@"#%lu %@ | %@",
-                            (unsigned long)ticket,destination,shown?@"shown at sample":@"not verified shown at sample"],nil);
+                        QBIncident(@"Presentation",[NSString stringWithFormat:@"#%lu | Type: %@ | UI class: %@",
+                            (unsigned long)ticket,shown?@"shown":@"not_verified",destination],nil);
                     });
                 }
             }
