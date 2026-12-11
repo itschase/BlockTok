@@ -28,6 +28,7 @@ FUNCTIONS = (
     + between("static NSString *const QBUnifiedShopPreferenceKey", "static BOOL QBLiveShoppingConfigured(")
     + between("static BOOL QBExplicitStatus(", "static BOOL QBSubmitBlock(")
     + between("static NSString *QBDecimalID(", "static void QBSetLiveCheck(")
+    + (ROOT / "BlockTokReports.h").read_text(encoding="utf-8").split("@interface QBReportPreviewController", 1)[0]
 )
 
 CASES = r"""
@@ -218,6 +219,16 @@ int main(void) {
         check(QBUpdateChecksumMatches(payload,manifest),"known matching SHA-256");
         check(!QBUpdateChecksumMatches([@"abcd" dataUsingEncoding:NSASCIIStringEncoding],manifest),"wrong bytes fail");
         check(!QBUpdateChecksumMatches(payload,[@"invalid  BlockTok.dylib\n" dataUsingEncoding:NSASCIIStringEncoding]),"invalid checksum fails");
+        NSDictionary *redacted=QBRedactedReport(@[
+            @[@2,@"Block timing",@"#9 sent on LIVE @synthetic 1234567890123456789"],
+            @[@3,@"External open",@"web request https://example.invalid/?token=private"],
+            @[@4,@"Text input",@"typed private secret"],
+        ],@[@[@1,@"Marked miss",@"#3 @synthetic post=773332211 drama=matched"]],@"1.2.1",@"48.1.0",@"27.2.1");
+        check([redacted[@"events"] isEqual:@[@[@1000,@"miss",@"observed",@3],@[@1000,@"miss",@"matched",@3],
+            @[@2000,@"block",@"sent",@9],@[@3000,@"external",@"observed",@0]]],
+            "only fixed codes and operation numbers ship, in order");
+        check(!QBRedactedReport(@[],@[],@"1.2.1",@"48.1.0",@"27.2.1"),"empty report cannot be submitted");
+        check(!QBRedactedReport(@[],@[],@"1.2.1",@"48.1.0 token=private",@"27.2.1"),"text in a version is rejected");
         printf("%u BlockTok decision checks passed (no iPhone or network).\n", checks);
     }
 }
@@ -230,7 +241,7 @@ def main():
         source = scratch / "checks.m"
         source.write_text(
             "#import <Foundation/Foundation.h>\n#import <objc/message.h>\n#import \"BlockTokUpdatePolicy.h\"\n"
-            "#include <stdio.h>\n#include <stdlib.h>\n" + FUNCTIONS + CASES,
+            "#include <stdio.h>\n#include <stdlib.h>\n#include <math.h>\n" + FUNCTIONS + CASES,
             encoding="utf-8",
         )
         executable = scratch / "checks"

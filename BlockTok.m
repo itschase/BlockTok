@@ -436,6 +436,7 @@ static NSString *QBLiveDeviceModel(void) {
     return uname(&info)==0?([NSString stringWithUTF8String:info.machine]?:UIDevice.currentDevice.model):UIDevice.currentDevice.model;
 }
 static CFTimeInterval QBLiveTraceEpoch,QBLivePreviousTraceTime;
+static NSMutableArray<NSArray *> *QBReportTrace,*QBReportMarks;
 static void QBTraceEvent(NSString *scope, NSString *event, NSString *context) {
     if(!NSThread.isMainThread||!event.length)return;
     CFTimeInterval now=CACurrentMediaTime();
@@ -449,6 +450,14 @@ static void QBTraceEvent(NSString *scope, NSString *event, NSString *context) {
     QBLivePreviousTraceTime=now;
     [QBLiveTrace addObject:[NSString stringWithFormat:@"+%.1fs %@",now-QBLiveTraceEpoch,entry]];
     if(QBLiveTrace.count>512){[QBLiveTrace removeObjectAtIndex:0];QBLiveEarlierEvents++;}
+    if(QBDeepDiagnostics()){
+        BOOL mark=[scope isEqual:@"Marked miss"];
+        if(!QBReportTrace)QBReportTrace=[NSMutableArray array];
+        if(!QBReportMarks)QBReportMarks=[NSMutableArray array];
+        NSMutableArray *trace=mark?QBReportMarks:QBReportTrace;
+        [trace addObject:@[@(now-QBLiveTraceEpoch),scope,event]];
+        if(trace.count>(mark?12:160))[trace removeObjectAtIndex:0];
+    }
 }
 static void QBTraceLive(NSString *event){QBTraceEvent(@"LIVE",event,QBLiveTraceContext);}
 static void QBTraceAction(NSString *scope, NSString *event, NSDictionary *target) {
@@ -480,6 +489,7 @@ static NSString *QBDiagClass(id object) {return object?NSStringFromClass([object
 static NSUInteger QBMissSequence,QBBlockTraceSequence;
 static char QBOwnedPresentationKey;
 #import "BlockTokUpdates.h"
+#import "BlockTokReports.h"
 static void QBUpdateInterruptionMonitor(void);
 static NSString *QBDecimalID(NSString *value) {
     if(![value isKindOfClass:NSString.class]||!value.length||value.length>24)return nil;
@@ -1536,13 +1546,18 @@ static __weak QBController *QBActiveSearchPlayback;
         }]];
     [dialog addAction:[UIAlertAction actionWithTitle:@"BlockTok updates" style:UIAlertActionStyleDefault
         handler:^(__unused UIAlertAction *action){QBShowUpdates(window,presenter,root);}]];
-    if(QBIncidentTrace.count||QBPinnedMisses.count){
+    if(QBIncidentTrace.count||QBPinnedMisses.count||QBReportTrace.count){
         [dialog addAction:[UIAlertAction actionWithTitle:@"Clear session diagnostics" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action){
             [QBIncidentTrace removeAllObjects];QBEarlierIncidents=0;QBMissSequence=0;
             [QBPinnedMisses removeAllObjects];QBEarlierMisses=0;QBLastVisibleTrace=nil;
+            [QBReportTrace removeAllObjects];[QBReportMarks removeAllObjects];
             [QBLiveTrace removeAllObjects];QBLiveEarlierEvents=0;
             QBLivePreviousTraceEvent=nil;QBLiveTraceEpoch=CACurrentMediaTime();
         }]];
+    }
+    if(QBDeepDiagnostics()&&(QBReportTrace.count||QBReportMarks.count)){
+        [dialog addAction:[UIAlertAction actionWithTitle:@"Send diagnostics" style:UIAlertActionStyleDefault
+            handler:^(__unused UIAlertAction *action){QBPreviewReport(window,presenter,root);}]];
     }
     [dialog addAction:[UIAlertAction actionWithTitle:@"Copy diagnostics" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
         NSString *shopStatus=QBLiveShoppingConfigured(QBCurrentDramaAccount())?(QBLiveShoppingConsentMatches()?@"On":@"On (paused)"):@"Off";
