@@ -26,6 +26,8 @@ static NSArray<NSString *> *QBReportCodes(NSString *scope, NSString *event) {
             @[@"blocked by current state",@"state"],@[@"check pending at mark",@"pending"],
             @[@"signal absent at mark",@"signal_absent"],@[@"eligible at mark",@"eligible"]
         ])if([event containsString:pair[0]]&&![codes containsObject:pair[1]])[codes addObject:pair[1]];
+        if([event containsString:@"native renderer visible but not bound"]||
+           [event containsString:@"post not verified as organic video"])[codes addObject:@"not_verified"];
         return codes;
     }
     if([scope isEqual:@"interruption"]){
@@ -54,6 +56,7 @@ static NSArray<NSString *> *QBReportCodes(NSString *scope, NSString *event) {
         @[@"manual feed block already confirmed",@"attempted"],@[@"Manual block",@"manual"],
         @[@"blocked by playback",@"state"],@[@"touch ended",@"observed"],
         @[@"evidence detected",@"matched"],@[@"Shop signal verified",@"matched"],
+        @[@"native renderer visible but not bound",@"not_verified"],@[@"post not verified as organic video",@"not_verified"],
         @[@"no native",@"signal_absent"],@[@"No native",@"signal_absent"],@[@"No qualifying",@"signal_absent"]
     ])if([event containsString:pair[0]])return @[pair[1]];
     return @[@"observed"];
@@ -121,7 +124,12 @@ static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArra
         for(NSString *code in QBReportCodes(scope,event))
             [events addObject:@[@(llround([entry[0] doubleValue]*1000)),scope,code,@(operation),details]];
     }
-    if(events.count>480)[events removeObjectsInRange:NSMakeRange(0,events.count-480)];
+    while(events.count>480){
+        NSUInteger index=[events indexOfObjectPassingTest:^BOOL(NSArray *row,__unused NSUInteger idx,__unused BOOL *stop){
+            return ![row[1] isEqual:@"miss"]&&![row[1] isEqual:@"external"];
+        }];
+        [events removeObjectAtIndex:index==NSNotFound?0:index];
+    }
     if(!events.count)return nil;
     return @{@"schema":@2,@"blocktok":blocktok,@"tiktok":tiktok,@"ios":ios,@"events":events};
 }
@@ -213,7 +221,7 @@ static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArra
 
 static void QBPreviewReport(UIWindow *window,UIViewController *presenter,UIView *root) {
     NSArray *recent=[(QBReportTrace?:@[]) arrayByAddingObjectsFromArray:QBReportContexts.array?:@[]];
-    NSArray *marks=[QBReportMarks copy]?:@[];
+    NSArray *marks=[(QBReportMarks?:@[]) arrayByAddingObjectsFromArray:QBReportExternalOpens?:@[]];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,400*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
         if(!QBDeepDiagnostics()||!QBUpdateCanPresent(window,presenter,root))return;
         NSDictionary *report=QBRedactedReport(recent,marks,@BLOCKTOK_VERSION,

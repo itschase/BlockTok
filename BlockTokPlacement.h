@@ -7,6 +7,13 @@
 static inline bool QBSettingsHoldIsCurrent(size_t armed, size_t current, bool feedbackDrag, bool activeTouch) {
     return armed == current && feedbackDrag && activeTouch;
 }
+static inline bool QBSearchAdvanceGeometry(CGRect viewport, CGRect current, CGRect next) {
+    CGFloat height=CGRectGetHeight(viewport), width=CGRectGetWidth(viewport);
+    return height>0&&width>0&&CGRectGetHeight(current)>=height*0.70&&CGRectGetHeight(next)>=height*0.70&&
+        CGRectGetWidth(current)>=width*0.65&&CGRectGetWidth(next)>=width*0.65&&
+        fabs(CGRectGetMidY(current)-CGRectGetMidY(viewport))<=height*0.15&&
+        CGRectGetMidY(next)>CGRectGetMidY(current);
+}
 
 static inline CGFloat QBClamp(CGFloat value, CGFloat lower, CGFloat upper) {
     return fmin(upper, fmax(lower, value));
