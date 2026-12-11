@@ -12,6 +12,10 @@ Add **Block** and **Not interested** buttons to TikTok’s For You feed on iPhon
 - **Not interested (gray ×):** Tap once on For You. If TikTok accepts the feedback, the feed moves to the next video. No Share menu, no confirmation, and no account block. Some posts don’t offer this action.
 - **Move either button:** Hold and drag it. The gray × starts below Block, and each button remembers its own position.
 
+## 1.2.0 development preview
+
+Hold the gray x still for 10 seconds to open **BlockTok Settings**. Block confirmation is on by default and can be turned off. A separate, opt-in Short Drama mode is limited to verified TikTok drama cards on For You in 48.1.0 and expires when you switch accounts or restart TikTok. The preview still needs device testing, and it does not yet support **Not interested** for LIVE.
+
 ## Why I built BlockTok
 
 My For You feed was getting flooded with TikTok Shop posts and accounts posting movie and TV clips. On some posts I’d hold down and there wasn’t even a “Not interested” option. So I’d open the profile, block the account, and come back to a feed that had refreshed. I finally got tired of doing that over and over. I couldn’t find a block button for For You, so I made one.

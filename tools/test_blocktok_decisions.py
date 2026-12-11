@@ -58,6 +58,13 @@ int main(void) {
         check(QBFeedbackPostMatches(@"1",@"1"), "native feedback remains on the original post");
         check(!QBFeedbackPostMatches(@"1",@"2"), "scrolling cancels feedback");
         check(!QBFeedbackPostMatches(@"",@"")&&!QBFeedbackPostMatches(@"1",nil), "missing post IDs cannot send feedback");
+        check(QBMayAutoBlockDrama(@"1",@"1",@"2",@"post-a",@"post-a",YES), "verified session, creator, post, and native proof pass");
+        check(!QBMayAutoBlockDrama(@"1",@"3",@"2",@"post-a",@"post-a",YES), "account switching revokes the previous consent");
+        check(!QBMayAutoBlockDrama(@"1",@"1",@"1",@"post-a",@"post-a",YES), "automatic mode never targets the signed-in account");
+        check(!QBMayAutoBlockDrama(@"1",@"1",@"2",@"post-a",@"post-b",YES), "scrolling cancels an automatic block");
+        check(!QBMayAutoBlockDrama(@"1",@"1",@"2",@"post-a",@"post-a",NO), "without native proof no automatic block");
+        check(!QBMayAutoBlockDrama(nil,@"1",@"2",@"post-a",@"post-a",YES), "automatic mode requires explicit consent");
+        check(!QBMayAutoBlockDrama(@"1",@"1",nil,@"post-a",@"post-a",YES), "missing creator identity stops before sending");
         NSInteger status = -100;
         check(QBExplicitStatus(@{@"status_code":@0}, &status) && status == 0, "explicit numeric success");
         check(QBExplicitStatus(@{@"status_code":@"0"}, &status) && status == 0, "explicit string success");

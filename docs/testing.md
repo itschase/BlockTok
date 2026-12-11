@@ -43,6 +43,13 @@ The macOS build runs the same identity and reply checks used by the tweak agains
 - Confirm blocking is initially on. Turn it off in BlockTok Settings, relaunch, and confirm the preference is still off. Test only with an account you control. Turning it on again should restore the username confirmation. The gray x must still never prompt for a confirmation.
 - Switch posts, open another panel, or leave the feed during the feedback action. The shortcut must never apply to the next post. Lack of a crash is not proof of a successful native action.
 
+## 1.2.0 candidate: Short Drama and LIVE
+
+- On TikTok 48.1.0, open BlockTok Settings and explicitly enable automatic drama blocking for the session. Keep a separate recovery account and check Blocked accounts after any attempt.
+- Use a supported native “Tap to watch this drama” card on For You. A normal upload using those words in a caption, an ad, a different tab, and a view that cannot be matched to the current creator must not auto-block. Matching a profile category alone is not supported.
+- Quickly swipe away before the post settles, leave For You, switch TikTok accounts, and restart TikTok. Old consent must not apply after changing accounts or restarting. Auto-blocking stops when a request returns an uncertain outcome. There is no retry, and the same creator cannot be auto-blocked twice in one app session.
+- LIVE feedback is not included in the candidate. Do not interpret a removed preview as accepted feedback; the ordinary native video path is separate. A read-only binary inspection identifies distinct live-room services but does not prove which For You preview context and callback confirm a LIVE dislike.
+
 ## Report
 
 Open an issue with: build commit, TikTok version, iOS version, iPhone model, content type, exact symptom, whether the intended account appeared in the blocked list, and reproducible steps. Redact usernames and personal content in screenshots.

@@ -169,7 +169,8 @@ static BOOL QBHasBooleanGetter(id owner,SEL sel){
     return sig&&sig.numberOfArguments==2&&strcmp(sig.methodReturnType,@encode(BOOL))==0;
 }
 static BOOL QBGetTrue(id owner, SEL sel){
-    return QBHasBooleanGetter(owner,sel)&&((BOOL(*)(id,SEL))objc_msgSend)(owner,sel);
+    @try{return QBHasBooleanGetter(owner,sel)&&((BOOL(*)(id,SEL))objc_msgSend)(owner,sel);}
+    @catch(__unused NSException *exception){return NO;}
 }
 static BOOL QBHasFeedDislike(id owner){
     NSMethodSignature *sig=[owner methodSignatureForSelector:QBFeedDislikeSelector()];
@@ -291,7 +292,62 @@ static NSDictionary *QBDirectTarget(id user){
     if(!sec.length||sec.length>256||[sec rangeOfCharacterFromSet:safe.invertedSet].location!=NSNotFound||!handle.length)return nil;
     return @{@"user_id":uid,@"sec_user_id":sec,@"handle":handle};
 }
+static BOOL QBMayAutoBlockDrama(NSString *consentAccount, NSString *activeAccount, NSString *targetAccount,
+                                NSString *expectedPost, NSString *actualPost, BOOL nativeProof) {
+    return nativeProof&&consentAccount.length&&[consentAccount isEqualToString:activeAccount]&&
+        targetAccount.length&&![targetAccount isEqualToString:activeAccount]&&QBFeedbackPostMatches(expectedPost,actualPost);
+}
 static const char *QBType(const char *type){while(type&&*type&&strchr("rnNoORV",*type))type++;return type;}
+static NSString *QBCurrentDramaAccount(void) {
+    id service=QBGet(NSClassFromString(@"AWEUserService"),@"sharedService");
+    if(!QBGetTrue(service,NSSelectorFromString(@"isLogin")))return nil;
+    return QBDirectTarget(QBGet(service,@"currentLoginUser"))[@"user_id"];
+}
+static NSString *QBDramaConsentAccount;
+static NSMutableSet<NSString *> *QBDramaAttemptedAccounts;
+static CFTimeInterval QBLastDramaAttempt;
+static BOOL QBDramaConsentMatches(void) {
+    if(!QBDramaConsentAccount.length)return NO;
+    if([QBDramaConsentAccount isEqualToString:QBCurrentDramaAccount()])return YES;
+    QBDramaConsentAccount=nil;
+    return NO;
+}
+static BOOL QBVerifiedDramaBuild(void) {
+    return [[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] isEqual:@"48.1.0"];
+}
+static BOOL QBVerifiedForYou(UIViewController *feed) {
+    return [QBString(feed,@"ttk_eventContextEnterFrom") isEqualToString:@"homepage_hot"];
+}
+static BOOL QBOrganicDramaPost(id model) {
+    if(!QBPostIsRegularVideo(model))return NO;
+    SEL ads=NSSelectorFromString(@"isAdsOrPseudoAds");
+    if(!QBHasBooleanGetter(model,ads)||QBGetTrue(model,ads))return NO;
+    for(NSString *key in @[@"isAds",@"hasAd",@"isSoftAds",@"isLiveHighlightCard",@"isLiveReplay"]){
+        if(QBGetTrue(model,NSSelectorFromString(key)))return NO;
+    }
+    return YES;
+}
+// 48.1.0 ships this native Swift view type in its MicroSeries module.
+// Neither post captions nor plain labels are evidence. The same cell must
+// expose the current centered post and its complete creator identity.
+static BOOL QBVerifiedDramaControl(id post, UIView *root) {
+    if(!QBOrganicDramaPost(post)||!root.window)return NO;
+    NSMutableArray *views=[NSMutableArray array];QBViews(root,views);
+    for(UIView *v in views){
+        const char *name=class_getName(v.class);
+        if(!name||strcmp(name,"_TtC21TikTokMicroSeriesImplP33_92633D17A5C65C222B1C131486CA008419DramaTapToWatchView"))continue;
+        for(UIView *ancestor=v.superview;ancestor&&ancestor!=root;ancestor=ancestor.superview){
+            if(![ancestor isKindOfClass:UITableViewCell.class]&&![ancestor isKindOfClass:UICollectionViewCell.class])continue;
+            if(!QBCenter(ancestor,root))break;
+            id captured=objc_getAssociatedObject(ancestor,&QBCellModelKey);
+            id direct=QBModel(QBGet(ancestor,@"viewController"))?:QBModel(QBGet(ancestor,@"yy_viewController"))?:QBModel(ancestor);
+            if((captured&&!QBModelsMatch(captured,post))||(direct&&!QBModelsMatch(direct,post)))break;
+            if(QBModelsMatch(captured?:direct,post))return YES;
+            break;
+        }
+    }
+    return NO;
+}
 static id QBDirectManager(void){
     for(NSString *name in @[@"TTNetworkManagerChromium",@"TTNetworkManager"]){
         Class cls=NSClassFromString(name);id manager=QBGet(cls,@"shareInstance");if(manager)return manager;
@@ -343,6 +399,7 @@ static BOOL QBSubmitBlock(id manager,SEL sel,NSDictionary *target,void(^callback
 
 @class QBController;
 static __weak QBController *QBPendingFeedback;
+static __weak QBController *QBActiveFeed;
 @interface QBController:NSObject<UIGestureRecognizerDelegate>
 @property(nonatomic,weak) UIViewController *feed;
 @property(nonatomic,weak) UIWindow *window;
@@ -369,6 +426,9 @@ static __weak QBController *QBPendingFeedback;
 - (void)nativeFeedbackObserved:(NSString *)postID;
 @property(nonatomic) BOOL searchPlayback;
 @property(nonatomic) BOOL dragging;
+@property(nonatomic) BOOL dramaCheckQueued;
+- (void)considerDrama;
+- (void)blockTarget:(NSDictionary *)target postID:(NSString *)postID sender:(UIButton *)sender automatic:(BOOL)automatic;
 @property(nonatomic) BOOL dragMoved;
 @property(nonatomic) CGPoint dragStartPoint;
 @property(nonatomic) CGPoint dragStartOrigin;
@@ -457,6 +517,32 @@ static __weak QBController *QBPendingFeedback;
         style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
             [NSUserDefaults.standardUserDefaults setBool:!confirm forKey:QBConfirmBlockKey];
         }]];
+    if(QBVerifiedDramaBuild()){
+        NSString *account=QBCurrentDramaAccount();
+        BOOL drama=QBDramaConsentMatches();
+        if(drama||account.length){
+            [dialog addAction:[UIAlertAction actionWithTitle:drama?@"Turn off auto-blocking dramas":@"Turn on auto-blocking dramas"
+                style:drama?UIAlertActionStyleDefault:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action){
+                    if(drama){QBDramaConsentAccount=nil;return;}
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+                        UIViewController *confirmPresenter=QBPresenter(self.window);
+                        if(!confirmPresenter||[confirmPresenter isKindOfClass:UIAlertController.class]||
+                           ![account isEqualToString:QBCurrentDramaAccount()])return;
+                        UIAlertController *confirmDrama=[UIAlertController alertControllerWithTitle:@"Auto-block Short Drama?"
+                            message:@"BlockTok will block the creator of a verified TikTok drama card shown on For You. This is an account block, not a hide. It ends when you switch accounts or restart TikTok."
+                            preferredStyle:UIAlertControllerStyleAlert];
+                        [confirmDrama addAction:[UIAlertAction actionWithTitle:@"Enable for this session" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *confirmAction){
+                            if([account isEqualToString:QBCurrentDramaAccount()]){
+                                QBDramaConsentAccount=[account copy];
+                                [self considerDrama];
+                            }
+                        }]];
+                        [confirmDrama addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+                        [confirmPresenter presentViewController:confirmDrama animated:YES completion:nil];
+                    });
+                }]];
+        }
+    }
     [dialog addAction:[UIAlertAction actionWithTitle:@"Done" style:UIAlertActionStyleCancel handler:nil]];
     [presenter presentViewController:dialog animated:YES completion:nil];
     return YES;
@@ -616,6 +702,10 @@ static __weak QBController *QBPendingFeedback;
     if(!QBVisible(root)||!window||self.feed.presentedViewController)return;
     id post=QBCurrentPost(self.feed,NO);
     NSString *postID=[QBPostID(post) copy];
+    if(QBGetTrue(post,NSSelectorFromString(@"isLive"))){
+        [self feedbackNotice:@"Native Not interested for LIVE is not verified on this build."];
+        return;
+    }
     if(!postID.length||!QBFeedbackSignalInstalled){
         [self feedbackNotice:@"Could not verify native feedback for this post."];
         return;
@@ -658,8 +748,61 @@ static __weak QBController *QBPendingFeedback;
     NSDictionary *target=QBDirectTarget(QBAuthor(post));
     NSString *postID=QBPostID(post);
     if(!target||!postID.length){[self status:@"This post did not expose a verifiable account ID and username. No block was sent."];return;}
+    [self blockTarget:target postID:postID sender:sender automatic:NO];
+}
+- (BOOL)readyForDramaCheck {
+    if(self!=QBActiveFeed||self.searchPlayback||self.busy||self.dragging||self.feedbackActive||
+       UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||!QBVerifiedDramaBuild()||
+       !QBDramaConsentMatches()||!QBVerifiedForYou(self.feed)||QBDramaAttemptedAccounts.count>=8||
+       (QBLastDramaAttempt>0&&CACurrentMediaTime()-QBLastDramaAttempt<12.0))return NO;
+    UIView *root=self.feed.viewIfLoaded;
+    UIViewController *presenter=QBPresenter(root.window);
+    if(!root.window||!QBCenter(root,root.window)||!presenter||[presenter isKindOfClass:UIAlertController.class]||
+       presenter.isBeingDismissed||!presenter.isViewLoaded||![root isDescendantOfView:presenter.view])return NO;
+    id list=QBGet(self.feed,@"tableView");
+    if([list isKindOfClass:UIScrollView.class]){
+        UIScrollView *scroll=list;
+        if(scroll.tracking||scroll.dragging||scroll.decelerating)return NO;
+    }
+    return YES;
+}
+- (void)considerDrama {
+    if(self.dramaCheckQueued||!QBDramaConsentAccount.length)return;
+    self.dramaCheckQueued=YES;
+    __weak QBController *weakSelf=self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,450*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+        QBController *controller=weakSelf;
+        if(![controller readyForDramaCheck]){controller.dramaCheckQueued=NO;return;}
+        id post=QBCurrentPost(controller.feed,NO);
+        NSString *postID=[QBPostID(post) copy];
+        NSDictionary *target=QBDirectTarget(QBAuthor(post));
+        NSString *uid=target[@"user_id"];
+        if([QBDramaAttemptedAccounts containsObject:uid?:@""]||
+           !QBMayAutoBlockDrama(QBDramaConsentAccount,QBCurrentDramaAccount(),uid,postID,postID,
+              QBVerifiedDramaControl(post,controller.feed.viewIfLoaded))){
+            controller.dramaCheckQueued=NO;return;
+        }
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,450*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+            QBController *currentController=weakSelf;
+            currentController.dramaCheckQueued=NO;
+            if(![currentController readyForDramaCheck])return;
+            id current=QBCurrentPost(currentController.feed,NO);
+            if(![target isEqual:QBDirectTarget(QBAuthor(current))]||
+               !QBMayAutoBlockDrama(QBDramaConsentAccount,QBCurrentDramaAccount(),uid,postID,QBPostID(current),
+                  QBVerifiedDramaControl(current,currentController.feed.viewIfLoaded)))return;
+            [currentController blockTarget:target postID:postID sender:currentController.button automatic:YES];
+        });
+    });
+}
+- (void)blockTarget:(NSDictionary *)target postID:(NSString *)postID sender:(UIButton *)sender automatic:(BOOL)automatic {
+    if(self.busy||self.dragging||self.feedbackActive)return;
+    self.window=self.feed.viewIfLoaded.window;
     id manager=QBDirectManager();SEL sel=QBDirectSelector(manager);
-    if(!sel){[self status:@"Native iOS block transport is unavailable on this build. No block was sent."];return;}
+    if(!sel){
+        if(automatic){QBDramaConsentAccount=nil;[self feedbackNotice:@"Drama auto-block paused: native block is unavailable."];}
+        else [self status:@"Native iOS block transport is unavailable on this build. No block was sent."];
+        return;
+    }
     self.busy=YES;self.generation++;sender.enabled=NO;
     self.confirmedHandle=target[@"handle"];self.profile=nil;
     NSInteger generation=self.generation;
@@ -668,7 +811,18 @@ static __weak QBController *QBPendingFeedback;
         if(![postID isEqual:QBPostID(current)]||![target isEqual:QBDirectTarget(QBAuthor(current))]){
             [self finish:@"The visible post changed. No block was sent."];return;
         }
-        if(QBDirectSelector(manager)!=sel){[self finish:@"Native transport changed. No block was sent."];return;}
+        if(QBDirectSelector(manager)!=sel){[self finish:automatic?nil:@"Native transport changed. No block was sent."];return;}
+        if(automatic){
+            NSString *account=QBCurrentDramaAccount(),*uid=target[@"user_id"];
+            if(!QBMayAutoBlockDrama(QBDramaConsentAccount,account,uid,postID,QBPostID(current),
+                QBVerifiedDramaControl(current,self.feed.viewIfLoaded))||[QBDramaAttemptedAccounts containsObject:uid]||
+                !QBVerifiedForYou(self.feed)||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive){
+                [self finish:nil];return;
+            }
+            if(!QBDramaAttemptedAccounts)QBDramaAttemptedAccounts=[NSMutableSet set];
+            [QBDramaAttemptedAccounts addObject:uid];
+            QBLastDramaAttempt=CACurrentMediaTime();
+        }
         [sender setImage:[UIImage systemImageNamed:@"hourglass"] forState:UIControlStateNormal];
         sender.accessibilityLabel=@"BlockTok: Blocking account";
         BOOL started=QBSubmitBlock(manager,sel,target,^(NSError *error,id response){
@@ -678,24 +832,39 @@ static __weak QBController *QBPendingFeedback;
                 if(!self.busy||self.generation!=generation)return;
                 if(!success){
                     NSString *message=known&&status!=0?[NSString stringWithFormat:@"TikTok declined the block (status %ld). No automatic retry.",(long)status]:@"TikTok did not return a verifiable success response. Check Blocked accounts before retrying.";
-                    [self finish:message];return;
+                    if(automatic){
+                        QBDramaConsentAccount=nil;
+                        [self finish:nil];
+                        [self feedbackNotice:@"Drama auto-block paused. Check Blocked accounts before retrying."];
+                    }else [self finish:message];
+                    return;
                 }
                 // Never advance a different post that appeared during the request.
                 id visible=QBCurrentPost(self.feed,self.searchPlayback);
-                if(!self.searchPlayback&&[postID isEqual:QBPostID(visible)]&&[target isEqual:QBDirectTarget(QBAuthor(visible))]){
+                BOOL canAutoAdvance=!automatic||(QBDramaConsentMatches()&&
+                    UIApplication.sharedApplication.applicationState==UIApplicationStateActive&&
+                    ![QBPresenter(self.window) isKindOfClass:UIAlertController.class]);
+                if(canAutoAdvance&&!self.searchPlayback&&[postID isEqual:QBPostID(visible)]&&[target isEqual:QBDirectTarget(QBAuthor(visible))]){
                     SEL next=NSSelectorFromString(@"scrollToNextVideo");NSMethodSignature *sig=[self.feed methodSignatureForSelector:next];
                     if(sig.numberOfArguments==2&&sig.methodReturnType[0]=='v')((void(*)(id,SEL))objc_msgSend)(self.feed,next);
                 }
                 [self finish:nil];
+                if(automatic)[self feedbackNotice:@"Short Drama creator blocked."];
                 UINotificationFeedbackGenerator *feedback=[UINotificationFeedbackGenerator new];[feedback notificationOccurred:UINotificationFeedbackTypeSuccess];
             });
         });
-        if(!started){[self finish:@"Native request could not be started. Check Blocked accounts before retrying."];return;}
+        if(!started){
+            if(automatic){QBDramaConsentAccount=nil;[self finish:nil];[self feedbackNotice:@"Drama auto-block paused. Check Blocked accounts before retrying."];}
+            else [self finish:@"Native request could not be started. Check Blocked accounts before retrying."];
+            return;
+        }
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,20*NSEC_PER_SEC),dispatch_get_main_queue(),^{
-            if(self.busy&&self.generation==generation)[self finish:@"Block request timed out. Check Blocked accounts before retrying."];
+            if(!self.busy||self.generation!=generation)return;
+            if(automatic){QBDramaConsentAccount=nil;[self finish:nil];[self feedbackNotice:@"Drama auto-block paused. Check Blocked accounts before retrying."];}
+            else [self finish:@"Block request timed out. Check Blocked accounts before retrying."];
         });
     };
-    if(QBConfirmBlock())[self requestConfirmation:target[@"handle"] completion:sendVerifiedBlock];
+    if(!automatic&&QBConfirmBlock())[self requestConfirmation:target[@"handle"] completion:sendVerifiedBlock];
     else sendVerifiedBlock();
 }
 
@@ -762,6 +931,7 @@ static void QBInstall(UIViewController *vc, BOOL searchPlayback){
     if(!vc.isViewLoaded||!vc.view.window)return;
     QBController *existing=objc_getAssociatedObject(vc,&QBKey);
     if(existing){
+        if(!searchPlayback)QBActiveFeed=existing;
         [vc.view bringSubviewToFront:existing.button];
         if(existing.feedbackPosition)[vc.view bringSubviewToFront:existing.feedbackPosition.button];
         if(!existing.dragging){
@@ -774,7 +944,7 @@ static void QBInstall(UIViewController *vc, BOOL searchPlayback){
     QBController *c=[QBController new];c.feed=vc;c.window=vc.view.window;c.searchPlayback=searchPlayback;
     c.blockPosition=QBMakeOverlay(c,vc.view,NO);c.button=c.blockPosition.button;
     if(searchPlayback)c.button.accessibilityIdentifier=@"BlockTok.search.block";
-    if(!searchPlayback)c.feedbackPosition=QBMakeOverlay(c,vc.view,YES);
+    if(!searchPlayback){c.feedbackPosition=QBMakeOverlay(c,vc.view,YES);QBActiveFeed=c;}
     objc_setAssociatedObject(vc,&QBKey,c,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [c updatePlacement];
 }
@@ -829,15 +999,21 @@ static IMP QBOrig,QBLayoutOrig;
 static void QBLayout(UIViewController *self,SEL cmd){
     ((void(*)(id,SEL))QBLayoutOrig)(self,cmd);
     QBController *c=objc_getAssociatedObject(self,&QBKey);
-    if(c.searchPlayback)QBRefreshSearchOverlay(self);else if(c)[c updatePlacement];
+    if(c.searchPlayback)QBRefreshSearchOverlay(self);else if(c){[c updatePlacement];[c considerDrama];}
 }
 static void QBViewDidAppear(UIViewController *self,SEL cmd,BOOL animated){
     ((void(*)(id,SEL,BOOL))QBOrig)(self,cmd,animated);
     if(QBSearchContext(self))QBRefreshSearchOverlay(self);else QBInstall(self,NO);
 }
 static IMP QBCellConfigOrig,QBCellConfigureOrig,QBCellReuseOrig;
-static void QBCellConfig(id self,SEL cmd,id model){((void(*)(id,SEL,id))QBCellConfigOrig)(self,cmd,model);objc_setAssociatedObject(self,&QBCellModelKey,QBAuthor(model)?model:nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);}
-static void QBCellConfigure(id self,SEL cmd,id model){((void(*)(id,SEL,id))QBCellConfigureOrig)(self,cmd,model);objc_setAssociatedObject(self,&QBCellModelKey,QBAuthor(model)?model:nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);}
+static void QBConsiderDramaCell(id cell){
+    if(!QBDramaConsentAccount.length||![cell isKindOfClass:UIView.class])return;
+    QBController *controller=QBActiveFeed;
+    UIView *root=controller.feed.viewIfLoaded;
+    if(root&&[(UIView *)cell isDescendantOfView:root])[controller considerDrama];
+}
+static void QBCellConfig(id self,SEL cmd,id model){((void(*)(id,SEL,id))QBCellConfigOrig)(self,cmd,model);objc_setAssociatedObject(self,&QBCellModelKey,QBAuthor(model)?model:nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);QBConsiderDramaCell(self);}
+static void QBCellConfigure(id self,SEL cmd,id model){((void(*)(id,SEL,id))QBCellConfigureOrig)(self,cmd,model);objc_setAssociatedObject(self,&QBCellModelKey,QBAuthor(model)?model:nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);QBConsiderDramaCell(self);}
 static void QBCellReuse(id self,SEL cmd){objc_setAssociatedObject(self,&QBCellModelKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);((void(*)(id,SEL))QBCellReuseOrig)(self,cmd);}
 static void QBHookCellMethod(Class cls,SEL sel,IMP hook,IMP *original,BOOL objectArg){
     Method m=class_getInstanceMethod(cls,sel);if(!m)return;
