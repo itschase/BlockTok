@@ -4,9 +4,10 @@ import { pathToFileURL } from "node:url";
 const repo = "itschase/BlockTok";
 const queue = "https://apps.itschase.workers.dev/api/blocktok/v1/ticket-queue";
 const ticketId = /^[a-f0-9]{64}$/;
-export function makeIssue(marker) {
+const releaseVersion = value => typeof value==="string"&&/^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$/.test(value);
+export function makeIssue(marker, build) {
   if(typeof marker!=="string"||!ticketId.test(marker)) return null;
-  return {title:"BlockTok diagnostic ("+marker.slice(0,12)+")",
+  return {title:"BlockTok"+(releaseVersion(build)?" "+build:"")+" diagnostic ("+marker.slice(0,12)+")",
     body:"<!-- blocktok-diagnostic-ticket:"+marker+" -->\n"+
       "A BlockTok diagnostic is available for maintainers to review. Its log is not public and is not included in this issue.",
     assignees:["itschase"],labels:["bug"],type:"Bug",status:"Todo"};
@@ -34,7 +35,7 @@ export async function publish(queueKey, githubToken) {
   const repository = await json(base,githubToken);
   if(repository.id!==1490406458||repository.private!==false||repository.full_name?.toLowerCase()!==repo.toLowerCase())
     throw new Error("Refused to post: destination is not the expected BlockTok repository.");
-  const ids = new Set();
+  const ids = new Set(), versions=new Map();
   let cursor = null;
   for (let page = 0; page < 8; page++) {
     const u = new URL(queue);
@@ -42,7 +43,11 @@ export async function publish(queueKey, githubToken) {
     const result = await json(u.href,queueKey);
     if (!Array.isArray(result?.ids)||!result.ids.every(id=>typeof id==="string"&&ticketId.test(id))||
         (result.cursor!==null&&(typeof result.cursor!=="string"||result.cursor.length>2048))) throw new Error("Invalid issue queue.");
-    for (const id of result.ids) ids.add(id);
+    for (const id of result.ids) {
+      ids.add(id);
+      const reported=result.versions?.[id];
+      if(releaseVersion(reported))versions.set(id,reported);
+    }
     cursor = result.cursor;
     if(!cursor) break;
   }
@@ -64,7 +69,7 @@ export async function publish(queueKey, githubToken) {
   for (const id of ids) {
     const marker=id;
     if(existing.has(marker)) continue;
-    const payload=makeIssue(id);
+    const payload=makeIssue(id,versions.get(id));
     if(!payload) throw new Error("Invalid report reference.");
     const issue=await json(base+"/issues",githubToken,{method:"POST",
       headers:{"Content-Type":"application/json","Accept":"application/vnd.github+json"},body:JSON.stringify(payload)});
