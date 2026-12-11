@@ -768,6 +768,9 @@ static BOOL QBOrganicDramaPost(id model) {
     }
     return YES;
 }
+static NSMapTable *QBPineDramaModels;
+static NSMutableDictionary<NSString *,NSDictionary *> *QBShopPostBindings;
+static void QBHookNativeCommerceAndDrama(void);
 static NSString *QBLastSearchDramaCheck=@"No observed drama check in opened search playback.";
 // Both native signals must belong to the centered post's matching creator.
 static BOOL QBVerifiedDramaSignal(id post, UIView *root) {
@@ -781,6 +784,16 @@ static BOOL QBVerifiedDramaSignal(id post, UIView *root) {
     Class pineView=NSClassFromString(@"TTKFeedBannerTemplateView");
     Class pineModel=NSClassFromString(@"TTKFeedBannerPineDramaViewModel");
     NSMutableArray *views=[NSMutableArray array];QBViews(root,views);
+    for(UIView *view in views){
+        if(!pineView||!pineModel||![view isKindOfClass:pineView])continue;
+        id model=QBGet(view,@"viewModel");
+        if(![model isKindOfClass:pineModel])continue;
+        NSDictionary *binding=[QBPineDramaModels objectForKey:model];
+        if(QBFeedbackPostMatches(binding[@"post"],QBPostID(post))&&[target isEqual:binding[@"target"]]){
+            QBTraceAction(@"Drama",@"Native PineDrama banner bound to the current post.",target);
+            return YES;
+        }
+    }
     for(UIView *cell in views){
         if(![cell isKindOfClass:UITableViewCell.class]&&![cell isKindOfClass:UICollectionViewCell.class])continue;
         if(!QBCenter(cell,root))continue;
@@ -850,6 +863,11 @@ static BOOL QBVerifiedShopSignal(id post, UIView *root) {
     NSDictionary *target=QBDirectTarget(QBGet(post,@"author"));
     NSString *postID=QBPostID(post);
     if(!target||!postID.length)return NO;
+    NSDictionary *native=QBShopPostBindings[postID];
+    if(QBShopBindingMatches(target,native[@"target"],postID,native[@"post"],native[@"products"])){
+        QBTraceAction(@"For You · Shop",@"Native Shop product configuration matched the current post.",target);
+        return YES;
+    }
     NSMutableArray *views=[NSMutableArray array];
     QBViews(root,views);
     UIView *centeredCell=nil;
@@ -875,12 +893,68 @@ static BOOL QBVerifiedShopSignal(id post, UIView *root) {
         if(object_getClass(model)!=modelClass||object_getClass(context)!=contextClass)continue;
         if(!QBShopNativeFlag(model,@"isFullClosedLoop",YES)||!QBShopNativeFlag(model,@"isAd",NO))return NO;
         id boundPost=QBGet(context,@"awemeModel");
-        if(![boundPost isKindOfClass:awemeClass]||QBGet(model,@"context")!=context||
+        id modelContext=QBGet(model,@"context"), modelPost=QBGet(modelContext,@"awemeModel");
+        BOOL bothAgree=modelContext==context||([modelContext isKindOfClass:contextClass]&&QBModelsMatch(boundPost,modelPost));
+        if(![boundPost isKindOfClass:awemeClass]||!bothAgree||
            !QBShopBindingMatches(target,QBDirectTarget(QBGet(boundPost,@"author")),postID,QBPostID(boundPost),
                                  QBGet(model,@"productIds")))return NO;
         matched=YES;
     }
     return matched;
+}
+static void QBHookNativeCommerceAndDrama(void) {
+    QBPineDramaModels=[NSMapTable weakToStrongObjectsMapTable];
+    QBShopPostBindings=[NSMutableDictionary dictionary];
+
+    Class bannerClass=NSClassFromString(@"TTKFeedBannerConfig");
+    Class pineClass=NSClassFromString(@"TTKFeedBannerPineDramaViewModel");
+    Class contextClass=NSClassFromString(@"TTKFeedBannerContext");
+    SEL banner=NSSelectorFromString(@"updateWithAwemeModel:Model:context:");
+    Method bm=bannerClass?class_getInstanceMethod(bannerClass,banner):NULL;
+    NSMethodSignature *bs=bm?[NSMethodSignature signatureWithObjCTypes:method_getTypeEncoding(bm)]:nil;
+    if(pineClass&&contextClass&&bs.numberOfArguments==5&&bs.methodReturnType[0]=='v'&&
+       [bs getArgumentTypeAtIndex:2][0]=='@'&&[bs getArgumentTypeAtIndex:3][0]=='@'&&[bs getArgumentTypeAtIndex:4][0]=='@'){
+        IMP original=method_getImplementation(bm);
+        class_replaceMethod(bannerClass,banner,imp_implementationWithBlock(^(id owner,id aweme,id model,id context){
+            ((void(*)(id,SEL,id,id,id))original)(owner,banner,aweme,model,context);
+            if(!NSThread.isMainThread)return;
+            id vm=QBGet(owner,@"viewModel");
+            if(![vm isKindOfClass:pineClass])return;
+            [QBPineDramaModels removeObjectForKey:vm];
+            id activeContext=QBGet(owner,@"context")?:context;
+            if(![activeContext isKindOfClass:contextClass]||!QBModelsMatch(aweme,QBGet(activeContext,@"awemeModel")))return;
+            NSString *postID=QBPostID(aweme);
+            NSDictionary *target=QBDirectTarget(QBAuthor(aweme));
+            if(postID.length&&target)[QBPineDramaModels setObject:@{@"post":postID,@"target":target} forKey:vm];
+        }),method_getTypeEncoding(bm));
+    }
+
+    Class shopClass=NSClassFromString(@"TTKECFeedAnchorShopConfig");
+    Class vmClass=NSClassFromString(@"TTKECECommerceAnchorViewModel");
+    Class shopContext=NSClassFromString(@"TikTokFeedAnchorContext");
+    SEL configure=NSSelectorFromString(@"configWithAnchorContext:");
+    Method sm=shopClass?class_getInstanceMethod(shopClass,configure):NULL;
+    NSMethodSignature *ss=sm?[NSMethodSignature signatureWithObjCTypes:method_getTypeEncoding(sm)]:nil;
+    if(vmClass&&shopContext&&ss.numberOfArguments==3&&ss.methodReturnType[0]=='v'&&[ss getArgumentTypeAtIndex:2][0]=='@'){
+        IMP original=method_getImplementation(sm);
+        class_replaceMethod(shopClass,configure,imp_implementationWithBlock(^(id owner,id context){
+            ((void(*)(id,SEL,id))original)(owner,configure,context);
+            if(!NSThread.isMainThread||![context isKindOfClass:shopContext])return;
+            id aweme=QBGet(context,@"awemeModel"), model=QBGet(owner,@"viewModel");
+            NSString *postID=QBPostID(aweme);
+            NSDictionary *target=QBDirectTarget(QBAuthor(aweme));
+            if(!postID.length||!target)return;
+            [QBShopPostBindings removeObjectForKey:postID];
+            if(![model isKindOfClass:vmClass]||!QBShopNativeFlag(model,@"isFullClosedLoop",YES)||
+               !QBShopNativeFlag(model,@"isAd",NO))return;
+            id modelContext=QBGet(model,@"context");
+            id boundPost=[modelContext isKindOfClass:shopContext]?QBGet(modelContext,@"awemeModel"):nil;
+            id products=QBGet(model,@"productIds");
+            if(!QBShopBindingMatches(target,QBDirectTarget(QBAuthor(boundPost)),postID,QBPostID(boundPost),products))return;
+            if(QBShopPostBindings.count>=48)[QBShopPostBindings removeAllObjects];
+            QBShopPostBindings[postID]=@{@"post":postID,@"target":target,@"products":[products copy]};
+        }),method_getTypeEncoding(sm));
+    }
 }
 static id QBDirectManager(void){
     for(NSString *name in @[@"TTNetworkManagerChromium",@"TTNetworkManager"]){
@@ -2450,6 +2524,7 @@ static void QBHook(void){
         Class shop=NSClassFromString(@"TTKECFeedCustomAnchorView");
         QBHookCellMethod(shop,NSSelectorFromString(@"updateViewModel:"),(IMP)QBShopAnchorUpdate,&QBShopAnchorUpdateOrig,YES);
     }
+    if(QBVerifiedDramaBuild())QBHookNativeCommerceAndDrama();
     QBHookSearchPlayback();
     QBHookOpenedDramaProfile();
     QBHookLiveHost();
