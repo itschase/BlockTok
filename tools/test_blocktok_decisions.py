@@ -26,6 +26,7 @@ FUNCTIONS = (
     + between("static NSString *QBLivePositiveInteger(", "static char QBLiveAppearanceKey;")
     + between("static NSString *const QBLiveShoppingPreferenceKey", "static NSString *const QBUnifiedShopPreferenceKey")
     + between("static NSString *const QBUnifiedShopPreferenceKey", "static BOOL QBLiveShoppingConfigured(")
+    + between("static BOOL QBHasFeedShopAttempt(", "static NSMutableOrderedSet<NSArray<NSString *> *> *QBConfirmedManualFeedBlocks")
     + between("static BOOL QBExplicitStatus(", "static BOOL QBSubmitBlock(")
     + between("static NSString *QBDecimalID(", "static void QBSetLiveCheck(")
     + (ROOT / "BlockTokReports.h").read_text(encoding="utf-8").split("@interface QBReportPreviewController", 1)[0]
@@ -169,6 +170,15 @@ int main(void) {
         QBSaveSeparateShop(defaults,@"account-a",NO,NO);
         check(!QBSeparateShopSaved(reopened,@"account-a",NO)&&QBSeparateShopSaved(reopened,@"account-a",YES),"turning off For You Shop does not change LIVE");
         [defaults removePersistentDomainForName:domain];
+        NSMutableSet *shopAttempts=[NSMutableSet set];
+        for(NSUInteger i=0;i<12;i++)[shopAttempts addObject:@[@"actor",[@(i) stringValue]]];
+        NSSet *fullDrama=[NSSet setWithArray:@[@"a",@"b",@"c",@"d",@"e",@"f",@"g",@"h"]];
+        check(!QBFeedAttemptRejected(YES,fullDrama,shopAttempts,@"actor",@"new"), "Shop keeps running beyond eight attempts and a full Drama budget");
+        check(QBFeedAttemptRejected(NO,fullDrama,shopAttempts,@"actor",@"new"), "independent Short Drama budget is unchanged");
+        check(QBHasFeedShopAttempt(shopAttempts,@"actor",@"9"), "do not send again to a previously attempted Shop creator");
+        check(!QBHasFeedShopAttempt(shopAttempts,@"other",@"9"), "Shop deduplication is scoped to the signed-in actor");
+        check(QBFeedCooldownRemaining(10.5,10,3)==2.5&&QBFeedCooldownRemaining(13,10,3)==0, "Shop detection can defer until existing send cooldown ends");
+        check(QBFeedCooldownRemaining(1,0,3)==0, "first verified Shop match need not wait on a cooldown");
         NSInteger status = -100;
         check(QBExplicitStatus(@{@"status_code":@0}, &status) && status == 0, "explicit numeric success");
         check(QBExplicitStatus(@{@"status_code":@"0"}, &status) && status == 0, "explicit string success");

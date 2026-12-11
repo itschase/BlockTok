@@ -12,7 +12,7 @@
 | **TikTok Shop Livestreams** | Inside an opened LIVE | Native commerce evidence tied to the current room and host. After a confirmed block, BlockTok advances if TikTok has another room ready. |
 | **Short Drama TV & Movie Clips** | For You, opened Search playback, and supported creator profiles you open | TikTok’s Short Drama category or native episode/card evidence. This catches some of the recycled clips and AI-generated mini-dramas people call *AI slop*. It is not a general AI-content detector. |
 
-Automatic blocks affect the **creator account**, not just the post. BlockTok skips creators you follow and creators whose follow status it can’t verify. All three switches start on for a newly verified account. They are independent, and explicit off choices are retained.
+Automatic blocks affect the **creator account**, not just the post. BlockTok skips creators you follow and creators whose follow status it can’t verify. All three switches default to On for a verified account with no saved choice, including after upgrading. They are independent, and a saved Off stays off.
 
 ## On-screen controls
 
@@ -29,6 +29,7 @@ Hold and drag the red and gray buttons to move them independently. Hold the gray
 ### What’s new in 1.2.1
 
 - **LIVE automation recovers without a Resume button.** It leaves playback alone while TikTok is not in focus, then checks the visible LIVE again. An uncertain request doesn’t trigger a repeat against that host in the same session.
+- **For You Shop keeps checking consecutive posts.** It checks the next visible post after a confirmed block and waits for the request cooldown without losing a valid match.
 - **Search can catch the episode before the card appears.** The detector can use native Short Drama data already configured for the visible result.
 - **Miss reports show more than a failed match.** The orange flag captures the post and its available evidence before the feed changes. A local timeline records playback, feedback, and interruptions.
 - **Check for new stable builds in-app.** Download and verify a newer release, then export it for your normal signing and install flow.

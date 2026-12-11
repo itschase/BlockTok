@@ -113,3 +113,7 @@ If LIVE opens another app while LIVE Shop is enabled, return and confirm that Bl
 ### Fresh-account defaults
 
 On supported TikTok 48.1.0, confirm all three switches are on for a newly verified account. Turn each off, switch to a second account, then switch back and check that the saved off choices survive. Verify that signed-out playback never starts an automatic block.
+
+### Consecutive For You Shop posts
+
+With For You Shop on, test more than eight distinct, qualifying unfollowed creators across consecutive posts. A native Shop match arriving during the cooldown should be rechecked when the request can send. Swipe away during that wait and confirm only a freshly verified visible post can be blocked. Confirm no duplicate requests and no additional automatic request after an unconfirmed outcome.
