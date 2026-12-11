@@ -57,6 +57,10 @@ int main(void) {
         check(QBResolveSearchPlaybackModels(@[otherPost])==otherPost, "settled search targets the new centered result independently of the launcher");
         check(QBResolveSearchPlaybackModels(@[visible,otherPost])==nil, "two different visible search results are not actionable");
         check(QBResolveSearchPlaybackModels(@[])==nil, "search grid or empty playback cannot produce a target");
+        check(QBMayAutoBlockDramaProfile(@"owner",@"owner",@"other",YES), "an exact categorized opened profile may qualify");
+        check(!QBMayAutoBlockDramaProfile(@"owner",@"changed",@"other",YES), "an account switch cannot authorize a profile block");
+        check(!QBMayAutoBlockDramaProfile(@"owner",@"owner",@"owner",YES), "a profile must not target the current login");
+        check(!QBMayAutoBlockDramaProfile(@"owner",@"owner",@"other",NO), "an unverified or hidden profile is not actionable");
         check(QBResolveVisibleModels(@[visible,otherAuthor],nil,YES)==nil, "different visible creators cannot be guessed");
         check(QBFeedbackPostMatches(@"1",@"1"), "native feedback remains on the original post");
         check(!QBFeedbackPostMatches(@"1",@"2"), "scrolling cancels feedback");

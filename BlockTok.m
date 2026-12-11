@@ -307,10 +307,13 @@ static BOOL QBIsShortDramaCategory(id category, BOOL hasCategory) {
     NSString *name=[(NSString *)category stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     return [name compare:@"Short Drama" options:NSCaseInsensitiveSearch|NSLiteralSearch]==NSOrderedSame;
 }
+static BOOL QBMayAutoBlockDramaProfile(NSString *consentAccount, NSString *activeAccount, NSString *targetAccount, BOOL verifiedProfile) {
+    return verifiedProfile&&consentAccount.length&&[consentAccount isEqualToString:activeAccount]&&
+        targetAccount.length&&![targetAccount isEqualToString:activeAccount];
+}
 static BOOL QBMayAutoBlockDrama(NSString *consentAccount, NSString *activeAccount, NSString *targetAccount,
                                 NSString *expectedPost, NSString *actualPost, BOOL nativeProof) {
-    return nativeProof&&consentAccount.length&&[consentAccount isEqualToString:activeAccount]&&
-        targetAccount.length&&![targetAccount isEqualToString:activeAccount]&&QBFeedbackPostMatches(expectedPost,actualPost);
+    return QBMayAutoBlockDramaProfile(consentAccount,activeAccount,targetAccount,nativeProof)&&QBFeedbackPostMatches(expectedPost,actualPost);
 }
 static const char *QBType(const char *type){while(type&&*type&&strchr("rnNoORV",*type))type++;return type;}
 static NSString *QBCurrentDramaAccount(void) {
@@ -322,6 +325,7 @@ static NSString *QBDramaConsentAccount;
 static BOOL QBDramaDefaultConsumed;
 static NSMutableSet<NSString *> *QBDramaAttemptedAccounts;
 static CFTimeInterval QBLastDramaAttempt;
+static NSUInteger QBDramaProfileInFlight;
 static BOOL QBDramaConsentMatches(void) {
     if(!QBDramaConsentAccount.length){
         if(QBDramaDefaultConsumed)return NO;
@@ -347,6 +351,11 @@ static BOOL QBVerifiedDramaBuild(void) {
 static BOOL QBVerifiedForYou(UIViewController *feed) {
     return [QBString(feed,@"ttk_eventContextEnterFrom") isEqualToString:@"homepage_hot"];
 }
+static BOOL QBHasNativeDramaCategory(id author) {
+    Class userClass=NSClassFromString(@"AWEUserModel");
+    return userClass&&[author isKindOfClass:userClass]&&
+        QBIsShortDramaCategory(QBGet(author,@"category"),QBGetTrue(author,NSSelectorFromString(@"haveCategory")));
+}
 static BOOL QBOrganicDramaPost(id model) {
     if(!QBPostIsRegularVideo(model))return NO;
     SEL ads=NSSelectorFromString(@"isAdsOrPseudoAds");
@@ -363,10 +372,8 @@ static BOOL QBVerifiedDramaSignal(id post, UIView *root) {
     if(!target)return NO;
     // 48.1.0 declares AWEAwemeModel.author as AWEUserModel and its category as NSString.
     // Do not accept alternate projections, captions, bios, or post-level categories.
-    Class userClass=NSClassFromString(@"AWEUserModel");
     id author=QBGet(post,@"author");
-    BOOL category=userClass&&[author isKindOfClass:userClass]&&[target isEqual:QBDirectTarget(author)]&&
-        QBIsShortDramaCategory(QBGet(author,@"category"),QBGetTrue(author,NSSelectorFromString(@"haveCategory")));
+    BOOL category=[target isEqual:QBDirectTarget(author)]&&QBHasNativeDramaCategory(author);
     NSMutableArray *views=[NSMutableArray array];QBViews(root,views);
     for(UIView *cell in views){
         if(![cell isKindOfClass:UITableViewCell.class]&&![cell isKindOfClass:UICollectionViewCell.class])continue;
@@ -916,7 +923,7 @@ static __weak QBController *QBActiveSearchPlayback;
     });
 }
 - (void)blockTarget:(NSDictionary *)target postID:(NSString *)postID sender:(UIButton *)sender automatic:(BOOL)automatic {
-    if(self.busy||self.dragging||self.feedbackActive)return;
+    if(QBDramaProfileInFlight||self.busy||self.dragging||self.feedbackActive)return;
     self.window=self.feed.viewIfLoaded.window;
     id manager=QBDirectManager();SEL sel=QBDirectSelector(manager);
     if(!sel){
@@ -1196,6 +1203,83 @@ static void QBHookSearchPlayback(void){
     }
     for(void (^block)(void) in install)block();
 }
+static char QBDramaProfileProbeKey;
+static NSUInteger QBDramaProfileGeneration;
+
+static NSDictionary *QBVerifiedOpenDramaProfile(UIViewController *vc) {
+    UIView *root=vc.viewIfLoaded;
+    UIWindow *window=root.window;
+    if(!window||!QBCenter(root,window)||!QBIsClassNamed(vc,@[@"TTKProfileOtherViewController"])||
+       ![QBProfiles(window) containsObject:vc]||
+       UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return nil;
+    UIViewController *presenter=QBPresenter(window);
+    if(!presenter||[presenter isKindOfClass:UIAlertController.class]||presenter.isBeingDismissed||
+       !presenter.isViewLoaded||![root isDescendantOfView:presenter.view])return nil;
+    id user=QBProfileUser(vc);
+    NSDictionary *target=QBDirectTarget(user);
+    if(!target||!QBHasNativeDramaCategory(user)||!QBProfile(window,QBIdentity(user),@[]))return nil;
+    for(NSString *key in @[@"user",@"userModel",@"profileUser",@"targetUser",@"userInfo"]){
+        id other=QBGet(vc,key);
+        if(QBIdentity(other).count&&!QBMatches(QBIdentity(user),other))return nil;
+    }
+    return target;
+}
+static BOOL QBDramaProfileAvailable(void) {
+    return QBVerifiedDramaBuild()&&QBDramaConsentMatches()&&!QBDramaProfileInFlight&&
+        !QBActiveFeed.busy&&!QBActiveFeed.feedbackActive&&!QBActiveSearchPlayback.busy&&QBDramaAttemptedAccounts.count<8&&
+        (QBLastDramaAttempt<=0||CACurrentMediaTime()-QBLastDramaAttempt>=12.0);
+}
+static void QBConsiderOpenedDramaProfile(UIViewController *vc) {
+    if((!QBDramaConsentAccount.length&&QBDramaDefaultConsumed)||!QBVerifiedDramaBuild()||!vc.viewIfLoaded.window)return;
+    CFTimeInterval now=CACurrentMediaTime();
+    if(now<[objc_getAssociatedObject(vc,&QBDramaProfileProbeKey) doubleValue])return;
+    objc_setAssociatedObject(vc,&QBDramaProfileProbeKey,@(now+1.25),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    NSDictionary *first=QBVerifiedOpenDramaProfile(vc);
+    NSString *uid=first[@"user_id"];
+    if(!uid.length||!QBDramaProfileAvailable()||[QBDramaAttemptedAccounts containsObject:uid])return;
+    __weak UIViewController *weak=vc;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,900*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+        NSDictionary *current=QBVerifiedOpenDramaProfile(weak);
+        if(!QBDramaProfileAvailable()||![first isEqual:current]||[QBDramaAttemptedAccounts containsObject:uid]||
+           !QBMayAutoBlockDramaProfile(QBDramaConsentAccount,QBCurrentDramaAccount(),uid,current!=nil))return;
+        id manager=QBDirectManager();
+        SEL action=QBDirectSelector(manager);
+        if(!action){QBDramaConsentAccount=nil;return;}
+        if(!QBDramaAttemptedAccounts)QBDramaAttemptedAccounts=[NSMutableSet set];
+        [QBDramaAttemptedAccounts addObject:uid];
+        QBLastDramaAttempt=CACurrentMediaTime();
+        NSUInteger ticket=++QBDramaProfileGeneration;
+        QBDramaProfileInFlight=ticket;
+        void (^done)(BOOL)=^(BOOL accepted){
+            if(QBDramaProfileInFlight!=ticket)return;
+            QBDramaProfileInFlight=0;
+            if(!accepted)QBDramaConsentAccount=nil;
+        };
+        if(!QBSubmitBlock(manager,action,current,^(NSError *error,id response){
+            dispatch_async(dispatch_get_main_queue(),^{
+                NSInteger status=-1;
+                done(!error&&QBExplicitStatus(response,&status)&&status==0);
+            });
+        }))done(NO);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,20*NSEC_PER_SEC),dispatch_get_main_queue(),^{done(NO);});
+    });
+}
+static void QBHookOpenedDramaProfile(void){
+    Class cls=NSClassFromString(@"TTKProfileOtherViewController");
+    if(!cls||![cls isSubclassOfClass:UIViewController.class])return;
+    SEL appear=@selector(viewDidAppear:),layout=@selector(viewDidLayoutSubviews);
+    Method am=class_getInstanceMethod(cls,appear),lm=class_getInstanceMethod(cls,layout);
+    if(!am||!lm)return;
+    IMP a=method_getImplementation(am),l=method_getImplementation(lm);
+    class_replaceMethod(cls,appear,imp_implementationWithBlock(^(UIViewController *vc,BOOL animated){
+        ((void(*)(id,SEL,BOOL))a)(vc,appear,animated);
+        QBConsiderOpenedDramaProfile(vc);
+    }),method_getTypeEncoding(am));
+    class_replaceMethod(cls,layout,imp_implementationWithBlock(^(UIViewController *vc){
+        ((void(*)(id,SEL))l)(vc,layout);
+        QBConsiderOpenedDramaProfile(vc);
+    }),method_getTypeEncoding(lm));
+}
 static void QBHookFeedbackOwner(NSString *className,NSMapTable<id,NSString *> *owners){
     Class cls=NSClassFromString(className);
     SEL sel=NSSelectorFromString(@"updateWithModel:");
@@ -1244,6 +1328,7 @@ static void QBHook(void){
         QBHookCellMethod(cell,@selector(prepareForReuse),(IMP)QBCellReuse,&QBCellReuseOrig,NO);
     }
     QBHookSearchPlayback();
+    QBHookOpenedDramaProfile();
     Class cls=NSClassFromString(@"AWENewFeedTableViewController");
     if(!cls){NSLog(@"[BlockTok] Feed class missing; disabled");return;}
     SEL sel=@selector(viewDidAppear:);Method m=class_getInstanceMethod(cls,sel);if(!m)return;
