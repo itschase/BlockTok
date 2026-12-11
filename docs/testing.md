@@ -39,6 +39,8 @@ The macOS build runs the same identity and reply checks used by the tweak agains
 - Repeat with ASJTok installed. On an unsupported post or during a failed native request, there should be no menu, no fabricated success, no automatic retry, and no advance by BlockTok.
 - Drag each button separately, verify the other does not move, then reopen TikTok. Reset each separately with VoiceOver. Use the same Apple Account and bundle ID as an existing sideloaded installation, replacing the previous injection.
 - Tap a video in search results to enter full-screen playback. Only the red button should appear there. Check the username once and confirm against a test account. Swipe to a different result before a second test, and compare the confirmation to that result. Verify the target in Blocked accounts. Nothing should appear over the search grid, search box, or non-video results.
+- Hold the gray x without moving for ten seconds. BlockTok Settings should open instead of sending feedback or changing its position. Release before ten seconds or hold and move over four points: Settings must not open. VoiceOver exposes a separate BlockTok Settings action.
+- Confirm blocking is initially on. Turn it off in BlockTok Settings, relaunch, and confirm the preference is still off. Test only with an account you control. Turning it on again should restore the username confirmation. The gray x must still never prompt for a confirmation.
 - Switch posts, open another panel, or leave the feed during the feedback action. The shortcut must never apply to the next post. Lack of a crash is not proof of a successful native action.
 
 ## Report
