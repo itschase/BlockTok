@@ -190,7 +190,7 @@ static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArra
     preview.adjustsFontForContentSizeCategory=YES;
     preview.translatesAutoresizingMaskIntoConstraints=NO;
     NSMutableString *content=[NSMutableString stringWithFormat:
-        @"Only the versions and events below will be sent. Reports are private and expire after 7 days. Times are milliseconds since logging began.\n\nBlockTok %@ · TikTok %@ · iOS %@\n\n",
+        @"All diagnostic logs redact personal information, and are uploaded as an issue in github.com/itschase/blocktok\n\nBlockTok %@ · TikTok %@ · iOS %@\n\n",
         self.report[@"blocktok"],self.report[@"tiktok"],self.report[@"ios"]];
     for(NSArray *entry in self.report[@"events"])
         [content appendFormat:@"%@ · %@ · %@%@%@\n",entry[0],entry[1],entry[2],
@@ -222,6 +222,7 @@ static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArra
     request.HTTPMethod=@"POST";
     request.HTTPBody=body;
     [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+    [request setValue:@"public-github-v1" forHTTPHeaderField:@"BlockTok-Report-Visibility"];
     NSURLSessionConfiguration *config=NSURLSessionConfiguration.ephemeralSessionConfiguration;
     config.HTTPShouldSetCookies=NO;
     config.HTTPCookieStorage=nil;
