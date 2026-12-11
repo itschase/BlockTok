@@ -381,6 +381,7 @@ static NSString *QBLiveConsistentInteger(id object, NSArray<NSString *> *aliases
 }
 static char QBLiveAppearanceKey;
 static NSString *QBLiveLastCheck=@"No opened LIVE screen was detected.";
+static void QBLiveCheckAfterBlock(UIViewController *vc, NSString *previousRoom);
 static BOOL QBLiveOpenedSurface(UIViewController *vc) {
     Class cls=NSClassFromString(@"IESLiveRoomSlideViewController");
     UIView *root=vc.viewIfLoaded;
@@ -1481,7 +1482,9 @@ static __weak QBController *QBActiveSearchPlayback;
                 }
                 [self finish:nil];
                 if(self.liveHostPlayback){
-                    if(liveAuto)QBLiveLastCheck=@"TikTok confirmed a LIVE Shop block.";
+                    if(liveAuto)QBLiveLastCheck=@"Shop block confirmed. Checking for the next LIVE.";
+                    if([liveActor isEqual:QBCurrentDramaAccount()]&&QBLiveShoppingConsentMatches())
+                        QBLiveCheckAfterBlock(self.feed,postID);
                     [self feedbackNotice:@"LIVE host blocked."];
                     if([liveActor isEqual:QBCurrentDramaAccount()]&&!QBLiveAdvanceAfterBlock(self.feed,postID,target)){
                         __weak UIViewController *weakVC=self.feed;
@@ -1846,7 +1849,10 @@ static void QBRefreshLiveHost(UIViewController *vc) {
             control.nextDramaProbeAt=now+0.45;
             NSDictionary *first=QBCurrentLiveHost(vc);
             if(!first){QBLiveLastCheck=@"Waiting for a stable LIVE host.";return;}
-            if([QBLiveShopAttemptedHosts containsObject:first[@"target"][@"user_id"]])return;
+            if([QBLiveShopAttemptedHosts containsObject:first[@"target"][@"user_id"]]){
+                QBLiveLastCheck=@"This LIVE host already had a block attempt.";
+                return;
+            }
             if(!QBLiveShoppingEvidence(vc,first)){
                 QBLiveLastCheck=@"LIVE host verified; no Shop signal for this room yet.";
                 return;
@@ -1863,13 +1869,39 @@ static void QBRefreshLiveHost(UIViewController *vc) {
         }
     }
 }
+static char QBLiveAfterBlockKey;
+static void QBLiveCheckAfterBlock(UIViewController *vc, NSString *previousRoom) {
+    id appearance=objc_getAssociatedObject(vc,&QBLiveAppearanceKey);
+    if(!vc||!appearance||!previousRoom.length)return;
+    NSObject *ticket=[NSObject new];
+    objc_setAssociatedObject(vc,&QBLiveAfterBlockKey,ticket,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    __weak UIViewController *weakVC=vc;
+    // Native paging may not deliver a room-change event. Use a bounded
+    // follow-up independently of the ordinary room and shopping callbacks.
+    for(NSNumber *delay in @[@0.45,@0.95,@1.65,@2.5,@3.5,@5.0,@7.0,@9.0,@12.0]){
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(delay.doubleValue*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+            UIViewController *current=weakVC;
+            if(!current||objc_getAssociatedObject(current,&QBLiveAppearanceKey)!=appearance||
+               objc_getAssociatedObject(current,&QBLiveAfterBlockKey)!=ticket||
+               !QBLiveOpenedSurface(current)||!QBLiveShoppingConsentMatches())return;
+            NSDictionary *room=QBCurrentLiveHost(current);
+            if([previousRoom isEqual:room[@"room"]]){
+                if(delay.doubleValue>=12)QBLiveLastCheck=@"Shop block confirmed, but TikTok still shows the same room.";
+                return;
+            }
+            QBRefreshLiveHost(current);
+            if(!room&&delay.doubleValue>=12)
+                QBLiveLastCheck=@"After blocking, TikTok did not expose a stable next LIVE host.";
+        });
+    }
+}
 static char QBLiveRecheckKey;
 static void QBRecheckSettledLive(UIViewController *vc) {
     if(!vc||!objc_getAssociatedObject(vc,&QBLiveAppearanceKey))return;
     NSObject *ticket=[NSObject new];
     objc_setAssociatedObject(vc,&QBLiveRecheckKey,ticket,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     __weak UIViewController *weakVC=vc;
-    for(NSNumber *delay in @[@0.25,@0.65,@1.25,@2.1,@3.8,@6.5]){
+    for(NSNumber *delay in @[@0.25,@0.65,@1.25,@2.1,@3.8,@6.5,@9.0,@11.0]){
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(delay.doubleValue*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
             UIViewController *current=weakVC;
             if(current&&objc_getAssociatedObject(current,&QBLiveRecheckKey)==ticket&&
