@@ -132,3 +132,10 @@ If BlockTok missed a Shop or Short Drama post and you had to block it yourself, 
 CI builds a physical-device ARM64 dylib and tests targeting, native response handling, paging and placement, report redaction, and the update policy with offline inputs. The build artifact contains **BlockTok.dylib** and **SHA256.txt**. It doesn’t sign or install TikTok or exercise real account actions.
 
 [BSD Zero Clause license](LICENSE). Unofficial and unaffiliated with TikTok or Apple.
+
+### Public GitHub reports
+
+In builds that offer the option, choose **Send → Post publicly on GitHub** and
+confirm only if you want the redacted event timeline posted in [BlockTok Issues](https://github.com/itschase/BlockTok/issues).
+GitHub issues are public and do not expire when the seven-day inbox copy does.
+**Send privately** remains available and never creates an issue.

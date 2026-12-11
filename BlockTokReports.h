@@ -173,6 +173,8 @@ static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArra
 @interface QBReportPreviewController : UIViewController
 @property(nonatomic,copy) NSDictionary *report;
 @property(nonatomic,strong) UIBarButtonItem *sendButton;
+- (void)chooseDelivery;
+- (void)upload:(BOOL)publicIssue;
 @end
 
 @implementation QBReportPreviewController
@@ -182,7 +184,7 @@ static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArra
     self.view.backgroundColor=UIColor.systemBackgroundColor;
     self.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemCancel
         target:self action:@selector(cancel)];
-    self.sendButton=[[UIBarButtonItem alloc] initWithTitle:@"Send" style:UIBarButtonItemStyleDone target:self action:@selector(upload)];
+    self.sendButton=[[UIBarButtonItem alloc] initWithTitle:@"Send" style:UIBarButtonItemStyleDone target:self action:@selector(chooseDelivery)];
     self.navigationItem.rightBarButtonItem=self.sendButton;
     UITextView *preview=[UITextView new];
     preview.editable=NO;
@@ -190,7 +192,7 @@ static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArra
     preview.adjustsFontForContentSizeCategory=YES;
     preview.translatesAutoresizingMaskIntoConstraints=NO;
     NSMutableString *content=[NSMutableString stringWithFormat:
-        @"Only the versions and events below will be sent. Reports are private and expire after 7 days. Times are milliseconds since logging began.\n\nBlockTok %@ · TikTok %@ · iOS %@\n\n",
+        @"Choose a private seven-day report or explicitly opt in to a public GitHub issue. Public reports omit extra runtime class and selector names and may drop older entries to fit GitHub. Times are milliseconds since logging began.\n\nBlockTok %@ · TikTok %@ · iOS %@\n\n",
         self.report[@"blocktok"],self.report[@"tiktok"],self.report[@"ios"]];
     for(NSArray *entry in self.report[@"events"])
         [content appendFormat:@"%@ · %@ · %@%@%@\n",entry[0],entry[1],entry[2],
@@ -213,10 +215,41 @@ static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArra
     objc_setAssociatedObject(alert,&QBOwnedPresentationKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [self presentViewController:alert animated:YES completion:nil];
 }
-- (void)upload {
+- (void)chooseDelivery {
+    if(!self.viewIfLoaded.window||self.presentedViewController||!self.sendButton.enabled)return;
+    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"Send diagnostics"
+        message:@"Private reports expire after 7 days. If you choose to post on GitHub, anyone can read and copy the redacted report there, and the GitHub copy does not expire." preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    __weak QBReportPreviewController *weakSelf=self;
+    [alert addAction:[UIAlertAction actionWithTitle:@"Send privately" style:UIAlertActionStyleDefault
+        handler:^(__unused UIAlertAction *action){[weakSelf upload:NO];}]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Post publicly on GitHub" style:UIAlertActionStyleDefault
+        handler:^(__unused UIAlertAction *action){[weakSelf upload:YES];}]];
+    objc_setAssociatedObject(alert,&QBOwnedPresentationKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [self presentViewController:alert animated:YES completion:nil];
+}
+- (void)upload:(BOOL)publicIssue {
     if(!QBDeepDiagnostics()||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||
        !self.viewIfLoaded.window||self.isBeingDismissed||self.navigationController.isBeingDismissed)return;
-    NSData *body=[NSJSONSerialization dataWithJSONObject:self.report options:0 error:NULL];
+    if(!self.sendButton.enabled)return;
+    NSDictionary *payload=self.report;
+    if(publicIssue){
+        NSMutableDictionary *copy=[payload mutableCopy];
+        copy[@"schema"]=@3;
+        copy[@"publication"]=@"github_public";
+        NSMutableArray *events=[NSMutableArray array];
+        for(NSArray *entry in payload[@"events"]){
+            NSMutableArray *details=[NSMutableArray array];
+            for(NSString *detail in entry[4])
+                if(![detail hasPrefix:@"UI class: "]&&![detail hasPrefix:@"Native selector: "])[details addObject:detail];
+            [events addObject:@[entry[0],entry[1],entry[2],entry[3],details]];
+        }
+        copy[@"events"]=events;
+        while(events.count>1&&[NSJSONSerialization dataWithJSONObject:copy options:0 error:NULL].length>53000)
+            [events removeObjectsInRange:NSMakeRange(0,MIN(events.count-1,25))];
+        payload=copy;
+    }
+    NSData *body=[NSJSONSerialization dataWithJSONObject:payload options:0 error:NULL];
     if(!body.length||body.length>147456){[self notice:@"Report unavailable" message:@"The report exceeded the size limit."];return;}
     NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:[NSURL URLWithString:@"https://apps.itschase.workers.dev/api/blocktok/v1/reports"]];
     request.HTTPMethod=@"POST";
@@ -243,7 +276,7 @@ static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArra
         id payload=(response.statusCode==201&&data.length)?[NSJSONSerialization JSONObjectWithData:data options:0 error:NULL]:nil;
         NSString *idText=[payload isKindOfClass:NSDictionary.class]&&[payload[@"id"] isKindOfClass:NSString.class]?payload[@"id"]:nil;
         if(idText.length==36&&[[NSUUID alloc] initWithUUIDString:idText]){
-            [controller notice:@"Diagnostics sent" message:[@"Report ID: " stringByAppendingString:idText]];
+            [controller notice:publicIssue?@"Queued for public posting":@"Diagnostics sent" message:[@"Report ID: " stringByAppendingString:idText]];
         }else{
             NSString *message=response.statusCode==429?@"Too many reports were sent recently. Try again in a minute.":
                 @"The server did not confirm receipt. You can try again from the preview.";
