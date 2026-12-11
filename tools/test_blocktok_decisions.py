@@ -24,7 +24,7 @@ FUNCTIONS = (
     + between("static NSString *QBConsistentID(", "static const char *QBType(")
     + between("static const char *QBType(", "static QBFollowState QBFeedFollowState(")
     + between("static NSString *QBLivePositiveInteger(", "static char QBLiveAppearanceKey;")
-    + between("static NSString *const QBLiveShoppingPreferenceKey", "static BOOL QBLiveShoppingPaused(")
+    + between("static NSString *const QBLiveShoppingPreferenceKey", "static NSString *const QBUnifiedShopPreferenceKey")
     + between("static NSString *const QBUnifiedShopPreferenceKey", "static BOOL QBLiveShoppingConfigured(")
     + between("static BOOL QBExplicitStatus(", "static BOOL QBSubmitBlock(")
     + between("static NSString *QBDecimalID(", "static void QBSetLiveCheck(")
@@ -150,13 +150,11 @@ int main(void) {
         check(QBLiveShoppingSaved(reopened,@"account-a")&&!QBLiveShoppingSaved(reopened,@"account-b"), "LIVE Shopping is saved and account-scoped");
         [reopened setObject:@{@"account-b":@YES} forKey:QBLiveShoppingPreferenceKey];
         check(!QBLiveShoppingSaved(defaults,@"account-a")&&QBLiveShoppingSaved(defaults,@"account-b"), "turning it off preserves the other account preference");
-        QBSaveLivePause(defaults,@"account-b",YES);
-        check(QBLivePauseSaved(reopened,@"account-b")&&!QBLivePauseSaved(reopened,@"account-a"), "a foreground interruption persists only for the affected account");
         QBSaveSeparateShop(reopened,@"account-b",YES,NO);
         QBSaveSeparateShop(reopened,@"account-b",YES,YES);
-        check(QBLivePauseSaved(defaults,@"account-b"), "a preference toggle cannot clear an interruption");
-        QBSaveLivePause(reopened,@"account-b",NO);
-        check(!QBLivePauseSaved(defaults,@"account-b"), "explicit resume clears the stored pause");
+        [defaults setObject:@{@"account-b":@YES} forKey:@"com.itschase.blocktok.live-shopping-pause.v1"];
+        QBSaveSeparateShop(defaults,@"account-b",YES,YES);
+        check(QBSeparateShopSaved(reopened,@"account-b",YES), "an old LIVE pause cannot override the enabled setting");
         check(QBLiveProbeWindow(0)==10.0&&QBLiveProbeWindow(3)==10.0,"standard LIVE detection window");
         check(QBLiveProbeWindow(4)==16.0&&QBLiveProbeWindow(40)==16.0,"confirmed streak extends reads within a bounded window, not block retries");
         [defaults setObject:@{@"account-a":@YES} forKey:QBUnifiedShopPreferenceKey];
@@ -244,6 +242,9 @@ int main(void) {
         check([handoffEvents[1][2] isEqual:@"background"]&&[handoffEvents[2][2] isEqual:@"foreground"]&&
             [handoffEvents[3][2] isEqual:@"visible"]&&[handoffEvents[3][3] isEqual:@7],
             "the same handoff operation survives lifecycle and cover transitions");
+        check([QBReportDetails(@"feedback",@"LIVE | Menu candidate only | UI class: IESLiveMenu | Native selector: dislikeAction: | UI class: https://example.invalid/")
+            isEqual:@[@"LIVE",@"UI class: IESLiveMenu",@"Native selector: dislikeAction:"]],
+            "runtime names survive without accepting a URL disguised as a class");
         check(!QBRedactedReport(@[],@[],@"1.2.1",@"48.1.0",@"27.2.1"),"empty report cannot be submitted");
         check(!QBRedactedReport(@[],@[],@"1.2.1",@"48.1.0 token=private",@"27.2.1"),"text in a version is rejected");
         printf("%u BlockTok decision checks passed (no iPhone or network).\n", checks);

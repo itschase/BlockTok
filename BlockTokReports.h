@@ -11,10 +11,11 @@ static NSString *QBReportScope(NSString *scope) {
     if([scope hasPrefix:@"LIVE"])return @"live";
     if([scope hasPrefix:@"Search"])return @"search";
     if([scope hasPrefix:@"For You"])return @"foryou";
+    if([scope isEqual:@"Runtime observation"])return @"drama";
     return nil;
 }
 
-// Only literals from this table may leave the device. No substring is exported.
+// Event codes are fixed. Runtime symbol details are validated separately.
 static NSArray<NSString *> *QBReportCodes(NSString *scope, NSString *event) {
     if([scope isEqual:@"external"]){
         if([event containsString:@"Entered background after open request"])return @[@"background"];
@@ -47,6 +48,7 @@ static NSArray<NSString *> *QBReportCodes(NSString *scope, NSString *event) {
         if([event hasPrefix:@"Window resigned key"])return @[@"window_resigned"];
     }
     if([scope isEqual:@"feedback"]){
+        if([event containsString:@"Menu candidate only"])return @[@"native_menu"];
         if([event containsString:@"postDislikeNotificationWithAweme"])return @[@"native_notification"];
         if([event containsString:@"didDeleteIndexPath"])return @[@"pager_removal"];
         if([event containsString:@"dislikeAction"]||[event containsString:@"longPressDislike"])return @[@"native_menu"];
@@ -103,6 +105,11 @@ static NSArray<NSString *> *QBReportDetails(NSString *scope, NSString *event) {
         @[@"Manual block requested",@"Manual block requested"],@[@"TikTok room commerce data",@"Room commerce data"],
         @[@"standard Shop detection window",@"Standard room check"],@[@"extended Shop detection window",@"Extended room check"],
         @[@"already confirmed for this host",@"Manual LIVE already confirmed"],
+        @[@"LIVE Shop is off",@"LIVE Shop off"],
+        @[@"LIVE host and Shop signal verified",@"LIVE Shop eligible"],
+        @[@"you follow this host",@"LIVE host followed"],
+        @[@"did not verify whether you follow this host",@"LIVE follow status unknown"],
+        @[@"no automatic retry for this host",@"LIVE host not retried"],
         @[@"external open pending or playback cover visible",@"LIVE action deferred for cover or handoff"],
         @[@"playback window does not have focus",@"Playback window lacks focus"]
     ])if([event containsString:pair[0]])[details addObject:pair[1]];
@@ -119,8 +126,17 @@ static NSArray<NSString *> *QBReportDetails(NSString *scope, NSString *event) {
         if([event containsString:value])[details addObject:value];
     }
     if([scope isEqual:@"live"]&&![details containsObject:@"LIVE"])[details addObject:@"LIVE"];
+    if([event containsString:@"UI class: "]||[event containsString:@"Native selector: "]){
+        NSRegularExpression *syntax=[NSRegularExpression regularExpressionWithPattern:
+            @"\\A(?:UI class: [A-Za-z_$][A-Za-z0-9_.$]{0,159}|Native selector: [A-Za-z_][A-Za-z0-9_:]{0,119})\\z"
+            options:0 error:NULL];
+        for(NSString *piece in [event componentsSeparatedByString:@" | "]){
+            if(details.count>=20)break;
+            if([syntax numberOfMatchesInString:piece options:0 range:NSMakeRange(0,piece.length)]==1)[details addObject:piece];
+        }
+    }
     NSArray *values=details.array;
-    return values.count>14?[values subarrayWithRange:NSMakeRange(0,14)]:values;
+    return values.count>20?[values subarrayWithRange:NSMakeRange(0,20)]:values;
 }
 
 static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArray *> *marks,
@@ -144,9 +160,9 @@ static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArra
         for(NSString *code in QBReportCodes(scope,event))
             [events addObject:@[@(llround([entry[0] doubleValue]*1000)),scope,code,@(operation),details]];
     }
-    while(events.count>480){
+    while(events.count>600){
         NSUInteger index=[events indexOfObjectPassingTest:^BOOL(NSArray *row,__unused NSUInteger idx,__unused BOOL *stop){
-            return ![row[1] isEqual:@"miss"]&&![row[1] isEqual:@"external"];
+            return ![row[1] isEqual:@"miss"]&&![row[1] isEqual:@"external"]&&![row[1] isEqual:@"feedback"];
         }];
         [events removeObjectAtIndex:index==NSNotFound?0:index];
     }
@@ -201,7 +217,7 @@ static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArra
     if(!QBDeepDiagnostics()||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||
        !self.viewIfLoaded.window||self.isBeingDismissed||self.navigationController.isBeingDismissed)return;
     NSData *body=[NSJSONSerialization dataWithJSONObject:self.report options:0 error:NULL];
-    if(!body.length||body.length>98304){[self notice:@"Report unavailable" message:@"The report exceeded the size limit."];return;}
+    if(!body.length||body.length>147456){[self notice:@"Report unavailable" message:@"The report exceeded the size limit."];return;}
     NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:[NSURL URLWithString:@"https://apps.itschase.workers.dev/api/blocktok/v1/reports"]];
     request.HTTPMethod=@"POST";
     request.HTTPBody=body;
@@ -240,7 +256,8 @@ static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArra
 @end
 
 static void QBPreviewReport(UIWindow *window,UIViewController *presenter,UIView *root) {
-    NSArray *recent=[(QBReportTrace?:@[]) arrayByAddingObjectsFromArray:QBReportContexts.array?:@[]];
+    NSArray *recent=[[(QBReportTrace?:@[]) arrayByAddingObjectsFromArray:QBReportContexts.array?:@[]]
+        arrayByAddingObjectsFromArray:QBReportNativeActions?:@[]];
     NSArray *marks=[(QBReportMarks?:@[]) arrayByAddingObjectsFromArray:QBReportExternalOpens?:@[]];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,400*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
         if(!QBDeepDiagnostics()||!QBUpdateCanPresent(window,presenter,root))return;
