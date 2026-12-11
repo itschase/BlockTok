@@ -99,6 +99,19 @@ int main(void) {
         QBKeepBoundEvidence(bounded,@"newer",@{@"proof":@4},2,4);
         check([bounded[@"newer"][@"proof"] isEqual:@4]&&bounded[@"newest"], "refresh existing proof without evicting another post");
         check([QBReportScope(@"BlockTok network") isEqual:@"network"], "own transport has an independent redacted scope");
+        check([QBExternalRecovery(YES,5,6,YES,YES,NO,NO) isEqual:@"changed"], "later room cover must not inherit the handoff");
+        check(!QBExternalRecovery(YES,27,27,NO,NO,YES,NO), "cover clear with another key window is not recovery");
+        check([QBExternalRecovery(YES,27,27,YES,NO,YES,NO) isEqual:@"success"], "key LIVE window plus visible player permits recovery");
+        NSDictionary *splitEvidence=QBRedactedReport(@[
+            @[@113.7821,@"External open",@"#3 | Type: success"],
+            @[@113.7822,@"Block timing",@"#32 | Type: success"]],
+            @[@113.584,@"External open",@"#3 | Type: observed | Handoff prelude | LIVE labels: v26 r26 h26 prior25 b32"],
+              @[@113.5841,@"External open",@"#3 | Type: requested"]],
+            @"1.2.3",@"48.1.0",@"27.2.1");
+        NSArray *sequence=splitEvidence[@"events"];
+        check([sequence[0][4] containsObject:@"LIVE labels: v26 r26 h26 prior25 b32"], "compact prelude survives without earlier trace");
+        check([sequence[2][0] isEqual:sequence[3][0]]&&[sequence[2][3] isEqual:@3]&&[sequence[3][3] isEqual:@32],
+            "millisecond tie retains both operations without a manufactured timestamp");
         check([QBReportCodes(@"external",@"#2 | Type: requested | GBLStreamMediaCoverView").firstObject isEqual:@"requested"], "cover does not relabel open");
         check([QBReportCodes(@"block",@"#2 | Type: observed | pager accepted | Native reply confirmed").firstObject isEqual:@"observed"], "pager state does not relabel correlation");
         check([QBReportCodes(@"interruption",@"#3 | Type: window_key | GBLStreamMediaCoverView").firstObject isEqual:@"window_key"], "window without open");

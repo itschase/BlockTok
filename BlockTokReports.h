@@ -246,12 +246,19 @@ static NSUInteger QBReportEventPriority(NSArray *row) {
        [code isEqual:@"pager_request"]||[code isEqual:@"identity_changed"])return 2;
     return details.count||![code isEqual:@"observed"]?1:0;
 }
+static NSString *QBExternalRecovery(BOOL returned, NSUInteger returnVisit, NSUInteger visit,
+                                     BOOL key, BOOL cover, BOOL player, BOOL expired) {
+    if(!returned)return nil;
+    if(returnVisit&&visit&&returnVisit!=visit)return @"changed";
+    if(key&&!cover&&player)return @"success";
+    return expired?@"not_verified":nil;
+}
 static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArray *> *marks,
                                       NSString *blocktok, NSString *tiktok, NSString *ios) {
     NSPredicate *version=[NSPredicate predicateWithFormat:@"SELF MATCHES %@",@"[0-9]{1,3}\\.[0-9]{1,3}(\\.[0-9]{1,3})?"];
     for(id value in @[blocktok?:NSNull.null,tiktok?:NSNull.null,ios?:NSNull.null])
         if(![value isKindOfClass:NSString.class]||![version evaluateWithObject:value])return nil;
-    NSArray *ordered=[[NSOrderedSet orderedSetWithArray:[recent arrayByAddingObjectsFromArray:marks]].array sortedArrayUsingComparator:
+    NSArray *ordered=[[NSOrderedSet orderedSetWithArray:[recent arrayByAddingObjectsFromArray:marks]].array sortedArrayWithOptions:NSSortStable usingComparator:
         ^NSComparisonResult(NSArray *a,NSArray *b){return [a[0] compare:b[0]];}];
     NSMutableArray *events=[NSMutableArray array];
     for(NSArray *entry in ordered){
