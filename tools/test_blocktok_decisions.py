@@ -23,7 +23,7 @@ FUNCTIONS = (
     + between("static BOOL QBModelsMatch(", "static BOOL QBCenter(")
     + between("static NSString *QBConsistentID(", "static const char *QBType(")
     + between("static const char *QBType(", "static char QBLiveAppearanceKey;")
-    + between("static NSString *const QBLiveShoppingPreferenceKey", "static NSMutableSet<NSString *> *QBLiveShoppingPausedAccounts;")
+    + between("static NSString *const QBLiveShoppingPreferenceKey", "static BOOL QBLiveShoppingPaused(")
     + between("static BOOL QBExplicitStatus(", "static BOOL QBSubmitBlock(")
 )
 
@@ -125,6 +125,13 @@ int main(void) {
         QBSaveLiveShopping(reopened,@"account-b",YES);
         QBSaveLiveShopping(reopened,@"account-a",NO);
         check(!QBLiveShoppingSaved(defaults,@"account-a")&&QBLiveShoppingSaved(defaults,@"account-b"), "turning it off preserves the other account preference");
+        QBSaveLivePause(defaults,@"account-b",YES);
+        check(QBLivePauseSaved(reopened,@"account-b")&&!QBLivePauseSaved(reopened,@"account-a"), "a foreground interruption persists only for the affected account");
+        QBSaveLiveShopping(reopened,@"account-b",NO);
+        QBSaveLiveShopping(reopened,@"account-b",YES);
+        check(QBLivePauseSaved(defaults,@"account-b"), "a preference toggle cannot clear an interruption");
+        QBSaveLivePause(reopened,@"account-b",NO);
+        check(!QBLivePauseSaved(defaults,@"account-b"), "explicit resume clears the stored pause");
         [defaults removePersistentDomainForName:domain];
         NSInteger status = -100;
         check(QBExplicitStatus(@{@"status_code":@0}, &status) && status == 0, "explicit numeric success");
