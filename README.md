@@ -1,104 +1,108 @@
 # BlockTok
 
-**Auto-block TikTok Shop and Short Drama accounts on iPhone.** BlockTok also puts **Block** and **Not interested** right on the feed, so you can act without opening a profile or the Share sheet.
+**Block accounts and mark posts Not interested without leaving the TikTok feed.** BlockTok is an iPhone tweak for filtering TikTok Shop content and Short Drama accounts. It uses TikTok’s own block and feedback actions rather than opening a profile or trying to guess what a video contains.
 
-**[Download BlockTok 1.2.0](https://github.com/itschase/BlockTok/releases/download/v1.2.0/BlockTok.dylib)** · [Installation](#install-with-sideloadly) · [Detection details](#how-detection-works) · [Release notes](https://github.com/itschase/BlockTok/releases/tag/v1.2.0)
+**[Download the latest stable release](https://github.com/itschase/BlockTok/releases/latest)** · [Install](#install-with-sideloadly) · [How detection works](#how-detection-works) · [Diagnostics](#diagnostics-and-privacy)
 
 ## Auto-blocking
 
-### For You TikTok Shop Content
+| Feature | Where it works | What it looks for |
+| --- | --- | --- |
+| **For You TikTok Shop Content** | For You videos and photo posts | A verified TikTok Shop product link tied to the visible post. You don’t have to tap the orange cart. |
+| **TikTok Shop Livestreams** | Inside an opened LIVE | Native commerce evidence tied to the current room and host. After a confirmed block, BlockTok advances if TikTok has another room ready. |
+| **Short Drama TV & Movie Clips** | For You, opened Search playback, and supported creator profiles you open | TikTok’s Short Drama category or native episode/card evidence. This catches some of the recycled clips and AI-generated mini-dramas people call *AI slop*. It is not a general AI-content detector. |
 
-Block creators whose videos or photo carousels have a verified TikTok Shop product link. The little orange cart is a common example. Leave the card unopened; BlockTok checks the post on its own.
+Automatic blocks affect the **creator account**, not just the post. BlockTok skips creators you follow and creators whose follow status it can’t verify. For You Shop and LIVE Shop are separate settings and start off. Short Drama starts on for the first verified account.
 
-### TikTok Shop Livestreams
+## On-screen controls
 
-Block the host of a verified Shop LIVE and advance when TikTok has another stream ready. Regular livestreams are left alone.
+<img src="docs/blocktok-preview.webp" width="100%" alt="BlockTok’s red Block button on the TikTok For You feed" />
 
-### Short Drama TV & Movie Clips
+| Control | What it does |
+| --- | --- |
+| **Red Block** | Blocks the visible account in For You or opened Search playback, or the host of an opened LIVE. Confirmation is on by default. |
+| **Gray × Not interested** | Sends TikTok’s native recommendation feedback on For You without blocking the creator or opening Share. BlockTok only asks to advance after a matching native confirmation. |
+| **Orange flag** | Logs a missed detection before using the normal manual block path. Available in For You and opened Search playback when **Deep diagnostics** is on. |
 
-Block accounts TikTok labels **Short Drama** or creators whose posts carry a recognized drama episode card. This includes some of the AI-generated mini-dramas and recycled clips people call **AI slop**. Detection is based on TikTok's labels and cards, not whether a clip looks AI-generated.
+Hold and drag the red and gray buttons to move them independently. Hold the gray × on For You for about five seconds to open **BlockTok Settings**. VoiceOver users can open settings and reset button positions through accessibility actions.
 
-**Defaults:** Short Drama starts on for the first verified account. For You Shop and LIVE Shop are separate settings, both off by default. All three modes block **accounts**, not individual posts, and skip creators you follow or whose follow status is unknown.
+### What’s new in 1.2.1
 
-## Manual controls & settings
-
-<img src="docs/blocktok-preview.webp" width="100%" alt="BlockTok's red Block button shown on TikTok's For You feed" />
-
-- **Red Block:** Block the visible creator on For You or in supported full-screen search playback, or block the host of an opened LIVE. Confirmation is on by default.
-- **Gray × Not interested:** Send TikTok's native feedback on For You. BlockTok can advance after TikTok confirms it, without blocking the creator or changing LIVE recommendations.
-- **Move either button:** Hold and drag. Each button remembers its own position; VoiceOver can reset it.
-- **Open Settings:** Hold the gray × on For You for about five seconds, even if you drag during the hold. Change the confirmation and auto-block options or select **Copy diagnostics**. VoiceOver also has a **BlockTok Settings** action.
+- **LIVE automation recovers without a Resume button.** It leaves playback alone while TikTok is not in focus, then checks the visible LIVE again. An uncertain request doesn’t trigger a repeat against that host in the same session.
+- **Search can catch the episode before the card appears.** The detector can use native Short Drama data already configured for the visible result.
+- **Miss reports show more than a failed match.** The orange flag captures the post and its available evidence before the feed changes. A local timeline records playback, feedback, and interruptions.
+- **Check for new stable builds in-app.** Download and verify a newer release, then export it for your normal signing and install flow.
 
 ## Why I built it
 
-My For You feed was getting flooded with Shop posts and accounts posting movie and TV clips. Sometimes there wasn't even a **Not interested** option. I'd open the profile, block the account, and come back to a feed that had refreshed. I wanted a block button right on For You, so I made one.
+My For You feed was getting flooded with Shop posts and accounts posting movie and TV clips. Sometimes there wasn’t even a **Not interested** option. I’d open the profile, block the account, and come back to a feed that had refreshed. I wanted a block button right on For You, so I made one.
 
 ## Install with Sideloadly
 
-Use an iPhone, your Apple Account, [Sideloadly](https://sideloadly.io/), your own compatible TikTok IPA that you're authorized to modify, and [BlockTok.dylib](https://github.com/itschase/BlockTok/releases/download/v1.2.0/BlockTok.dylib). **BlockTok is a dylib, not a standalone app. No TikTok IPA is included.**
+BlockTok is a **dylib**, not a standalone app. It does not include TikTok. You’ll need [Sideloadly](https://sideloadly.io/), an iPhone, your Apple Account, and a compatible TikTok IPA you’re authorized to modify.
 
-1. **Load the IPA.** Connect and unlock your iPhone, select it in Sideloadly, and load your TikTok IPA.
-2. **Add the dylib.** Under **Advanced Options**, enable **Inject dylibs/frameworks**, click **+dylib/deb**, and select `BlockTok.dylib`. Use **Apple ID Sideload** and keep **Cydia Substrate** enabled. Include only one BlockTok dylib.
-3. **Keep a consistent bundle ID.** For a first install alongside the App Store copy, turn off **Use automatic bundle ID** and append `.blocktok` to the bundle ID shown for your IPA. For updates, keep the same Apple Account and bundle ID and replace the old injection entry.
-4. **Install and open the sideloaded copy.** Click **Start**, follow the device prompts, and open For You. Hold × to review the settings before scrolling if you want to turn off Short Drama or opt in to either Shop mode.
+1. Get **BlockTok.dylib** from the [latest stable release](https://github.com/itschase/BlockTok/releases/latest). Connect and unlock your iPhone and load your IPA in Sideloadly.
+2. Under **Advanced Options**, enable **Inject dylibs/frameworks**, choose **+dylib/deb**, and select the dylib. Use **Apple ID Sideload** with **Cydia Substrate** enabled. Include only one copy of BlockTok.
+3. To install alongside the App Store copy, turn off **Use automatic bundle ID** and append **.blocktok** to the bundle ID shown for your IPA. When updating an existing install, replace the old injection entry and keep the same bundle ID and signing account.
+4. Select **Start** and follow your device prompts. Open the sideloaded copy, go to For You, and hold × to review the settings.
 
 <details>
 <summary>Sideloadly setup screenshot</summary>
 
-<img src="docs/sideload-preview.webp" width="602" alt="TikTok IPA loaded in Sideloadly with BlockTok.dylib in the injection list" />
+<img src="docs/sideload-preview.webp" width="602" alt="TikTok IPA and BlockTok.dylib loaded in Sideloadly" />
 
 </details>
 
-### Checking for BlockTok updates
-
-In the preview, hold the gray ×, open **BlockTok updates**, and select **Check for updates**. Foreground checks are optional and run at most once per 24 hours. BlockTok compares the latest public stable release from `itschase/BlockTok` with the installed BlockTok version.
-
-When a newer release is available, choose **Download BlockTok** and then **Export verified files**. BlockTok checks `BlockTok.dylib` against that release's `SHA256.txt` and keeps the verified files in a separate local cache for export. This trusts GitHub HTTPS and the repository's release publishers for both files. The checksum verifies integrity and is not an independent signature.
-
-On stock iOS the dylib is bundled code. Export the files and follow the Sideloadly steps above using your compatible IPA. Replace the previous injection entry and keep the same bundle identifier and signing identity when supported by the installer. App data and App ID behavior depend on your installation and have not been verified for this flow.
-
 ## How detection works
 
-BlockTok reads TikTok's native iOS views and models on supported builds. It doesn't classify pixels, transcribe videos, or guess from a creator's handle. The same screenshot can look shoppable to you while TikTok exposes different data to the tweak; unsupported or ambiguous cases are left alone.
+BlockTok reads TikTok’s native views and models on supported iOS builds. It does not read screenshots, transcribe videos, or auto-block based on captions, hashtags, or creator handles.
 
-### Short Drama: account category and episode links
+### For You Shop: native product evidence
 
-- **Category:** Match TikTok's own populated **Short Drama** category exactly, ignoring case and surrounding whitespace. The source is the native author of the centered post or the account on a profile you intentionally opened. BlockTok does not open or fetch profiles to classify them.
-- **Episode UI:** Recognize native drama episode controls and PineDrama banners associated with the current post and creator. A title or overlay can appear after playback starts, so checks may be repeated as the post settles.
-- **Search:** Applies to opened full-screen playback only. Checks use the centered result, not the first result the search launcher retains. Search terms, captions, profiles' bios, repost text, and the results grid don't trigger a block.
+- Watches the commerce renderer at setup and presentation, including the compact product link used for the orange cart. It can also use a verified first-party product exposure or Shop card.
+- Binds the evidence to the **visible post and creator**. A prepared card for the next video, a generic link, a product title, or a Featured Shop Creator badge is not enough. Paid ads and ambiguous commerce signals are not treated as verified organic Shop posts by that path.
 
-### For You TikTok Shop: the native product link
+### Short Drama: account category and episode evidence
 
-- **Read at setup and display:** Observe the native e-commerce renderer (`TikTokFeedAnchorECommerceConfig`) when TikTok configures its compact product UI or presents it. This supports the orange-cart layout without requiring a product tap. A separate native Shop card/configuration path and TikTok's own product exposure signal cover other supported layouts.
-- **Prove the product and owner:** Match the renderer, native product IDs, current post, and creator. Accept verified in-app commerce or typed first-party product data, not generic links. A prepared card for a neighboring post cannot target the visible creator.
-- **Ignore lookalikes:** A drawn cart, product title or caption, Featured Shop Creator badge, verified business badge, retail category, or unrelated link is not enough. Content recognized as a paid ad stays out of the compact renderer path. If the post, creator, or native signal is unclear, no automatic block is sent.
+- Checks TikTok’s populated **Short Drama** category on the current author or an eligible profile you opened. BlockTok doesn’t open profiles to classify them.
+- Recognizes native episode controls and PineDrama banners, including episode data bound to the exact post and author before the banner appears. A renderer that can’t be tied to the current author is not sufficient.
+- Search checks the **centered video in opened playback**, not the results grid, the search query, or the first item retained by the search screen. A requested Search advance must lead to another full playback item, not a short row.
 
-### TikTok Shop Livestreams: the opened room and its host
+### LIVE Shop: room, host, and foreground checks
 
-- **Verify the host:** Resolve the visible room and canonical owner, not the guest list, a preview tile, or another row in Shopping Ranking.
-- **Match commerce to that room:** Look for native room commerce data, a shopping bag or showcase with matching room and goods, or native Shopping Ranking data tied to the same room and host. A ranking label alone isn't enough.
-- **Check as the room loads:** The normal detection window is 10 seconds. After four confirmed automatic blocks in a row, the next room gets up to 16 seconds for late-loading data. Checks wind down on a non-Shop room and start fresh when the host changes. There's no eight-host cutoff for LIVE. The tweak doesn't issue background blocks.
-- **Advance only after confirmation:** If the blocked host is still on screen and TikTok has a next room, BlockTok asks the native pager to advance. A rejected or unconfirmed request stops automatic actions; a swipe or ordinary foreground return isn't treated as a confirmed block.
+- Resolves the **current room and its owner**, not a guest, preview tile, or another host in Shopping Ranking. Matches native room commerce data, a shopping bag/showcase, or qualifying Shopping Ranking evidence to the same room. Ranking text alone does not qualify.
+- Gives a new host a bounded load window: normally **10 seconds**, or up to **16 seconds** after four consecutive confirmed automatic blocks. The window ends if no Shop evidence turns up. Opening or swiping to a new room starts a fresh check; there is no eight-host cutoff.
+- Requires visible, focused playback before automatic actions. It checks the room and target again before sending, and only asks the pager to advance after a confirmed block while that same room is still visible. A pager request is not proof that the room changed.
 
-### Identity, timing, and diagnostics
+### Targeting and confirmations
 
-- **Target checks:** Automatic actions require an enabled feature, a known signed-in account, a verified visible target, and a confirmed not-following state. BlockTok checks the post or room again before sending. It keeps a short settling delay on feed posts so a quick swipe doesn't send a block against the wrong creator.
-- **Native outcomes:** The red button uses an account block, not recommendation feedback. The gray × uses native feedback, not an account block. An attempted request, disappearing post, or pager response by itself isn't logged as success.
-- **Local report:** **Copy diagnostics** puts a bounded session history on the clipboard. It covers matches and skips, follow protection, manual actions, response confirmation, and paging. It includes app and OS versions, device model, public handles when available, and local room labels. It excludes credentials, unique device identifiers, and request payloads. Review before sharing.
-- **Deep diagnostics (1.2.1 preview):** In BlockTok settings, turn on **Deep diagnostics** to show the larger orange flag button in For You and opened Search playback. Tap it on a missed post to capture the currently verified creator and post, renderer classes, detector results, and follow state before the normal manual block. It respects your confirmation setting. The same report records playback touch and control classes, native Not interested handlers, modal presentation, app and window transitions, visible LIVE cover changes, and block timing. It does not log keyboard input or dialog text, and it does not submit LIVE feedback. Reports may show numeric creator and post IDs; they do not include screenshots, captions, URLs, or verification data. Nothing is uploaded automatically. An app switch is recorded as an interruption, not proof of which app opened or why.
+Before an automatic block, BlockTok checks the enabled setting, signed-in account, current post or room, creator identity, and follow status. A swipe or a delayed card cannot authorize an action against the next creator. A native request starting, a screen disappearing, or an unconfirmed response is not counted as a successful block. Manual **Block** and **Not interested** remain separate actions; BlockTok doesn’t submit LIVE **Not interested** feedback.
+
+## Diagnostics and privacy
+
+- **Deep diagnostics** is off by default. Turn it on and tap the **orange flag** before leaving a missed post. BlockTok records the visible target, available Shop or Drama evidence, follow state, and detector state, then uses the normal manual block path and confirmation setting.
+- **Copy diagnostics** copies a bounded local timeline, including detection decisions, native feedback, block results, paging, and app/window changes. It can include public creator handles and numeric IDs for marked posts. Review it before pasting or sharing.
+- **Send diagnostics** previews a separate, redacted report before you tap **Send**. It includes software versions, event timing, and recognized technical details, but excludes handles, creator/post IDs, device identifiers, URLs, and typed text. The report is sent only when you choose to send it; reports expire after seven days. **Clear session diagnostics** clears the in-app history.
+- Interruption traces distinguish opening a link, losing focus, and a change in the LIVE overlay. A menu tap or a screen change is not proof TikTok accepted feedback. BlockTok does not suppress system prompts or handle verification for you.
+
+## Updates
+
+Open **BlockTok Settings → BlockTok updates → Check for updates**. You can also opt in to a foreground check at most once per day. The check compares installed BlockTok against the latest public stable version, not previews or TikTok’s app version.
+
+If a newer stable release exists, choose **Download BlockTok** and then **Export verified files**. BlockTok checks the dylib against the release’s SHA-256 file. Both files come from GitHub HTTPS; the checksum verifies download integrity, not an independent signature. A downloaded dylib cannot replace bundled code on stock iOS. Export it, then sign and install it through the same sideload setup.
 
 ## Compatibility and troubleshooting
 
-The 1.2.0 preview used for this release was tested on an iPhone with **TikTok Plus 48.1.0**. The device logs confirmed tap-free For You Shop blocking, Short Drama blocking, follow protection, native feed feedback, and repeated LIVE Shop blocks. TikTok experiments, regions, app updates, and other installed tweaks can change which views and models are available. This isn't a claim that every layout or build works.
+The 1.2.1 automation and LIVE controls target **TikTok 48.1.0 on iPhone**. Older builds may still show manual controls without supporting these detectors. TikTok experiments, regions, and other tweaks can change what the app exposes.
 
-- **No buttons:** Make sure you're in the sideloaded app and only one BlockTok dylib is injected. Start on For You. [Check your files without signing again.](docs/testing.md#before-using-an-app-id)
-- **Shop post missed:** Check that the correct Shop switch is on. Leave the post open, copy diagnostics before tapping the product card or swiping away, and note the public handle. [Report an issue](https://github.com/itschase/BlockTok/issues) with your version and the relevant lines, not your IPA, credentials or signing files.
-- **Undo a block:** Open TikTok's **Settings and privacy → Privacy → Blocked accounts**. If a request was uncertain, check this list before retrying or turning auto-block back on.
+- **No LIVE controls or automation?** Check the TikTok version and make sure you’re in the sideloaded copy with only one BlockTok injection.
+- **A card was missed?** Use the orange flag before opening the product link or swiping, then copy the relevant lines or preview a redacted report. Don’t share your IPA, signing files, or verification links.
+- **Undo or verify a block:** In TikTok, open **Settings and privacy → Privacy → Blocked accounts**. Check the list before retrying an uncertain request.
 
 ## Build and verify
 
-[Source](BlockTok.m) · [Device test checklist](docs/testing.md) · [GitHub Actions build](https://github.com/itschase/BlockTok/actions/workflows/build.yml) · [Release checksums](https://github.com/itschase/BlockTok/releases/download/v1.2.0/SHA256.txt)
+[Source](BlockTok.m) · [Device test checklist](docs/testing.md) · [GitHub Actions](https://github.com/itschase/BlockTok/actions/workflows/build.yml) · [Releases and checksums](https://github.com/itschase/BlockTok/releases)
 
-The workflow compiles a physical-device ARM64 dylib, tests identity and response checks, and verifies packaging. The `BlockTok-iOS` artifact includes `BlockTok.dylib` and `SHA256.txt`. The checks don't sign or install the app, launch TikTok, or exercise real block requests. Use the device checklist before publishing new code.
+CI builds a physical-device ARM64 dylib and tests targeting, native response handling, paging and placement, report redaction, and the update policy with offline inputs. The build artifact contains **BlockTok.dylib** and **SHA256.txt**. It doesn’t sign or install TikTok or exercise real account actions.
 
 [BSD Zero Clause license](LICENSE). Unofficial and unaffiliated with TikTok or Apple.
