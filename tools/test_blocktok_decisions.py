@@ -23,6 +23,7 @@ FUNCTIONS = (
     + between("static BOOL QBModelsMatch(", "static BOOL QBCenter(")
     + between("static NSString *QBConsistentID(", "static const char *QBType(")
     + between("static const char *QBType(", "static char QBLiveAppearanceKey;")
+    + between("static NSString *const QBLiveShoppingPreferenceKey", "static NSMutableSet<NSString *> *QBLiveShoppingPausedAccounts;")
     + between("static BOOL QBExplicitStatus(", "static BOOL QBSubmitBlock(")
 )
 
@@ -86,6 +87,14 @@ int main(void) {
         check(!QBMayAutoBlockDrama(@"1",@"1",@"2",@"post-a",@"post-a",NO), "without native proof no automatic block");
         check(!QBMayAutoBlockDrama(nil,@"1",@"2",@"post-a",@"post-a",YES), "automatic mode requires explicit consent");
         check(!QBMayAutoBlockDrama(@"1",@"1",nil,@"post-a",@"post-a",YES), "missing creator identity stops before sending");
+        NSDictionary *creator = QBDirectTarget(a);
+        NSDictionary *otherCreator = QBDirectTarget(different);
+        check(QBShopBindingMatches(creator, creator, @"1", @"1", @[@"12345"]), "current product card matches its exact creator and post");
+        check(!QBShopBindingMatches(creator, creator, @"1", @"2", @[@"12345"]), "different post cannot reuse a Shop card");
+        check(!QBShopBindingMatches(creator, otherCreator, @"1", @"1", @[@"12345"]), "different creator cannot inherit the previous Shop card");
+        check(!QBShopBindingMatches(creator, creator, @"1", @"1", @[@"TikTok Shop"]), "user-facing text is not a product identifier");
+        check(!QBShopProductIDsValid(nil)&&!QBShopProductIDsValid(@[])&&!QBShopProductIDsValid(@"123"), "missing or non-array product IDs fail closed");
+        check(!QBShopProductIDsValid(@[@0])&&!QBShopProductIDsValid(@[@"00"])&&!QBShopProductIDsValid(@[@"123", @""]), "zero, number objects, and partial lists fail closed");
         NSDictionary *liveOwner=@{@"userID":@"4321",@"idStr":@"4321",@"secUid":@"creator-A",@"displayID":@"artist.a"};
         NSDictionary *liveTarget=QBLiveOwnerTarget(liveOwner);
         check([liveTarget isEqual:QBDirectTarget(a)], "LIVE verified identity uses the usual block payload");
@@ -107,6 +116,16 @@ int main(void) {
         check(QBLiveSnapshotMatches(room,room), "same room and host match");
         check(!QBLiveSnapshotMatches(room,@{@"room":@"4",@"target":liveTarget}), "moving to another room cancels LIVE blocking");
         check(!QBLiveSnapshotMatches(room,@{@"room":@"3",@"target":QBDirectTarget(different)}), "changed host cancels LIVE blocking");
+        NSString *domain=[@"com.itschase.blocktok.fixture." stringByAppendingString:NSUUID.UUID.UUIDString];
+        NSUserDefaults *defaults=[[NSUserDefaults alloc] initWithSuiteName:domain];
+        check(!QBLiveShoppingSaved(defaults,@"account-a"), "LIVE Shopping starts off");
+        QBSaveLiveShopping(defaults,@"account-a",YES);
+        NSUserDefaults *reopened=[[NSUserDefaults alloc] initWithSuiteName:domain];
+        check(QBLiveShoppingSaved(reopened,@"account-a")&&!QBLiveShoppingSaved(reopened,@"account-b"), "LIVE Shopping is saved and account-scoped");
+        QBSaveLiveShopping(reopened,@"account-b",YES);
+        QBSaveLiveShopping(reopened,@"account-a",NO);
+        check(!QBLiveShoppingSaved(defaults,@"account-a")&&QBLiveShoppingSaved(defaults,@"account-b"), "turning it off preserves the other account preference");
+        [defaults removePersistentDomainForName:domain];
         NSInteger status = -100;
         check(QBExplicitStatus(@{@"status_code":@0}, &status) && status == 0, "explicit numeric success");
         check(QBExplicitStatus(@{@"status_code":@"0"}, &status) && status == 0, "explicit string success");
