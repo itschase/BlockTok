@@ -366,8 +366,8 @@ static BOOL QBKeepShopRendererBinding(NSDictionary *existing,NSString *postID,NS
     return [existing[@"renderer"] boolValue]&&
         QBShopBindingMatches(target,existing[@"target"],postID,existing[@"post"],existing[@"products"]);
 }
-static BOOL QBMayNavigateInFlight(BOOL live,BOOL started,BOOL automatic,BOOL active,BOOL handoff,BOOL stillCurrent) {
-    return !live&&started&&automatic&&active&&!handoff&&stillCurrent;
+static BOOL QBMayNavigateInFlight(BOOL started,BOOL automatic,BOOL active,BOOL handoff,BOOL stillCurrent) {
+    return started&&automatic&&active&&!handoff&&stillCurrent;
 }
 // Evict one stale entry, never all proof when the feed reaches capacity.
 static void QBKeepBoundEvidence(NSMutableDictionary *cache,NSString *key,NSDictionary *record,NSUInteger limit,double now) {
@@ -2746,7 +2746,6 @@ static __weak QBController *QBActiveSearchPlayback;
         }
         NSString *publicHandle=QBHandle(@{@"uniqueID":target[@"handle"]?:@""});
         if(deep)QBTraceEvent(@"Block timing",[NSString stringWithFormat:@"#%lu sent on %@",(unsigned long)traceID,traceScope],publicHandle);
-        id liveAppearance=self.liveHostPlayback?objc_getAssociatedObject(self.feed,&QBLiveAppearanceKey):nil;
         __block BOOL pagerRequested=NO;
         NSUInteger lease=automatic?++QBAutoSendSequence:0;
         if(lease)QBAutoSendLease=lease;
@@ -2822,16 +2821,12 @@ static __weak QBController *QBActiveSearchPlayback;
                     if([liveActor isEqual:QBCurrentDramaAccount()]&&QBLiveShoppingConsentMatches())
                         QBLiveCheckAfterBlock(self.feed,postID,traceID);
                     [self feedbackNotice:@"LIVE host blocked."];
-                    NSInteger completedGeneration=self.generation;
-                    if(liveAppearance&&objc_getAssociatedObject(self.feed,&QBLiveAppearanceKey)==liveAppearance&&
-                       [liveActor isEqual:QBCurrentDramaAccount()]&&
+                    if(!pagerRequested&&[liveActor isEqual:QBCurrentDramaAccount()]&&
                        !QBTraceLiveAdvance(self.feed,postID,target,traceID)){
                         __weak UIViewController *weakVC=self.feed;
                         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
                             UIViewController *vc=weakVC;
-                            if(vc&&self.generation==completedGeneration&&!self.busy&&
-                               objc_getAssociatedObject(vc,&QBLiveAppearanceKey)==liveAppearance&&
-                               [liveActor isEqual:QBCurrentDramaAccount()]&&
+                            if(vc&&[liveActor isEqual:QBCurrentDramaAccount()]&&
                                (!liveAuto||QBLiveShoppingConsentMatches()))QBTraceLiveAdvance(vc,postID,target,traceID);
                         });
                     }
@@ -2857,29 +2852,32 @@ static __weak QBController *QBActiveSearchPlayback;
         }
         if(deep)QBTraceEvent(@"Block timing",[NSString stringWithFormat:@"#%lu bridge returned on %@ | Diag: Block send accepted by bridge",
             (unsigned long)traceID,traceScope],publicHandle);
-        // LIVE advances from the confirmed reply. Feed playback can move while
-        // its request is pending if the original post is still visible.
-        if(QBMayNavigateInFlight(self.liveHostPlayback,started,automatic,
+        // Navigation is independent of the native reply but only starts after
+        // the request did, while the exact original surface is still visible.
+        if(QBMayNavigateInFlight(started,automatic,
               UIApplication.sharedApplication.applicationState==UIApplicationStateActive,QBLivePendingExternalOpen(),
-              self.busy&&self.generation==generation)&&
-           [feedActor isEqual:QBCurrentDramaAccount()]&&(shop?QBShopConsentMatches():QBDramaConsentMatches())&&
-           [self verifiedDramaSurface]){
-            UIView *root=self.feed.viewIfLoaded;
-            UIViewController *top=QBPresenter(root.window);
-            id shown=QBCurrentPost(self.feed,self.searchPlayback);
-            if(root.window.isKeyWindow&&QBCenter(root,root.window)&&top.isViewLoaded&&
-               ![top isKindOfClass:UIAlertController.class]&&[root isDescendantOfView:top.view]&&
-               QBFeedbackPostMatches(postID,QBPostID(shown))&&[target isEqual:QBDirectTarget(QBAuthor(shown))]){
-                if(self.searchPlayback)pagerRequested=[self advanceSearchAfterBlock:postID target:target];
-                else{
-                    id list=QBGet(self.feed,@"tableView");
-                    UIScrollView *scroll=[list isKindOfClass:UIScrollView.class]?list:nil;
-                    SEL next=NSSelectorFromString(@"scrollToNextVideo");
-                    NSMethodSignature *sig=[self.feed methodSignatureForSelector:next];
-                    if(scroll&&!scroll.tracking&&!scroll.dragging&&!scroll.decelerating&&
-                       sig.numberOfArguments==2&&sig.methodReturnType[0]=='v'){
-                        ((void(*)(id,SEL))objc_msgSend)(self.feed,next);
-                        pagerRequested=YES;
+              self.busy&&self.generation==generation)){
+            if(liveAuto&&QBLiveShoppingConsentMatches()){
+                pagerRequested=QBTraceLiveAdvance(self.feed,postID,target,traceID);
+            }else if(!self.liveHostPlayback&&[feedActor isEqual:QBCurrentDramaAccount()]&&
+                     (shop?QBShopConsentMatches():QBDramaConsentMatches())&&[self verifiedDramaSurface]){
+                UIView *root=self.feed.viewIfLoaded;
+                UIViewController *top=QBPresenter(root.window);
+                id shown=QBCurrentPost(self.feed,self.searchPlayback);
+                if(root.window.isKeyWindow&&QBCenter(root,root.window)&&top.isViewLoaded&&
+                   ![top isKindOfClass:UIAlertController.class]&&[root isDescendantOfView:top.view]&&
+                   QBFeedbackPostMatches(postID,QBPostID(shown))&&[target isEqual:QBDirectTarget(QBAuthor(shown))]){
+                    if(self.searchPlayback)pagerRequested=[self advanceSearchAfterBlock:postID target:target];
+                    else{
+                        id list=QBGet(self.feed,@"tableView");
+                        UIScrollView *scroll=[list isKindOfClass:UIScrollView.class]?list:nil;
+                        SEL next=NSSelectorFromString(@"scrollToNextVideo");
+                        NSMethodSignature *sig=[self.feed methodSignatureForSelector:next];
+                        if(scroll&&!scroll.tracking&&!scroll.dragging&&!scroll.decelerating&&
+                           sig.numberOfArguments==2&&sig.methodReturnType[0]=='v'){
+                            ((void(*)(id,SEL))objc_msgSend)(self.feed,next);
+                            pagerRequested=YES;
+                        }
                     }
                 }
             }
