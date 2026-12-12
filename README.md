@@ -58,9 +58,19 @@ On Windows, run `Get-FileHash .\BlockTok.dylib -Algorithm SHA256` from the downl
 
 </details>
 
-## Updates and compatibility
+## Update notifications
 
-From For You, hold **×**, then choose **BlockTok updates → Check for updates**. Foreground notices are on by default and can be turned off. Stable and numbered preview builds check separate channels. Notices open the versioned GitHub release page; they do not download, export, install, or replace the signed tweak on iOS. Download and sideload updates from your PC.
+When you open or return to TikTok, BlockTok can check for a newer release once the **For You** feed is ready. If it finds an update for your release channel, it shows a **green notice for 15 seconds**. Tap it to open that version's GitHub release page. Foreground notices are on by default; you can turn them off without disabling manual checks.
+
+| If you want to… | What to do |
+| --- | --- |
+| **Check manually** | On For You, press and hold the gray **×**. Open **BlockTok updates** and tap **Check for updates**. This works with foreground notices turned off. |
+| **Find the stable download** | Open [Latest stable release](https://github.com/itschase/BlockTok/releases/latest). Stable builds don't advertise numbered previews. |
+| **Install the update** | On your computer, download **BlockTok.dylib** and **SHA256.txt** and verify the checksum. In Sideloadly, replace the old dylib entry, keep the same bundle ID and signing account, and sideload again. Include only one BlockTok dylib. |
+
+The notice does not download or install anything on your iPhone. If you missed it, use **Check for updates** or visit GitHub on your computer.
+
+## Compatibility and troubleshooting
 
 Older TikTok builds may still show manual controls without supporting automation. Region, account eligibility, TikTok experiments, and other injected tweaks can change what is visible or supported. A build passing CI doesn’t prove it works on your particular phone.
 

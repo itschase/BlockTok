@@ -82,6 +82,8 @@ Physical iPhone acceptance and production reporting checks are required for stab
 
 ### Install or update
 
+Use **BlockTok updates → Check for updates** from the For You settings menu, or tap the green notification when a newer release is offered. The notification opens the release page; it does not install the tweak.
+
 Download **BlockTok.dylib** and **SHA256.txt** from this release. Verify the checksum, replace the old dylib, and sign and sideload using the same bundle ID and signing account. The package is built for physical ARM64 iPhones and does not include a TikTok IPA. For troubleshooting, see the [README](https://github.com/itschase/BlockTok#readme).
 <!-- /consolidated-release-notes -->
 
