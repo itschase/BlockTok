@@ -539,6 +539,7 @@ static void QBFlushSessionReport(BOOL handoff) {
         }
     }];
     QBSessionReportBusy=YES;
+    QBRefreshDiagnosticUploadIndicator();
     delegate.reply=^(NSHTTPURLResponse *response,NSData *data){
         task=nil;QBSessionReportTask=nil;
         if(backgroundTask!=UIBackgroundTaskInvalid){
@@ -557,6 +558,7 @@ static void QBFlushSessionReport(BOOL handoff) {
             if(retry>0)QBSessionReportNextAt=MAX(QBSessionReportNextAt,CACurrentMediaTime()+MIN(86400,retry));
         }
         QBSessionReportBusy=NO;
+        QBRefreshDiagnosticUploadIndicator();
     };
     NSURLSession *session=[NSURLSession sessionWithConfiguration:config delegate:delegate delegateQueue:NSOperationQueue.mainQueue];
     task=[session dataTaskWithRequest:request];

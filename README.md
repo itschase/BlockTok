@@ -111,6 +111,8 @@ If BlockTok missed a Shop or Short Drama post and you had to block it yourself, 
 3. Once you enable automatic uploads, opening the app starts one public GitHub issue per app process. BlockTok batches new redacted events every five minutes while active, including any captured handoff evidence. Returning from the background continues the same issue. The confirmed batch is removed from the local session timeline only after receipt; failures and events recorded during the upload stay available. You can also use **Send diagnostics** to preview and send a separate report.
 4. If you’re opening a [GitHub issue](https://github.com/itschase/BlockTok/issues), include the **Report ID** shown after sending and a short note about where it happened and what you expected. Don’t paste an IPA, signing files, or verification links.
 
+The smaller **Flag** and **Send** controls drag together without moving Block or Not interested. Send shows a refresh indicator while an upload is in flight; with Reduce Motion enabled, the indicator is static.
+
 ### When deeper logs help
 
 | What happened | What to capture |
