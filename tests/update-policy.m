@@ -21,7 +21,10 @@ int main(void){ @autoreleasepool {
     assert(!QBIsLiveShopVerificationRoute([NSURL URLWithString:@"https://cdn-fixture.tiktokcdn-us.com/shop/index.html"]));
     assert(!QBIsLiveShopVerificationRoute([NSURL URLWithString:[@"http://" stringByAppendingString:route]]));
     assert(!QBIsLiveShopVerificationRoute(nil));
-    assert(QBSessionUploadIntervalSeconds==300);
+    assert(QBSessionUploadIntervalSeconds==300&&QBSessionPressureSpacingSeconds==60);
+    assert(!QBSessionHasPressure(219,96*1024-1));
+    assert(QBSessionHasPressure(220,0));
+    assert(QBSessionHasPressure(1,96*1024));
     assert(!QBSessionBatchDue(300,301,false)); assert(QBSessionBatchDue(301,301,false));
     assert(!QBSessionBatchDue(301,301,true)); assert(!QBSessionBatchDue(301,0,false));
     assert(QBSessionReceiptAcknowledges(true,201,true)); assert(QBSessionReceiptAcknowledges(false,200,true));

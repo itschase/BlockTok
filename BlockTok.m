@@ -500,6 +500,7 @@ static CFTimeInterval QBLastLiveManualTapAt;
 static NSUInteger QBLastLiveManualTapVisit;
 static __weak UIViewController *QBLastLiveManualTapController;
 static CFTimeInterval QBReportContextUntil;
+static void QBQueueSessionDiagnosticRow(NSArray *row);
 static void QBTraceEvent(NSString *scope, NSString *event, NSString *context) {
     if(!NSThread.isMainThread||!event.length)return;
     CFTimeInterval now=CACurrentMediaTime();
@@ -527,6 +528,7 @@ static void QBTraceEvent(NSString *scope, NSString *event, NSString *context) {
         NSArray *row=@[@(now-QBLiveTraceEpoch),scope,event];
         QBTraceReportSources[QBTraceReportSources.count-1]=row;
         [trace addObject:row];
+        QBQueueSessionDiagnosticRow(row);
         if(trace.count>(mark?32:420))[trace removeObjectAtIndex:0];
         if([scope isEqual:@"External open"]){
             if(!QBReportExternalOpens)QBReportExternalOpens=[NSMutableArray array];

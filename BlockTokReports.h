@@ -470,6 +470,12 @@ static CFTimeInterval QBAutoReportShareFrom;
 static BOOL QBAutoReportEnabled(void) {
     return [[NSUserDefaults.standardUserDefaults stringForKey:QBAutoReportChoiceKey] isEqualToString:@"allow"];
 }
+static NSMutableArray<NSArray *> *QBSessionPendingRows;
+static NSUInteger QBSessionPendingBytes;
+static BOOL QBSessionOverflowReported;
+static NSUInteger QBSessionRowEstimate(NSArray *row) {
+    return 64+[(NSString *)row[2] lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+}
 static NSDictionary *QBReportSnapshot(NSArray **selectedSources) {
     NSArray *recent=[[(QBReportTrace?:@[]) arrayByAddingObjectsFromArray:QBReportContexts.array?:@[]]
         arrayByAddingObjectsFromArray:QBReportNativeActions?:@[]];
@@ -481,6 +487,12 @@ static NSDictionary *QBReportSnapshot(NSArray **selectedSources) {
         recent=[recent filteredArrayUsingPredicate:eligible];
         marks=[marks filteredArrayUsingPredicate:eligible];
     }
+    if(selectedSources){
+        // Start with the oldest tranche. Any trimmed rows remain pending.
+        NSUInteger count=MIN(QBSessionPendingRows.count,240);
+        recent=count?[QBSessionPendingRows subarrayWithRange:NSMakeRange(0,count)]:@[];
+        marks=@[];
+    }
     return QBRedactedReportWithSources(recent,marks,@BLOCKTOK_VERSION,
         [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"],UIDevice.currentDevice.systemVersion,selectedSources);
 }
@@ -491,10 +503,41 @@ static BOOL QBConsentPromptInFlight;
 static NSString *QBSessionReportToken;
 static const NSTimeInterval QBSessionReportInterval=QBSessionUploadIntervalSeconds;
 static BOOL QBSessionReportBusy,QBSessionReportOpened;
-static CFTimeInterval QBSessionReportNextAt;
+static CFTimeInterval QBSessionReportNextAt,QBSessionReportPressureNotBefore;
+static void QBUpdateSessionReporting(void);
+static void QBAdvanceSessionReportDeadline(void) {
+    if(QBSessionReportBusy||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
+    if(QBSessionReportOpened&&!QBSessionHasPressure(QBSessionPendingRows.count,QBSessionPendingBytes))return;
+    CFTimeInterval target=MAX(CACurrentMediaTime()+0.5,QBSessionReportPressureNotBefore);
+    if(QBSessionReportNextAt>0&&QBSessionReportNextAt<=target)return;
+    QBSessionReportNextAt=target;
+    QBUpdateSessionReporting();
+}
+static void QBQueueSessionDiagnosticRow(NSArray *row) {
+    if(!QBAutoReportEnabled()||QBLiveTraceEpoch+[row[0] doubleValue]<QBAutoReportShareFrom||!QBReportScope(row[1]))return;
+    NSUInteger cost=QBSessionRowEstimate(row);
+    if(QBSessionPendingRows.count>=4096||QBSessionPendingBytes+cost>4*1024*1024){
+        if(!QBSessionOverflowReported){
+            NSLog(@"[BlockTok] Diagnostic backlog full; new rows may be missing.");
+            QBSessionOverflowReported=YES;
+        }
+        return;
+    }
+    if(!QBSessionPendingRows)QBSessionPendingRows=[NSMutableArray array];
+    [QBSessionPendingRows addObject:row];
+    QBSessionPendingBytes+=cost;
+    QBAdvanceSessionReportDeadline();
+}
 static void QBDiscardAcknowledgedRows(NSArray *sources) {
     if(!sources.count)return;
     NSSet *received=[NSSet setWithArray:sources];
+    for(NSUInteger i=QBSessionPendingRows.count;i>0;i--){
+        NSArray *row=QBSessionPendingRows[i-1];
+        if(![received containsObject:row])continue;
+        QBSessionPendingBytes-=QBSessionRowEstimate(row);
+        [QBSessionPendingRows removeObjectAtIndex:i-1];
+    }
+    if(QBSessionPendingRows.count<4096&&QBSessionPendingBytes<4*1024*1024)QBSessionOverflowReported=NO;
     [QBReportTrace removeObjectsInArray:sources];[QBReportMarks removeObjectsInArray:sources];
     [QBReportExternalOpens removeObjectsInArray:sources];[QBReportNativeActions removeObjectsInArray:sources];
     for(NSArray *row in sources)[QBReportContexts removeObject:row];
@@ -509,6 +552,7 @@ static void QBFlushSessionReport(BOOL handoff) {
     CFTimeInterval now=CACurrentMediaTime();
     if(!QBSessionBatchDue(now,QBSessionReportNextAt,QBSessionReportBusy))return;
     QBSessionReportNextAt=now+QBSessionReportInterval;
+    QBSessionReportPressureNotBefore=now+QBSessionPressureSpacingSeconds;
     if(!QBSessionReportToken){
         QBSessionReportToken=NSUUID.UUID.UUIDString;
         QBTraceEvent(@"Interruption",@"Session became active | Type: observed",nil);
@@ -556,10 +600,15 @@ static void QBFlushSessionReport(BOOL handoff) {
             QBDiscardAcknowledgedRows(sources);
         }else if(response.statusCode==429){
             double retry=[[response valueForHTTPHeaderField:@"Retry-After"] doubleValue];
-            if(retry>0)QBSessionReportNextAt=MAX(QBSessionReportNextAt,CACurrentMediaTime()+MIN(86400,retry));
+            if(retry>0){
+                double notBefore=CACurrentMediaTime()+MIN(86400,retry);
+                QBSessionReportPressureNotBefore=MAX(QBSessionReportPressureNotBefore,notBefore);
+                QBSessionReportNextAt=MAX(QBSessionReportNextAt,notBefore);
+            }
         }
         QBSessionReportBusy=NO;
         QBRefreshDiagnosticUploadIndicator();
+        if(QBAutoReportEnabled()&&QBSessionPendingRows.count)QBAdvanceSessionReportDeadline();
     };
     NSURLSession *session=[NSURLSession sessionWithConfiguration:config delegate:delegate delegateQueue:NSOperationQueue.mainQueue];
     task=[session dataTaskWithRequest:request];
@@ -571,6 +620,7 @@ static void QBUpdateSessionReporting(void) {
     [QBSessionReportTimer invalidate];QBSessionReportTimer=nil;
     if(!QBDeepDiagnostics()||!QBAutoReportEnabled()){
         QBSessionReportNextAt=0;
+        [QBSessionPendingRows removeAllObjects];QBSessionPendingBytes=0;QBSessionOverflowReported=NO;
         [QBSessionReportTask cancel];
         return;
     }
@@ -594,7 +644,7 @@ static void QBAskAutoReporting(UIWindow *window,BOOL fromSettings) {
     if(!presenter||presenter!=window.rootViewController||
        presenter.viewIfLoaded.window!=window||presenter.isBeingDismissed||presenter.transitionCoordinator)return;
     UIAlertController *dialog=[UIAlertController alertControllerWithTitle:@"Share diagnostics automatically?"
-        message:@"Help resolve BlockTok bugs. If you enable this, BlockTok creates one public GitHub issue per app session and uploads new redacted diagnostics every five minutes while the app is active. Confirmed entries are cleared locally. Anyone can read those issues. You can stop future uploads in BlockTok Settings. Choosing Not now keeps automatic uploads off."
+        message:@"Help resolve BlockTok bugs. If you enable this, BlockTok creates one public GitHub issue per app session and uploads new redacted diagnostics while the app is active. Batches send sooner when the buffer fills and at least every five minutes when possible. Confirmed entries are cleared locally. Anyone can read those issues. You can stop future uploads in BlockTok Settings. Choosing Not now keeps automatic uploads off."
         preferredStyle:UIAlertControllerStyleAlert];
     [dialog addAction:[UIAlertAction actionWithTitle:@"Not now" style:UIAlertActionStyleCancel handler:^(__unused UIAlertAction *action){
         [defaults setObject:@"deny" forKey:QBAutoReportChoiceKey];
