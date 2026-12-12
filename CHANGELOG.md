@@ -9,7 +9,7 @@ This is the permanent release history. Dates are UTC. Version numbers marked **d
 
 BlockTok went from independent Shop and Short Drama detectors to a build with per-account protection, clearer playback and feedback outcomes, opt-in diagnostic sessions, verified update notices, and adjustable controls. The release page identifies the current stable download. Earlier Git tags preserve the source history.
 
-### 1.2.73 · Release candidate
+### 1.2.73 · 2026-12-12 — Diagnostics and playback tracing
 
 - **Flag and Send.** The diagnostic preview can show a verified public handle and other usable public details for an explicitly flagged post. The final issue can include only the fields shown in that preview. Text withheld by privacy checks, content missing from the visible item, and ambiguous identity have separate outcomes.
 - **Quick Send.** During an eligible, opted-in automatic session, tap the paper plane to append a redacted batch to that session's issue without opening the preview. Use Settings → Send diagnostics to review and explicitly publish flagged public-post details.
@@ -17,7 +17,7 @@ BlockTok went from independent Shop and Short Drama detectors to a build with pe
 - **Playback and interruptions.** Search records the requested index and early and late settlement evidence, along with separate Flag and Quick Send availability. LIVE feedback keeps observed navigation separate from a verified action result. TikTok's ordinary verification and external navigation remain available.
 - **Button appearance.** Glyph opacity is shared by the floating controls. Upload animation responds to scene visibility and Reduce Motion.
 
-Physical iPhone acceptance and production reporting checks are required for stable release. Search playback and auction eligibility remain open pending their specific device evidence. [Device checks](docs/testing.md) · [Diagnostics #69](https://github.com/itschase/BlockTok/issues/69)
+The ARM64 build and automated checks passed. The Flag-to-GitHub and same-session Quick Send flows were not yet verified end to end on a physical iPhone at release. [Search playback #64](https://github.com/itschase/BlockTok/issues/64) and [LIVE auction detection #68](https://github.com/itschase/BlockTok/issues/68) remain open. [Device checks](docs/testing.md) · [Diagnostics #69](https://github.com/itschase/BlockTok/issues/69)
 
 ### 1.2.72 · 2026-12-12 — Adjustable, borderless controls
 
