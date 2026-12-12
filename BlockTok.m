@@ -3809,6 +3809,8 @@ static CFTimeInterval QBExternalTraceRequestedAt,QBExternalTraceReturnedAt;
 static BOOL QBExternalTraceBackgrounded;
 static NSUInteger QBExternalReturnVisit;
 static BOOL QBExternalKeyObserved;
+static NSString *QBExternalAppCallSites(void);
+static NSString *QBExternalPlatformCallers(NSArray<NSNumber *> *frames);
 static void QBTraceExternalLifecycle(NSString *name, NSString *snapshot) {
     if(!QBExternalTraceOperation)return;
     CFTimeInterval now=CACurrentMediaTime();
@@ -3844,6 +3846,10 @@ static void QBObserveInterruptions(void) {
             NSString *snapshot=QBInterruptionSnapshot();
             if(changed)windowDetails=[windowDetails stringByAppendingFormat:@" | UI class: %@ | UI class: %@",
                 QBDiagClass(changed),QBDiagClass(changed.rootViewController)];
+            if(i==4&&[QBDiagClass(changed) isEqual:@"OECTuringPresentView"]){
+                windowDetails=[windowDetails stringByAppendingFormat:@" | Verification window key notification stack | %@ | %@",
+                    QBExternalAppCallSites(),QBExternalPlatformCallers(NSThread.callStackReturnAddresses)];
+            }
             BOOL windowEvent=changed!=nil;
             if(windowEvent&&(!QBWindowIncident||CACurrentMediaTime()-QBWindowIncidentAt>1.0)){
                 QBWindowIncident=++QBExternalTraceSequence;
@@ -4097,6 +4103,40 @@ static NSString *QBExternalCallerKind(void) {
     return known.count?[NSString stringWithFormat:@"%@ | %@",first?:@"Caller frame: unverified",
         [known.array componentsJoinedByString:@" | "]]:(first?:@"Caller frame: unverified");
 }
+
+// These contexts exist only while UIKit is dispatching on the main thread.
+static NSString *QBExternalTouchDispatch,*QBExternalControlDispatch;
+
+static NSString *QBExternalPlatformCallers(NSArray<NSNumber *> *frames) {
+    static NSRegularExpression *methodPattern;
+    static dispatch_once_t once;
+    dispatch_once(&once,^{
+        methodPattern=[NSRegularExpression regularExpressionWithPattern:
+            @"\\A[+-]\\[([A-Za-z_$][A-Za-z0-9_.$]{0,159})(?:\\([A-Za-z0-9_]+\\))? ([A-Za-z_][A-Za-z0-9_:]{0,119})\\]\\z"
+            options:0 error:NULL];
+    });
+    NSMutableArray<NSString *> *symbols=[NSMutableArray array],*methods=[NSMutableArray array];
+    for(NSUInteger i=1;i<MIN(frames.count,40)&&symbols.count<8;i++){
+        uintptr_t pc=(uintptr_t)frames[i].unsignedLongLongValue;
+        Dl_info info={0};
+        if(!pc||!dladdr((const void *)(pc-1),&info)||!info.dli_fname||!info.dli_fbase)continue;
+        NSString *path=[NSString stringWithUTF8String:info.dli_fname];
+        if(![path hasPrefix:@"/System/Library/"]&&![path hasPrefix:@"/usr/lib/"])continue;
+        NSString *symbol=info.dli_sname?([NSString stringWithUTF8String:info.dli_sname]?:@""):@"";
+        NSTextCheckingResult *match=[methodPattern firstMatchInString:symbol options:0 range:NSMakeRange(0,symbol.length)];
+        if(match&&methods.count<4){
+            [methods addObject:[@"UI class: " stringByAppendingString:[symbol substringWithRange:[match rangeAtIndex:1]]]];
+            [methods addObject:[@"Native selector: " stringByAppendingString:[symbol substringWithRange:[match rangeAtIndex:2]]]];
+        }
+        BOOL named=match||[symbol hasPrefix:@"_dispatch_"]||[symbol hasPrefix:@"__CFRUNLOOP_"]||
+           [symbol hasPrefix:@"__CFRunLoop"]||[symbol isEqual:@"UIApplicationMain"];
+        [symbols addObject:[NSString stringWithFormat:@"f%lu %@ +0x%llx%@%@",(unsigned long)i,path.lastPathComponent,
+            (unsigned long long)(pc-(uintptr_t)info.dli_fbase),named?@" ":@"",named?symbol:@""]];
+    }
+    if(symbols.count)[methods addObject:[@"Platform frames: " stringByAppendingString:[symbols componentsJoinedByString:@", "]]];
+    return methods.count?[methods componentsJoinedByString:@" | "]:@"Platform symbols unobserved";
+}
+
 static void QBObserveExternalOpenRequests(void) {
     SEL selector=@selector(openURL:options:completionHandler:);
     Method method=class_getInstanceMethod(UIApplication.class,selector);
@@ -4117,11 +4157,21 @@ static void QBObserveExternalOpenRequests(void) {
             QBExternalTraceRequestedAt=CACurrentMediaTime();
             QBExternalTraceReturnedAt=0;
             QBExternalTraceBackgrounded=NO;
-            NSString *scheme=[url isKindOfClass:NSURL.class]?url.scheme.lowercaseString:nil;
-            NSString *kind=([scheme isEqual:@"https"]||[scheme isEqual:@"http"])?@"web":(scheme.length?@"other scheme":@"unverified");
+            NSString *route=QBExternalURLRoute(url);
+            BOOL web=[route isEqual:@"https"]||[route isEqual:@"http"]||[route hasPrefix:@"x-safari-"];
+            NSString *kind=web?@"web":([route isEqual:@"unverified"]?@"unverified":@"other scheme");
+            id universalOnly=[options isKindOfClass:NSDictionary.class]?options[UIApplicationOpenURLOptionUniversalLinksOnly]:nil;
+            NSString *universal=[universalOnly isKindOfClass:NSNumber.class]?
+                ([universalOnly boolValue]?@"yes":@"no"):@"not supplied";
             QBIncident(@"External open",[NSString stringWithFormat:@"#%lu | Type: requested | %@ request; destination unverified | lifecycle attribution %@ | %@ | %@ | %@",
                 (unsigned long)observedOperation,kind,overlapping?@"ambiguous":@"unconfirmed",
                 QBExternalCallerKind(),QBExternalAppCallSites(),QBInterruptionSnapshot()],nil);
+            QBIncident(@"External open",[NSString stringWithFormat:
+                @"#%lu | Type: observed | Handoff prelude: open origin | URL route: %@ | Universal-link-only option: %@ | Native selector: openURL:options:completionHandler: | %@ | %@ | %@",
+                (unsigned long)observedOperation,route,universal,
+                QBExternalControlDispatch?:@"No observed synchronous control dispatch",
+                QBExternalTouchDispatch?:@"No observed synchronous touch dispatch",
+                QBExternalPlatformCallers(NSThread.callStackReturnAddresses)],nil);
             QBTraceLiveInterruptionLink([kind isEqual:@"web"]?@"web request;":
                 ([kind isEqual:@"other scheme"]?@"other scheme request;":@"external request;"),
                 observedOperation,QBDiagPlayback(nil));
@@ -4149,7 +4199,7 @@ static void QBObservePlaybackActions(void) {
         IMP orig=method_getImplementation(am);
         IMP observer=imp_implementationWithBlock(^BOOL(UIApplication *app,SEL action,id target,id sender,UIEvent *event){
             NSUInteger operation=0;
-            NSString *surface=nil;
+            NSString *surface=nil,*dispatchContext=nil;
             if(NSThread.isMainThread&&QBDeepDiagnostics()&&[sender isKindOfClass:UIControl.class]&&
                (!event||event.type==UIEventTypeTouches)){
                 UIView *view=sender;
@@ -4157,6 +4207,9 @@ static void QBObservePlaybackActions(void) {
                 if(QBDiagPlaybackInteraction(view,control)){
                     NSString *selector=action?NSStringFromSelector(action):@"none";
                     NSString *presenter=QBDiagClass(QBPresenter(view.window));
+                    dispatchContext=[NSString stringWithFormat:
+                        @"Open nested in control dispatch (%@) | Native selector: sendAction:to:from:forEvent: | UI class: %@ | UI class: %@ | Native selector: %@",
+                        event?@"touch event":@"no event supplied",QBDiagClass(view),QBDiagClass(target),selector];
                     operation=++QBInteractionSequence;
                     surface=QBDiagSurface(control);
                     QBTraceEvent(@"Playback action",[NSString stringWithFormat:@"#%lu %@ | UI class: %@ | UI class: %@ | Native selector: %@ | presenter=%@",
@@ -4169,7 +4222,16 @@ static void QBObservePlaybackActions(void) {
                     }
                 }
             }
-            BOOL handled=((BOOL(*)(id,SEL,SEL,id,id,id))orig)(app,send,action,target,sender,event);
+            if(!NSThread.isMainThread||(!dispatchContext&&!QBExternalControlDispatch))
+                return ((BOOL(*)(id,SEL,SEL,id,id,id))orig)(app,send,action,target,sender,event);
+            NSString *previous=QBExternalControlDispatch;
+            QBExternalControlDispatch=dispatchContext;
+            BOOL handled=NO;
+            @try {
+                handled=((BOOL(*)(id,SEL,SEL,id,id,id))orig)(app,send,action,target,sender,event);
+            } @finally {
+                QBExternalControlDispatch=previous;
+            }
             if(operation)QBTraceEvent(@"Playback action",[NSString stringWithFormat:@"#%lu %@ | Diag: %@",
                 (unsigned long)operation,surface,handled?@"Native control handled":@"Native control not handled"],nil);
             return handled;
@@ -4181,6 +4243,7 @@ static void QBObservePlaybackActions(void) {
     if(em){
         IMP orig=method_getImplementation(em);
         IMP observer=imp_implementationWithBlock(^(UIWindow *window,UIEvent *event){
+            NSString *dispatchContext=nil;
             if(NSThread.isMainThread&&QBDeepDiagnostics()&&event.type==UIEventTypeTouches){
                 NSSet<UITouch *> *touches=[event touchesForWindow:window];
                 UITouch *touch=touches.count==1?touches.anyObject:nil;
@@ -4190,6 +4253,9 @@ static void QBObservePlaybackActions(void) {
                     NSMutableArray *parents=[NSMutableArray array];
                     for(UIView *v=view;v&&v!=window&&parents.count<5;v=v.superview)
                         [parents addObject:[@"UI class: " stringByAppendingString:QBDiagClass(v)]];
+                    dispatchContext=[NSString stringWithFormat:
+                        @"Open nested in completed touch dispatch | Native selector: sendEvent: | %@",
+                        [parents componentsJoinedByString:@" | "]];
                     NSUInteger ticket=++QBInteractionSequence;
                     NSDictionary *before=QBDiagPlaybackState(control);
                     QBTraceEvent(@"Playback touch",[NSString stringWithFormat:@"#%lu %@ touch ended | %@",
@@ -4204,7 +4270,17 @@ static void QBObservePlaybackActions(void) {
                     });
                 }
             }
-            ((void(*)(id,SEL,id))orig)(window,sendEvent,event);
+            if(!NSThread.isMainThread||(!dispatchContext&&!QBExternalTouchDispatch)){
+                ((void(*)(id,SEL,id))orig)(window,sendEvent,event);
+                return;
+            }
+            NSString *previous=QBExternalTouchDispatch;
+            QBExternalTouchDispatch=dispatchContext;
+            @try {
+                ((void(*)(id,SEL,id))orig)(window,sendEvent,event);
+            } @finally {
+                QBExternalTouchDispatch=previous;
+            }
         });
         class_replaceMethod(UIWindow.class,sendEvent,observer,method_getTypeEncoding(em));
     }

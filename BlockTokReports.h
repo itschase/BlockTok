@@ -157,6 +157,15 @@ static BOOL QBReportKnownStage(NSString *stage) {
 }
 // Leave room for the open type, playback labels, and other incident evidence.
 static const NSUInteger QBExternalCallSiteBudget=10;
+
+// A fixed vocabulary keeps arbitrary schemes, hosts and URL contents out of both exports.
+static NSString *QBExternalURLRoute(NSURL *url) {
+    NSString *scheme=[url isKindOfClass:NSURL.class]?url.scheme.lowercaseString:nil;
+    if([scheme isEqual:@"http"]||[scheme isEqual:@"https"]||
+       [scheme isEqual:@"x-safari-http"]||[scheme isEqual:@"x-safari-https"])return scheme;
+    return scheme.length?@"other scheme":@"unverified";
+}
+
 static NSArray<NSString *> *QBReportDetails(NSString *scope, NSString *event) {
     NSMutableArray<NSString *> *callSites=[NSMutableArray array];
     if([scope isEqual:@"external"]&&[event containsString:@" | Type: requested | "]){
