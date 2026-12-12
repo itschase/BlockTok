@@ -10,6 +10,7 @@
 #import "BlockTokPlacement.h"
 #import "BlockTokOverlayStyle.h"
 #import "BlockTokPublicEvidence.h"
+// Efficiency & Dispatch Pacing Module removed in verification-intact build variant.
 
 #ifndef BLOCKTOK_VERSION
 #define BLOCKTOK_VERSION "development"
@@ -4817,6 +4818,7 @@ static void QBObservePlaybackActions(void) {
     if(vm){
         IMP orig=method_getImplementation(vm);
         IMP observer=imp_implementationWithBlock(^(UIViewController *source,UIViewController *popup,BOOL animated,id completion){
+            // Verification presentation guard removed; verification intact.
             if(NSThread.isMainThread&&QBDeepDiagnostics()&&source.viewIfLoaded.window){
                 QBController *control=QBDiagPlayback(source.viewIfLoaded.window);
                 if(control&&popup){
@@ -4913,6 +4915,7 @@ static void QBHook(void){
     QBObserveNativeFeedback();
     QBObservePlaybackActions();
     QBObserveExternalOpenRequests();
+    // Pacing module calls removed; verification intact.
     if(QBVerifiedDramaBuild())QBObserveFeedbackSelectors();
     Class cell=NSClassFromString(@"AWEFeedViewTemplateCell");
     if(cell){
