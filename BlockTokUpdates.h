@@ -195,6 +195,21 @@ static void QBOpenUpdatePage(NSString *expectedPage) {
 }
 
 static BOOL QBPolicyBusy;
+static BOOL QBPolicyGitHubFallbackTried;
+static void QBPolicyTryUpdateFallback(void) {
+    if(QBPolicyGitHubFallbackTried||!QBUpdateNoticesEnabled(NSUserDefaults.standardUserDefaults))return;
+    QBPolicyGitHubFallbackTried=YES;
+    BOOL preview=BLOCKTOK_PREVIEW_BUILD>0;
+    QBUpdateGet(preview?QBGitHubPreviewEndpoint:QBUpdateEndpoint,nil,preview?256*1024:QBUpdateMetadataLimit,
+        ^(NSHTTPURLResponse *response,NSData *bytes){
+            if(response.statusCode!=200||!bytes.length||QBAvailableUpdate.count)return;
+            id json=[NSJSONSerialization JSONObjectWithData:bytes options:0 error:NULL];
+            NSDictionary *candidate=preview?QBPreviewCandidateFromGitHub(json,@BLOCKTOK_VERSION,BLOCKTOK_PREVIEW_BUILD):
+                QBUpdateCandidate(json,@BLOCKTOK_VERSION);
+            if(candidate.count){QBAvailableUpdate=candidate;QBMaybeShowUpdateNotice();}
+        });
+}
+
 static double QBPolicyGrantUntil;
 static NSTimer *QBPolicyTimer;
 static void QBPolicyDidChange(void);
@@ -228,9 +243,11 @@ static void QBRefreshLaunchPolicy(void) {
             id metadata=BLOCKTOK_PREVIEW_BUILD>0?@{@"preview":release}:release;
             candidate=QBUpdateCandidateForBuild(metadata,@BLOCKTOK_VERSION,BLOCKTOK_PREVIEW_BUILD);
         }
-        if(candidate){
-            QBAvailableUpdate=candidate.count?candidate:nil;
-            if(candidate.count)QBMaybeShowUpdateNotice();
+        if(candidate.count){
+            QBAvailableUpdate=candidate;
+            QBMaybeShowUpdateNotice();
+        }else{
+            QBPolicyTryUpdateFallback();
         }
         QBScheduleLaunchPolicy(matches?120:30);
     });
