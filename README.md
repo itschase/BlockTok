@@ -27,6 +27,8 @@
 
 Hold **×** on For You for about five seconds to open **BlockTok Settings**. Drag the red and gray buttons independently; Flag and Quick Send are hidden by default and have their own switches under **Diagnostics and errors**. If both are visible, drag them as a pair without moving either quick-action button. VoiceOver provides settings and placement-reset actions. The upload indicator stays still when Reduce Motion is on.
 
+**Button opacity:** In BlockTok Settings, use the 40–90% sliders to adjust the borderless Block, Not interested, Flag, and Quick Send backgrounds independently. The center symbols keep their contrast; Quick Send uses its selected opacity for the yellow and green upload states too.
+
 ### Diagnostic upload status
 
 The blue paper airplane turns into a yellow, softly pulsing upload button with a centered spinner for at least 15 seconds. A green checkmark lasts seven seconds only after the server confirms receipt. The timing is visual: uploads start immediately, and unconfirmed uploads do not show success.

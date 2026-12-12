@@ -1,5 +1,6 @@
 #import "../BlockTokUpdatePolicy.h"
 #import "../BlockTokSessionPolicy.h"
+#import "../BlockTokOverlayStyle.h"
 #include <assert.h>
 static NSDictionary *item(NSString *tag, BOOL prerelease, NSString *host, BOOL verified){
     NSString *base=[NSString stringWithFormat:@"https://%@/itschase/BlockTok/releases",host];
@@ -20,6 +21,13 @@ int main(void){ @autoreleasepool {
     assert(QBDiagnosticControlsVisible(YES,NO,YES,NO)==QBQuickSendControlMask);
     assert(QBDiagnosticControlsVisible(YES,YES,YES,YES)==QBQuickSendControlMask);
     assert(QBDiagnosticControlsVisible(YES,YES,NO,YES)==0);
+    assert(QBClampOpacityPercent(NAN,60)==60);
+    assert(QBClampOpacityPercent(INFINITY,55)==55);
+    assert(QBClampOpacityPercent(0,60)==40);
+    assert(QBClampOpacityPercent(40,60)==40);
+    assert(QBClampOpacityPercent(59.6,60)==60);
+    assert(QBClampOpacityPercent(90,60)==90);
+    assert(QBClampOpacityPercent(100,60)==90);
     assert(QBSessionUploadIntervalSeconds==120);
     assert(QBSessionFirstUploadSeconds==15);
     assert(!QBSessionUploadDue(29,300,false,true,1));

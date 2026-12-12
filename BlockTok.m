@@ -9,6 +9,7 @@
 #import <mach-o/dyld.h>
 #import <mach-o/loader.h>
 #import "BlockTokPlacement.h"
+#import "BlockTokOverlayStyle.h"
 #import "BlockTokHandoffPolicy.h"
 static _Thread_local unsigned QBUserDispatchDepth;
 
@@ -34,6 +35,27 @@ static NSString *const QBDiagnosticPairPlacementKey=@"com.itschase.blocktok.diag
 static const CGFloat QBDiagnosticTargetSize=44.0;
 static const CGFloat QBDiagnosticFaceSize=28.0;
 static const CGFloat QBDiagnosticPairGap=2.0;
+static NSArray<NSString *> *QBOpacityKeys(void) {
+    return @[@"BlockTok.opacity.block.v1",@"BlockTok.opacity.feedback.v1",
+        @"BlockTok.opacity.flag.v1",@"BlockTok.opacity.send.v1"];
+}
+static int QBStoredOpacity(QBOpacityKind kind) {
+    const int initial[]={60,55,60,60};
+    id saved=[NSUserDefaults.standardUserDefaults objectForKey:QBOpacityKeys()[kind]];
+    return [saved isKindOfClass:NSNumber.class]&&CFGetTypeID((__bridge CFTypeRef)saved)!=CFBooleanGetTypeID()?
+        QBClampOpacityPercent([saved doubleValue],initial[kind]):initial[kind];
+}
+static UIColor *QBOpacityColor(UIColor *color,QBOpacityKind kind) {
+    return [color colorWithAlphaComponent:QBStoredOpacity(kind)/100.0];
+}
+static UIColor *QBButtonFill(QBOpacityKind kind) {
+    switch(kind){
+        case QBOpacityBlock:return [UIColor colorWithRed:0.80 green:0.035 blue:0.14 alpha:1];
+        case QBOpacityFeedback:return [UIColor colorWithWhite:0.20 alpha:1];
+        case QBOpacityFlag:return [UIColor colorWithRed:0.73 green:0.31 blue:0.035 alpha:1];
+        default:return [UIColor colorWithRed:0.10 green:0.31 blue:0.73 alpha:1];
+    }
+}
 static const NSTimeInterval QBDragHoldDelay = 0.30;
 static const NSTimeInterval QBSettingsHoldDuration = 5.0;
 static const CGFloat QBButtonSize = 36.0; // Keep touch and drag geometry unchanged.
@@ -284,7 +306,7 @@ static UIImage *QBBlockGlyph(void){
             UIBezierPath *path=[UIBezierPath bezierPathWithOvalInRect:CGRectMake(2,2,12,12)];
             [path moveToPoint:CGPointMake(3.75736,3.75736)];
             [path addLineToPoint:CGPointMake(12.24264,12.24264)];
-            path.lineWidth=1.6;
+            path.lineWidth=2.1;
             path.lineCapStyle=kCGLineCapRound;
             [path stroke];
         }];
@@ -665,16 +687,15 @@ static UIImage *QBDiagnosticSpinnerGlyph(void) {
     return image;
 }
 static char QBDiagnosticPlateKey;
-static UIView *QBDiagnosticPlate(UIButton *button) {
+static UIView *QBOverlayPlate(UIButton *button,CGFloat face) {
     UIView *plate=objc_getAssociatedObject(button,&QBDiagnosticPlateKey);
     if(plate)return plate;
-    CGFloat face=QBDiagnosticFaceSize;
     plate=[[UIView alloc] initWithFrame:CGRectMake(0,0,face,face)];
     plate.translatesAutoresizingMaskIntoConstraints=NO;
     plate.userInteractionEnabled=NO;
     plate.accessibilityElementsHidden=YES;
     plate.layer.cornerRadius=face/2.0;
-    plate.layer.borderWidth=1;
+    plate.layer.zPosition=-1;
     plate.layer.masksToBounds=NO;
     plate.layer.shadowOffset=CGSizeMake(0,1);
     plate.layer.shadowPath=[UIBezierPath bezierPathWithOvalInRect:CGRectMake(0,0,face,face)].CGPath;
@@ -712,27 +733,42 @@ static void QBDiagnosticUploadMotion(UIButton *button,QBUploadPhase phase,BOOL v
         [plate addAnimation:pulse forKey:pulseKey];
     }
 }
+static UIImage *QBReadableGlyph(UIImage *glyph,UIColor *color) {
+    return [glyph imageWithTintColor:color renderingMode:UIImageRenderingModeAlwaysOriginal];
+}
+static void QBStyleCenterGlyph(UIButton *button,BOOL dark) {
+    button.adjustsImageWhenDisabled=NO;
+    button.adjustsImageWhenHighlighted=NO;
+    button.imageView.layer.zPosition=1;
+    button.imageView.layer.masksToBounds=NO;
+    button.imageView.layer.shadowColor=(dark?UIColor.whiteColor:UIColor.blackColor).CGColor;
+    button.imageView.layer.shadowOffset=CGSizeMake(0,0.5);
+    button.imageView.layer.shadowRadius=1;
+    button.imageView.layer.shadowOpacity=dark?0.83:0.95;
+}
+static UIColor *QBUploadFill(QBUploadPhase phase) {
+    return phase==QBUploadSending?[UIColor colorWithRed:1 green:0.78 blue:0.16 alpha:1]:
+        phase==QBUploadReceived?[UIColor colorWithRed:0.26 green:0.89 blue:0.55 alpha:1]:QBButtonFill(QBOpacityQuickSend);
+}
 static void QBApplyUploadIcon(UIButton *button,QBUploadPhase phase,BOOL visible) {
     if(!button)return;
+    UIView *face=QBOverlayPlate(button,QBDiagnosticFaceSize);
+    UIColor *accent=QBUploadFill(phase);
+    face.backgroundColor=QBOpacityColor(accent,QBOpacityQuickSend);
     if(button.tag!=phase||!button.currentImage){
         [button.imageView.layer removeAnimationForKey:@"BlockTok.diagnostic-rotation"];
-        UIView *face=QBDiagnosticPlate(button);
         [face.layer removeAnimationForKey:@"BlockTok.diagnostic-pulse"];
         button.tag=phase;
         UIImage *glyph=phase==QBUploadSending?QBDiagnosticSpinnerGlyph():
             QBDiagnosticGlyph(phase==QBUploadReceived?@"checkmark":@"paperplane.fill");
-        [button setImage:glyph forState:UIControlStateNormal];
-        [button setImage:glyph forState:UIControlStateDisabled];
         BOOL active=phase!=QBUploadIdle;
-        UIColor *accent=phase==QBUploadSending?[UIColor colorWithRed:1 green:0.78 blue:0.16 alpha:1]:
-            phase==QBUploadReceived?[UIColor colorWithRed:0.26 green:0.89 blue:0.55 alpha:1]:
-                [UIColor colorWithRed:0.07 green:0.27 blue:0.61 alpha:0.95];
-        face.backgroundColor=accent;
-        face.layer.borderColor=[UIColor colorWithWhite:1 alpha:active?0.5:0.38].CGColor;
+        UIImage *center=QBReadableGlyph(glyph,active?[UIColor colorWithWhite:0.09 alpha:1]:UIColor.whiteColor);
+        [button setImage:center forState:UIControlStateNormal];
+        [button setImage:center forState:UIControlStateDisabled];
+        QBStyleCenterGlyph(button,active);
         face.layer.shadowColor=accent.CGColor;
         face.layer.shadowRadius=active?6:0;
         face.layer.shadowOpacity=active?0.54:0;
-        button.tintColor=active?[UIColor colorWithWhite:0.09 alpha:1]:UIColor.whiteColor;
         button.accessibilityValue=phase==QBUploadSending?@"Uploading diagnostics":
             phase==QBUploadReceived?@"Diagnostics received by server":nil;
         button.accessibilityHint=active?nil:
@@ -1703,12 +1739,13 @@ static BOOL QBSubmitBlock(id manager,SEL sel,NSDictionary *target,void(^callback
 }
 @end
 
-static UIButton *QBMakeDiagnosticControl(NSString *symbol, UIColor *color) {
+static UIButton *QBMakeDiagnosticControl(NSString *symbol,QBOpacityKind kind) {
     UIButton *button=[UIButton buttonWithType:UIButtonTypeCustom];
-    button.tintColor=UIColor.whiteColor;
-    [button setImage:QBDiagnosticGlyph(symbol) forState:UIControlStateNormal];
-    [button setImage:button.currentImage forState:UIControlStateDisabled];
-    QBDiagnosticPlate(button).backgroundColor=color;
+    UIImage *glyph=QBReadableGlyph(QBDiagnosticGlyph(symbol),UIColor.whiteColor);
+    [button setImage:glyph forState:UIControlStateNormal];
+    [button setImage:glyph forState:UIControlStateDisabled];
+    QBOverlayPlate(button,QBDiagnosticFaceSize).backgroundColor=QBOpacityColor(QBButtonFill(kind),kind);
+    QBStyleCenterGlyph(button,NO);
     return button;
 }
 
@@ -1739,6 +1776,7 @@ static __weak QBController *QBActiveSearchPlayback;
 @property(nonatomic) CGPoint diagnosticPairDragPoint;
 @property(nonatomic) CGPoint diagnosticPairDragOrigin;
 - (void)updateDiagnosticPair;
+- (void)refreshOverlayOpacity;
 - (void)refreshDiagnosticUploadIndicator;
 - (void)tap:(UIButton *)sender;
 @property(nonatomic,strong) QBOverlayPosition *draggedPosition;
@@ -1911,8 +1949,21 @@ static __weak QBController *QBActiveSearchPlayback;
                 QBSettingRow(@"copy",@"Copy diagnostics",@"Copy the local session log to your clipboard.",nil,YES),
                 QBSettingRow(@"clear",@"Clear session diagnostics",@"Remove local logs and marked misses, not reports already sent.",nil,canSend||QBLiveTrace.count||QBPinnedMisses.count||QBIncidentTrace.count)
             ],
+            @[
+                QBOpacitySliderRow(QBOpacityBlock,@"Block",QBStoredOpacity(QBOpacityBlock),QBButtonFill(QBOpacityBlock),QBBlockGlyph()),
+                QBOpacitySliderRow(QBOpacityFeedback,@"Not interested",QBStoredOpacity(QBOpacityFeedback),QBButtonFill(QBOpacityFeedback),QBDiagnosticGlyph(@"xmark")),
+                QBOpacitySliderRow(QBOpacityFlag,@"Flag",QBStoredOpacity(QBOpacityFlag),QBButtonFill(QBOpacityFlag),QBDiagnosticGlyph(@"flag.fill")),
+                QBOpacitySliderRow(QBOpacityQuickSend,@"Quick Send",QBStoredOpacity(QBOpacityQuickSend),QBButtonFill(QBOpacityQuickSend),QBDiagnosticGlyph(@"paperplane.fill"))
+            ],
             @[QBSettingRow(@"updates",@"BlockTok updates",@"Check your version and open the official release page.",nil,YES)]
         ];
+    };
+    sheet.changeOpacity=^(QBOpacityKind kind,int percent) {
+        if(kind<0||kind>=QBOpacityKindCount)return;
+        [NSUserDefaults.standardUserDefaults setInteger:QBClampOpacityPercent(percent,QBStoredOpacity(kind)) forKey:QBOpacityKeys()[kind]];
+        [QBActiveFeed refreshOverlayOpacity];
+        [QBActiveSearchPlayback refreshOverlayOpacity];
+        [QBActiveLiveHost refreshOverlayOpacity];
     };
     sheet.runAction=^(NSString *key,BOOL on){
         QBSettingsSheet *settings=weakSheet;
@@ -2133,6 +2184,12 @@ static __weak QBController *QBActiveSearchPlayback;
     button.enabled=phase==QBUploadIdle&&(QBReportTrace.count||QBReportMarks.count||QBReportExternalOpens.count);
     QBApplyUploadIcon(button,phase,!self.diagnosticPair.hidden&&!button.hidden&&button.window!=nil);
 }
+- (void)refreshOverlayOpacity {
+    if(self.button)QBOverlayPlate(self.button,QBButtonFaceSize).backgroundColor=QBOpacityColor(QBButtonFill(QBOpacityBlock),QBOpacityBlock);
+    UIButton *feedback=self.feedbackPosition.button;
+    if(feedback)QBOverlayPlate(feedback,QBButtonFaceSize).backgroundColor=QBOpacityColor(QBButtonFill(QBOpacityFeedback),QBOpacityFeedback);
+    [self updateDiagnosticPair];
+}
 - (void)updateDiagnosticPair {
     UIView *root=self.feed.viewIfLoaded;
     BOOL surface=self.liveHostPlayback?QBLiveOpenedSurface(self.feed):
@@ -2158,7 +2215,7 @@ static __weak QBController *QBActiveSearchPlayback;
         UIAccessibilityCustomAction *reset=[[UIAccessibilityCustomAction alloc]
             initWithName:@"Reset diagnostic controls position" target:self selector:@selector(resetDiagnosticPairPosition:)];
         if(!self.liveHostPlayback){
-            UIButton *button=QBMakeDiagnosticControl(@"flag.fill",[UIColor colorWithRed:0.58 green:0.22 blue:0.025 alpha:0.95]);
+            UIButton *button=QBMakeDiagnosticControl(@"flag.fill",QBOpacityFlag);
             button.accessibilityLabel=@"BlockTok: Log miss and block";
             button.accessibilityHint=@"Records this post before using the normal manual block. Hold and drag to move the diagnostics controls.";
             button.accessibilityIdentifier=@"BlockTok.diagnostics.block";
@@ -2167,7 +2224,7 @@ static __weak QBController *QBActiveSearchPlayback;
             [button addTarget:self action:@selector(markMissAndBlock:) forControlEvents:UIControlEventTouchUpInside];
             [pair addSubview:button];self.diagnosticButton=button;
         }
-        UIButton *send=QBMakeDiagnosticControl(@"paperplane.fill",[UIColor colorWithRed:0.14 green:0.26 blue:0.51 alpha:0.62]);
+        UIButton *send=QBMakeDiagnosticControl(@"paperplane.fill",QBOpacityQuickSend);
         send.tag=-1; // Paint the idle state on the first refresh.
         send.accessibilityLabel=@"Send diagnostics";
         send.accessibilityHint=@"Opens the report preview. Hold and drag to move the diagnostics controls.";
@@ -2188,6 +2245,8 @@ static __weak QBController *QBActiveSearchPlayback;
     }
     self.diagnosticPair.bounds=(CGRect){CGPointZero,size};
     self.diagnosticButton.hidden=!flag;
+    if(self.diagnosticButton)QBOverlayPlate(self.diagnosticButton,QBDiagnosticFaceSize).backgroundColor=
+        QBOpacityColor(QBButtonFill(QBOpacityFlag),QBOpacityFlag);
     self.reportButton.hidden=!quick;
     self.reportButton.frame=CGRectMake(0,(flag&&quick)?QBDiagnosticTargetSize+QBDiagnosticPairGap:0,QBDiagnosticTargetSize,QBDiagnosticTargetSize);
     if(!self.diagnosticPairDragging){
@@ -3064,24 +3123,11 @@ static QBOverlayPosition *QBMakeOverlay(QBController *c, UIView *root, BOOL feed
     position.button=b;
     position.key=feedback?QBFeedbackPlacementKey:QBPlacementKey;
     b.translatesAutoresizingMaskIntoConstraints=NO;
-    UIView *face=[UIView new];
-    face.translatesAutoresizingMaskIntoConstraints=NO;
-    face.userInteractionEnabled=NO;
-    face.accessibilityElementsHidden=YES;
-    face.backgroundColor=feedback?[UIColor colorWithWhite:0.26 alpha:0.50]:[UIColor colorWithRed:0.92 green:0.025 blue:0.14 alpha:0.50];
-    face.layer.cornerRadius=QBButtonFaceSize/2.0;
-    face.layer.borderWidth=1.0;
-    face.layer.borderColor=(feedback?[UIColor colorWithWhite:0.85 alpha:0.48]:[UIColor colorWithRed:1 green:0.62 blue:0.66 alpha:0.48]).CGColor;
-    [b insertSubview:face atIndex:0];
-    [NSLayoutConstraint activateConstraints:@[
-        [face.centerXAnchor constraintEqualToAnchor:b.centerXAnchor],
-        [face.centerYAnchor constraintEqualToAnchor:b.centerYAnchor],
-        [face.widthAnchor constraintEqualToConstant:QBButtonFaceSize],
-        [face.heightAnchor constraintEqualToConstant:QBButtonFaceSize]
-    ]];
-    UIImage *glyph=feedback?[UIImage systemImageNamed:@"xmark" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:12 weight:UIImageSymbolWeightSemibold]]:QBBlockGlyph();
+    QBOpacityKind kind=feedback?QBOpacityFeedback:QBOpacityBlock;
+    QBOverlayPlate(b,QBButtonFaceSize).backgroundColor=QBOpacityColor(QBButtonFill(kind),kind);
+    UIImage *glyph=QBReadableGlyph(feedback?QBDiagnosticGlyph(@"xmark"):QBBlockGlyph(),UIColor.whiteColor);
     [b setImage:glyph forState:UIControlStateNormal];b.tintColor=UIColor.whiteColor;
-    [b sendSubviewToBack:face];
+    QBStyleCenterGlyph(b,NO);
     b.contentHorizontalAlignment=UIControlContentHorizontalAlignmentCenter;
     b.contentVerticalAlignment=UIControlContentVerticalAlignmentCenter;
     b.adjustsImageWhenHighlighted=NO;
