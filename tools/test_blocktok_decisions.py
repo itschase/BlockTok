@@ -147,6 +147,16 @@ int main(void) {
             @[@75.513,@"External open",@"#4 | Type: observed | Handoff prelude: open origin | URL route: https | Native selector: openURL:options:completionHandler: | Native selector: sendEvent: | UI class: GBLSystemMessageCollectionViewCell | Platform frame: f4 UIKitCore +0x1234 -[UIWindow sendEvent:] | Platform frame: https://example.invalid/?token=synthetic"]
         ],@[],@"1.2.3",@"48.1.0",@"27.2.1");
         NSArray *origins=origin[@"events"];
+        NSDictionary *prevented=QBRedactedReport(@[
+            @[@19.552,@"Presentation",@"#1 | Type: state | UI class: OECTuringPresentView | Native selector: setHidden: | Unsolicited verification presentation prevented"],
+            @[@19.557,@"External open",@"#2 | Type: state | URL route: x-safari-https | Native selector: openURL:options:completionHandler: | Unsolicited browser handoff prevented"]
+        ],@[],@"1.2.5",@"48.1.0",@"27.2.1");
+        NSArray *preventedEvents=prevented[@"events"];
+        check([preventedEvents[0][2] isEqual:@"state"]&&[preventedEvents[1][2] isEqual:@"state"]&&
+            [preventedEvents[0][4] containsObject:@"UI class: OECTuringPresentView"]&&
+            [preventedEvents[0][4] containsObject:@"Native selector: setHidden:"]&&
+            [preventedEvents[1][4] containsObject:@"URL route: x-safari-https"],
+            "prevented browser and verification operations retain state and entry point through redaction");
         check([origins[0][3] isEqual:@1]&&[origins[0][4] isEqual:@[@"URL route: other scheme",@"No observed synchronous control dispatch",@"No observed synchronous touch dispatch",@"Native selector: openURL:options:completionHandler:"]]&&
             [origins[1][3] isEqual:@4]&&[origins[1][4] containsObject:@"Native selector: sendEvent:"]&&
             [origins[1][4] containsObject:@"UI class: GBLSystemMessageCollectionViewCell"]&&

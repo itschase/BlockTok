@@ -14,6 +14,13 @@ static NSDictionary *item(NSString *tag, BOOL prerelease, NSString *host, BOOL v
 }
 int main(void){ @autoreleasepool {
     assert(QBSessionUploadIntervalSeconds==300);
+    assert(QBSessionFirstUploadSeconds==15);
+    assert(!QBSessionUploadDue(29,300,false,true,1));
+    assert(QBSessionUploadDue(31,300,false,true,1));
+    assert(!QBSessionUploadDue(31,300,true,true,1));
+    assert(!QBSessionUploadDue(31,300,false,false,1));
+    assert(QBSessionUploadDue(15,15,false,false,0));
+    assert(QBSessionUploadDue(1,15,false,true,0));
     assert(!QBSessionBatchDue(300,301,false)); assert(QBSessionBatchDue(301,301,false));
     assert(!QBSessionBatchDue(301,301,true)); assert(!QBSessionBatchDue(301,0,false));
     assert(QBSessionReceiptAcknowledges(true,201,true)); assert(QBSessionReceiptAcknowledges(false,200,true));

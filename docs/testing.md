@@ -148,3 +148,22 @@ The portable policy fixture covers the decision boundary; CI also compiles the
 full dylib against the physical iPhone SDK. An on-device session is required to
 verify the installed TikTok/tweak combination.
 
+
+Issue #43 follow-up: the report contains 14 block sends, 12 confirmed replies,
+one transport failure and one request still in flight at capture. It records
+one accepted HTTPS handoff after the initial suppression entries. Those entries
+were previously redacted to generic observed events, so the report could not
+count later blocked challenges reliably.
+
+Suppression now uses the existing state code with the intercepted UI class,
+selector or URL route. In presentation/external scopes, state means the guard
+prevented that operation; it is distinct from shown or an accepted external open.
+The HTTPS fallback is recognized by the exact image UUID and two call sites from
+issues #41/#43, without matching offsets in unrelated builds.
+
+Automatic reporting now attempts its first batch after 15 seconds. Routine
+batches remain five minutes apart; interception/background events can send a
+checkpoint at most every 30 seconds. The timer runs in common run-loop modes,
+so scrolling does not defer it. Automatic uploads record network request/result
+phases, retain unacknowledged rows, retry failures and honor Retry-After. Existing
+upload consent and diagnostic preferences still apply. Block sends are unchanged.
