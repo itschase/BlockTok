@@ -1822,12 +1822,13 @@ static __weak QBController *QBActiveSearchPlayback;
             });
         }]];
     }
-    [dialog addAction:[UIAlertAction actionWithTitle:QBDeepDiagnostics()?@"Turn off Deep diagnostics":@"Turn on Deep diagnostics"
+    [dialog addAction:[UIAlertAction actionWithTitle:QBDeepDiagnostics()?@"Stop diagnostics and public reporting":@"Start diagnostics and public reporting"
         style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
             BOOL enable=!QBDeepDiagnostics();
             [NSUserDefaults.standardUserDefaults setBool:enable forKey:QBDeepDiagnosticsKey];
             QBUpdateInterruptionMonitor();
             QBTraceEvent(@"Diagnostics",enable?@"Deep diagnostics enabled.":@"Deep diagnostics disabled.",nil);
+            QBUpdateSessionReporting();
             [QBActiveFeed updateDiagnosticButton];
             [QBActiveSearchPlayback updateDiagnosticButton];
             [QBActiveFeed updateReportButton];
@@ -4175,6 +4176,7 @@ static void QBObserveExternalOpenRequests(void) {
             QBTraceLiveInterruptionLink([kind isEqual:@"web"]?@"web request;":
                 ([kind isEqual:@"other scheme"]?@"other scheme request;":@"external request;"),
                 observedOperation,QBDiagPlayback(nil));
+            dispatch_async(dispatch_get_main_queue(),^{ QBFlushSessionReport(); });
         }
         if(!observedOperation){
             ((void(*)(id,SEL,id,id,id))original)(app,selector,url,options,completion);
@@ -4366,6 +4368,11 @@ static void QBHook(void){
         QBLastSearchDramaCheck=@"Automatic Search Drama detection is unavailable on this TikTok version.";
     }
     QBInstallUpdateObserver();
+    [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil
+        queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note){ QBUpdateSessionReporting(); }];
+    [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil
+        queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note){ QBUpdateSessionReporting(); }];
+    dispatch_async(dispatch_get_main_queue(),^{ QBUpdateSessionReporting(); });
     QBObserveInterruptions();
     QBFeedbackOwners=[NSMapTable weakToStrongObjectsMapTable];
     QBHookFeedbackOwner(@"TTKFeedInteractionLongPressPanelManager",QBFeedbackOwners);

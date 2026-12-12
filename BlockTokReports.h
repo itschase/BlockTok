@@ -415,6 +415,72 @@ static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArra
 }
 @end
 
+static NSDictionary *QBReportSnapshot(void) {
+    NSArray *recent=[[(QBReportTrace?:@[]) arrayByAddingObjectsFromArray:QBReportContexts.array?:@[]]
+        arrayByAddingObjectsFromArray:QBReportNativeActions?:@[]];
+    NSArray *marks=[(QBReportMarks?:@[]) arrayByAddingObjectsFromArray:QBReportExternalOpens?:@[]];
+    return QBRedactedReport(recent,marks,@BLOCKTOK_VERSION,
+        [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"],UIDevice.currentDevice.systemVersion);
+}
+
+static NSTimer *QBSessionReportTimer;
+static NSString *QBSessionReportToken;
+static NSSet<NSArray *> *QBSessionReportedRows;
+static BOOL QBSessionReportBusy,QBSessionReportOpened,QBSessionReportPending;
+static CFTimeInterval QBSessionReportRetryAt;
+static void QBFlushSessionReport(void) {
+    if(!QBDeepDiagnostics()||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
+    if(QBSessionReportBusy){QBSessionReportPending=YES;return;}
+    if(CACurrentMediaTime()<QBSessionReportRetryAt)return;
+    if(!QBSessionReportToken){
+        QBSessionReportToken=NSUUID.UUID.UUIDString;
+        QBTraceEvent(@"Interruption",@"Session became active | Type: observed",nil);
+    }
+    NSDictionary *snapshot=QBReportSnapshot();
+    if(!snapshot)return;
+    NSArray *rows=snapshot[@"events"];
+    NSMutableArray *newRows=[NSMutableArray array];
+    for(NSArray *row in rows)if(![QBSessionReportedRows containsObject:row])[newRows addObject:row];
+    if(!newRows.count)return;
+    NSMutableDictionary *delta=[snapshot mutableCopy];
+    delta[@"events"]=newRows;
+    NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:
+        [NSURL URLWithString:@"https://apps.itschase.workers.dev/api/blocktok/v1/session"]];
+    request.HTTPMethod=QBSessionReportOpened?@"PATCH":@"POST";
+    request.HTTPBody=[NSJSONSerialization dataWithJSONObject:delta options:0 error:NULL];
+    [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+    [request setValue:QBSessionReportToken forHTTPHeaderField:@"BlockTok-Session"];
+    NSURLSessionConfiguration *config=NSURLSessionConfiguration.ephemeralSessionConfiguration;
+    config.HTTPShouldSetCookies=NO;config.HTTPCookieStorage=nil;config.URLCredentialStorage=nil;config.URLCache=nil;
+    config.timeoutIntervalForRequest=15;config.timeoutIntervalForResource=45;
+    QBUpdateRequest *delegate=[QBUpdateRequest new];
+    delegate.limit=1024;delegate.data=[NSMutableData data];
+    QBSessionReportBusy=YES;QBSessionReportPending=NO;
+    delegate.reply=^(NSHTTPURLResponse *response,NSData *data){
+        id result=data.length?[NSJSONSerialization JSONObjectWithData:data options:0 error:NULL]:nil;
+        BOOL hasIssue=[result isKindOfClass:NSDictionary.class]&&[result[@"issue"] isKindOfClass:NSNumber.class]&&[result[@"issue"] integerValue]>0;
+        if(hasIssue)QBSessionReportOpened=YES;
+        if(hasIssue&&(response.statusCode==200||response.statusCode==201)){
+            QBSessionReportedRows=[NSSet setWithArray:rows];
+        }else{
+            QBSessionReportRetryAt=CACurrentMediaTime()+60;
+        }
+        QBSessionReportBusy=NO;
+        if(QBSessionReportPending)QBFlushSessionReport();
+    };
+    NSURLSession *session=[NSURLSession sessionWithConfiguration:config delegate:delegate delegateQueue:NSOperationQueue.mainQueue];
+    [[session dataTaskWithRequest:request] resume];
+}
+
+static void QBUpdateSessionReporting(void) {
+    [QBSessionReportTimer invalidate];QBSessionReportTimer=nil;
+    if(!QBDeepDiagnostics()||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
+    QBSessionReportTimer=[NSTimer scheduledTimerWithTimeInterval:30 repeats:YES block:^(__unused NSTimer *timer){
+        QBFlushSessionReport();
+    }];
+    QBFlushSessionReport();
+}
+
 static void QBPreviewReport(UIWindow *window,UIViewController *presenter,UIView *root) {
     NSArray *recent=[[(QBReportTrace?:@[]) arrayByAddingObjectsFromArray:QBReportContexts.array?:@[]]
         arrayByAddingObjectsFromArray:QBReportNativeActions?:@[]];
