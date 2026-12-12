@@ -13,6 +13,13 @@ static NSDictionary *item(NSString *tag, BOOL prerelease, NSString *host, BOOL v
               @"browser_download_url":[base stringByAppendingFormat:@"/download/%@/SHA256.txt",tag]}]};
 }
 int main(void){ @autoreleasepool {
+    assert(QBDiagnosticControlsVisible(YES,NO,NO,NO)==0);
+    assert(QBDiagnosticControlsVisible(NO,YES,YES,NO)==0);
+    assert(QBDiagnosticControlsVisible(YES,YES,NO,NO)==QBFlagControlMask);
+    assert(QBDiagnosticControlsVisible(YES,YES,YES,NO)==(QBFlagControlMask|QBQuickSendControlMask));
+    assert(QBDiagnosticControlsVisible(YES,NO,YES,NO)==QBQuickSendControlMask);
+    assert(QBDiagnosticControlsVisible(YES,YES,YES,YES)==QBQuickSendControlMask);
+    assert(QBDiagnosticControlsVisible(YES,YES,NO,YES)==0);
     assert(QBSessionUploadIntervalSeconds==300);
     assert(QBSessionFirstUploadSeconds==15);
     assert(!QBSessionUploadDue(29,300,false,true,1));

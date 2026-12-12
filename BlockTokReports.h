@@ -442,7 +442,7 @@ static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArra
     [self presentViewController:alert animated:YES completion:nil];
 }
 - (void)upload {
-    if(QBUploadCurrentPhase(_uploadStatus,CACurrentMediaTime())!=QBUploadIdle||!QBDeepDiagnostics()||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||
+    if(QBUploadCurrentPhase(_uploadStatus,CACurrentMediaTime())!=QBUploadIdle||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||
        !self.viewIfLoaded.window||self.isBeingDismissed||self.navigationController.isBeingDismissed)return;
     NSData *body=[NSJSONSerialization dataWithJSONObject:self.report options:0 error:NULL];
     if(!body.length||body.length>147456){[self notice:@"Report unavailable" message:@"The report exceeded the size limit."];return;}
@@ -638,6 +638,7 @@ static void QBAskAutoReporting(UIWindow *window,BOOL fromSettings);
 static void QBMaybeAskLaunchReporting(void);
 static void QBPolicyDidChange(void) {
     QBUpdateSessionReporting();
+    [NSNotificationCenter.defaultCenter postNotificationName:@"BlockTok.SettingsPolicyChanged" object:nil];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,800*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
         QBMaybeAskLaunchReporting();
     });
@@ -649,7 +650,9 @@ static void QBAskAutoReporting(UIWindow *window,BOOL fromSettings) {
        UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||
        !window.isKeyWindow||window.windowScene.activationState!=UISceneActivationStateForegroundActive)return;
     UIViewController *presenter=QBPresenter(window);
-    if(!presenter||presenter!=window.rootViewController||
+    BOOL inSettings=fromSettings&&[presenter isKindOfClass:UINavigationController.class]&&
+        [objc_getAssociatedObject(presenter,&QBOwnedPresentationKey) boolValue];
+    if(!presenter||(!inSettings&&presenter!=window.rootViewController)||
        presenter.viewIfLoaded.window!=window||presenter.isBeingDismissed||presenter.transitionCoordinator)return;
     NSString *version=BLOCKTOK_PREVIEW_BUILD>0?[NSString stringWithFormat:@"%@ Preview %lu",
         @BLOCKTOK_VERSION,(unsigned long)BLOCKTOK_PREVIEW_BUILD]:@BLOCKTOK_VERSION;
@@ -659,9 +662,14 @@ static void QBAskAutoReporting(UIWindow *window,BOOL fromSettings) {
     [dialog addAction:[UIAlertAction actionWithTitle:@"Not now" style:UIAlertActionStyleCancel handler:^(__unused UIAlertAction *action){
         QBConsentPromptInFlight=NO;
         QBUpdateSessionReporting();
+        [NSNotificationCenter.defaultCenter postNotificationName:@"BlockTok.SettingsPolicyChanged" object:nil];
     }]];
     [dialog addAction:[UIAlertAction actionWithTitle:@"Enable automatic diagnostics" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
-        if(QBPolicyGrantUntil<=CACurrentMediaTime()){QBConsentPromptInFlight=NO;return;}
+        if(QBPolicyGrantUntil<=CACurrentMediaTime()){
+            QBConsentPromptInFlight=NO;
+            [NSNotificationCenter.defaultCenter postNotificationName:@"BlockTok.SettingsPolicyChanged" object:nil];
+            return;
+        }
         QBAutoReportShareFrom=CACurrentMediaTime();
         [defaults setBool:YES forKey:QBDeepDiagnosticsKey];
         [defaults setObject:@"allow" forKey:QBAutoReportChoiceKey];
@@ -669,6 +677,7 @@ static void QBAskAutoReporting(UIWindow *window,BOOL fromSettings) {
         QBConsentPromptInFlight=NO;QBSessionReportNextAt=0;
         QBTraceEvent(@"Interruption",@"Session became active | Type: observed",nil);
         QBUpdateSessionReporting();
+        [NSNotificationCenter.defaultCenter postNotificationName:@"BlockTok.SettingsPolicyChanged" object:nil];
     }]];
     QBConsentPromptInFlight=YES;QBConsentAskedThisLaunch=YES;
     objc_setAssociatedObject(dialog,&QBOwnedPresentationKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -680,7 +689,7 @@ static void QBPreviewReport(UIWindow *window,UIViewController *presenter,UIView 
         arrayByAddingObjectsFromArray:QBReportNativeActions?:@[]];
     NSArray *marks=[(QBReportMarks?:@[]) arrayByAddingObjectsFromArray:QBReportExternalOpens?:@[]];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,400*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-        if(!QBDeepDiagnostics()||!QBUpdateCanPresent(window,presenter,root))return;
+        if(!QBUpdateCanPresent(window,presenter,root))return;
         NSDictionary *report=QBRedactedReport(recent,marks,@BLOCKTOK_VERSION,
             [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"],UIDevice.currentDevice.systemVersion);
         if(!report)return;

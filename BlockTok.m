@@ -28,6 +28,8 @@ static BOOL QBDeepDiagnostics(void) {
     NSNumber *setting=[NSUserDefaults.standardUserDefaults objectForKey:QBDeepDiagnosticsKey];
     return setting?[setting boolValue]:YES;
 }
+static NSString *const QBDiagnosticFlagVisibleKey=@"com.itschase.blocktok.show-flag.v1";
+static NSString *const QBDiagnosticSendVisibleKey=@"com.itschase.blocktok.show-quick-send.v1";
 static NSString *const QBDiagnosticPairPlacementKey=@"com.itschase.blocktok.diagnostic-pair-position.v1";
 static const CGFloat QBDiagnosticTargetSize=44.0;
 static const CGFloat QBDiagnosticFaceSize=28.0;
@@ -1729,6 +1731,8 @@ static __weak QBController *QBActiveSearchPlayback;
 @property(nonatomic) CGPoint dragStartPoint;
 @property(nonatomic) CGPoint dragStartOrigin;
 @end
+#import "BlockTokSettings.h"
+
 @implementation QBController
 - (void)status:(NSString *)message{
     NSLog(@"[BlockTok] %@",message);
@@ -1811,141 +1815,97 @@ static __weak QBController *QBActiveSearchPlayback;
        presenter.viewIfLoaded.window!=window||
        (presenter!=window.rootViewController&&![root isDescendantOfView:presenter.view]))return NO;
     self.window=window;
-    BOOL confirm=QBConfirmBlock();
-    BOOL supportsDrama=QBVerifiedDramaBuild();
-    BOOL drama=supportsDrama&&QBDramaConsentMatches();
-    BOOL supportsShop=QBShopSupported();
-    BOOL shop=supportsShop&&QBFeedShoppingConfigured(QBCurrentDramaAccount());
-    NSString *message=[NSString stringWithFormat:@"Block confirmation: %@\nShort Drama auto-block: %@\nFor You Shop: %@\nLIVE Shop: %@",
-        confirm?@"On":@"Off",supportsDrama?(drama?@"On":@"Off"):@"Unavailable on this TikTok version",
-        supportsShop?(shop?@"On":@"Off"):@"Unavailable on this TikTok version",
-        supportsDrama?(QBLiveShoppingConfigured(QBCurrentDramaAccount())?@"On":@"Off"):@"Unavailable on this TikTok version"];
-    if(!supportsDrama)message=[message stringByAppendingString:@"\nLIVE host controls and automatic detectors require TikTok 48.1.0 in this preview."];
-    message=[message stringByAppendingFormat:@"\nLast LIVE check: %@",QBLiveLastCheck];
-    message=[message stringByAppendingFormat:@"\nLast search drama check: %@",QBLastSearchDramaCheck];
-    if(QBUpdateMessage)message=[message stringByAppendingFormat:@"\n%@",QBUpdateMessage];
-    UIAlertController *dialog=[UIAlertController alertControllerWithTitle:@"BlockTok Settings"
-        message:message preferredStyle:UIAlertControllerStyleAlert];
-    [dialog addAction:[UIAlertAction actionWithTitle:confirm?@"Turn off block confirmation":@"Turn on block confirmation"
-        style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
-            [NSUserDefaults.standardUserDefaults setBool:!confirm forKey:QBConfirmBlockKey];
-            QBTraceAction(@"Settings",confirm?@"Block confirmation turned off.":@"Block confirmation turned on.",nil);
-        }]];
-    if(supportsDrama){
+    QBSettingsSheet *sheet=[QBSettingsSheet new];
+    UINavigationController *navigation=[[UINavigationController alloc] initWithRootViewController:sheet];
+    navigation.modalPresentationStyle=UIModalPresentationPageSheet;
+    navigation.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;
+    objc_setAssociatedObject(navigation,&QBOwnedPresentationKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    __weak QBSettingsSheet *weakSheet=sheet;
+    __weak QBController *weakControl=self;
+    __weak UIWindow *weakWindow=window;
+    __weak UIViewController *weakPresenter=presenter;
+    __weak UIView *weakRoot=root;
+    sheet.loadRows=^NSArray<NSArray<NSDictionary *> *> *{
+        NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
         NSString *account=QBCurrentDramaAccount();
-        if(drama||account.length){
-            [dialog addAction:[UIAlertAction actionWithTitle:drama?@"Turn off auto-blocking dramas":@"Turn on auto-blocking dramas"
-                style:drama?UIAlertActionStyleDefault:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action){
-                    if(drama){
-                        if(![account isEqual:QBCurrentDramaAccount()])return;
-                        QBSaveAccountPreference(NSUserDefaults.standardUserDefaults,QBDramaPreferenceKey,account,NO);
-                        return;
-                    }
-                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-                        UIViewController *confirmPresenter=QBPresenter(self.window);
-                        if(!confirmPresenter||[confirmPresenter isKindOfClass:UIAlertController.class]||
-                           ![account isEqualToString:QBCurrentDramaAccount()])return;
-                        UIAlertController *confirmDrama=[UIAlertController alertControllerWithTitle:@"Auto-block Short Drama?"
-                            message:@"BlockTok will block creators whose TikTok profile category is Short Drama, or whose post has TikTok’s built-in drama card, when shown on For You. This is an account block, not a hide. An unconfirmed block pauses Short Drama for this account during the session."
-                            preferredStyle:UIAlertControllerStyleAlert];
-                        [confirmDrama addAction:[UIAlertAction actionWithTitle:@"Turn on auto-blocking" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *confirmAction){
-                            if([account isEqualToString:QBCurrentDramaAccount()]){
-                                QBSaveAccountPreference(NSUserDefaults.standardUserDefaults,QBDramaPreferenceKey,account,YES);
-                                [QBDramaPausedActors removeObject:account];
-                                [self considerDrama];
-                            }
-                        }]];
-                        [confirmDrama addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-                        objc_setAssociatedObject(confirmDrama,&QBOwnedPresentationKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-                        [confirmPresenter presentViewController:confirmDrama animated:YES completion:nil];
-                    });
-                }]];
-        }
-    }
-    NSString *shopAccount=QBCurrentDramaAccount();
-    if(supportsShop&&shopAccount.length){
-        [dialog addAction:[UIAlertAction actionWithTitle:shop?@"Turn off For You Shop auto-block":@"Turn on For You Shop auto-block"
-            style:shop?UIAlertActionStyleDefault:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action){
-                if(shop){
-                    if(![shopAccount isEqual:QBCurrentDramaAccount()])return;
-                    QBSaveSeparateShop(NSUserDefaults.standardUserDefaults,shopAccount,NO,NO);
-                    return;
-                }
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-                    UIViewController *activePresenter=QBPresenter(self.window);
-                    if(!activePresenter||[activePresenter isKindOfClass:UIAlertController.class]||
-                       ![shopAccount isEqualToString:QBCurrentDramaAccount()])return;
-                    UIAlertController *confirmShop=[UIAlertController alertControllerWithTitle:@"Auto-block TikTok Shop creators?"
-                        message:@"Block creators when a verified TikTok Shop product card appears on their For You post. This blocks the account, not just the post. Ads and unverified cards are skipped."
-                        preferredStyle:UIAlertControllerStyleAlert];
-                    [confirmShop addAction:[UIAlertAction actionWithTitle:@"Turn on auto-blocking" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *confirmation){
-                        if(![shopAccount isEqualToString:QBCurrentDramaAccount()])return;
-                        QBSaveSeparateShop(NSUserDefaults.standardUserDefaults,shopAccount,NO,YES);
-                        [self considerShop];
-                    }]];
-                    [confirmShop addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-                    objc_setAssociatedObject(confirmShop,&QBOwnedPresentationKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-                    [activePresenter presentViewController:confirmShop animated:YES completion:nil];
-                });
-            }]];
-    }
-    if(supportsDrama&&QBCurrentDramaAccount().length){
-        NSString *account=[QBCurrentDramaAccount() copy];
-        BOOL enabled=QBLiveShoppingConfigured(account);
-        NSString *item=enabled?@"LIVE Shop: On":@"LIVE Shop: Off";
-        [dialog addAction:[UIAlertAction actionWithTitle:item style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-                UIViewController *p=QBPresenter(self.window);
-                if(!p||[p isKindOfClass:UIAlertController.class]||![account isEqualToString:QBCurrentDramaAccount()])return;
-                NSString *help=@"Automatically block the host of a verified TikTok Shop LIVE. Creators you follow or whose follow status is unknown are skipped.";
-                UIAlertController *liveSettings=[UIAlertController alertControllerWithTitle:@"LIVE Shop" message:help preferredStyle:UIAlertControllerStyleAlert];
-                if(!enabled){
-                    [liveSettings addAction:[UIAlertAction actionWithTitle:@"Turn on auto-block"
-                        style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *enable){
-                            if(![account isEqualToString:QBCurrentDramaAccount()]||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
-                            QBSetLiveShoppingConfigured(account,YES);
-                            QBSetLiveCheck(@"LIVE Shop enabled in Settings.");
-                        }]];
-                }
-                if(enabled){
-                    [liveSettings addAction:[UIAlertAction actionWithTitle:@"Turn off auto-block" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *disable){
-                        if([account isEqualToString:QBCurrentDramaAccount()])QBSetLiveShoppingConfigured(account,NO);
-                    }]];
-                }
-                [liveSettings addAction:[UIAlertAction actionWithTitle:@"Done" style:UIAlertActionStyleCancel handler:nil]];
-                objc_setAssociatedObject(liveSettings,&QBOwnedPresentationKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-                [p presentViewController:liveSettings animated:YES completion:nil];
-            });
-        }]];
-    }
-    [dialog addAction:[UIAlertAction actionWithTitle:QBDeepDiagnostics()?@"Turn off Deep diagnostics":@"Turn on Deep diagnostics"
-        style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
-            BOOL enable=!QBDeepDiagnostics();
-            [NSUserDefaults.standardUserDefaults setBool:enable forKey:QBDeepDiagnosticsKey];
+        BOOL dramaAvailable=QBVerifiedDramaBuild()&&account.length>0;
+        BOOL shopAvailable=QBShopSupported()&&account.length>0;
+        NSString *unavailable=account.length?@"Unavailable on this TikTok version.":@"Sign in to change this account’s setting.";
+        BOOL deep=QBDeepDiagnostics();
+        BOOL opted=QBAutoReportEnabled();
+        BOOL allowed=QBPolicyGrantUntil>CACurrentMediaTime();
+        BOOL canSend=QBReportTrace.count||QBReportMarks.count||QBReportExternalOpens.count||
+            QBReportContexts.count||QBReportNativeActions.count;
+        NSString *autoHint=allowed?(opted&&!deep?@"Paused while Deep Diagnostics is off.":@"Share redacted session logs in a public GitHub issue."):
+            @"Unavailable until the server enables automatic uploads for this build.";
+        return @[
+            @[
+                QBSettingRow(@"confirm",@"Confirm blocks",@"Ask before manually blocking an account.",@(QBConfirmBlock()),YES),
+                QBSettingRow(@"drama",@"Auto-block Short Drama",dramaAvailable?@"Block creators when TikTok identifies a Short Drama post or account.":unavailable,
+                    @(dramaAvailable&&QBDramaConfigured(defaults,account)),dramaAvailable),
+                QBSettingRow(@"shop",@"For You Shop blocking",shopAvailable?@"Block creators on posts with a verified TikTok Shop product.":unavailable,
+                    @(shopAvailable&&QBFeedShoppingConfigured(account)),shopAvailable),
+                QBSettingRow(@"live",@"LIVE Shop blocking",dramaAvailable?@"Block hosts of verified TikTok Shop livestreams.":unavailable,
+                    @(dramaAvailable&&QBLiveShoppingConfigured(account)),dramaAvailable)
+            ],
+            @[
+                QBSettingRow(@"deep",@"Deep Diagnostics",@"Record more detail about detection, feedback, and interruptions.",@(deep),YES),
+                QBSettingRow(@"flag",@"Show Flag button",@"Show the floating control to log a missed detection and block.",@([defaults boolForKey:QBDiagnosticFlagVisibleKey]),deep||[defaults boolForKey:QBDiagnosticFlagVisibleKey]),
+                QBSettingRow(@"quick",@"Show Quick Send button",@"Show the floating shortcut to preview and send a report.",@([defaults boolForKey:QBDiagnosticSendVisibleKey]),deep||[defaults boolForKey:QBDiagnosticSendVisibleKey]),
+                QBSettingRow(@"auto",@"Automatic uploads",autoHint,@(opted),allowed||opted),
+                QBSettingRow(@"send",@"Send diagnostics",canSend?@"Preview a redacted report before submitting.":@"No detailed events to send yet.",nil,canSend),
+                QBSettingRow(@"copy",@"Copy diagnostics",@"Copy the local session log to your clipboard.",nil,YES),
+                QBSettingRow(@"clear",@"Clear session diagnostics",@"Remove local logs and marked misses, not reports already sent.",nil,canSend||QBLiveTrace.count||QBPinnedMisses.count||QBIncidentTrace.count)
+            ],
+            @[QBSettingRow(@"updates",@"BlockTok updates",@"Check your version and open the official release page.",nil,YES)]
+        ];
+    };
+    sheet.runAction=^(NSString *key,BOOL on){
+        QBSettingsSheet *settings=weakSheet;
+        QBController *control=weakControl;
+        UIWindow *currentWindow=weakWindow;
+        UIViewController *original=weakPresenter;
+        UIView *originalRoot=weakRoot;
+        if(!settings||!control||!currentWindow||!original||!originalRoot||!settings.viewIfLoaded.window||
+           UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
+        NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
+        if([key isEqual:@"confirm"]){
+            [defaults setBool:on forKey:QBConfirmBlockKey];
+        }else if([key isEqual:@"drama"]||[key isEqual:@"shop"]||[key isEqual:@"live"]){
+            NSString *account=[QBCurrentDramaAccount() copy];
+            BOOL drama=[key isEqual:@"drama"],live=[key isEqual:@"live"];
+            if(!account.length||!(drama||live?QBVerifiedDramaBuild():QBShopSupported())){[settings refreshSettings];return;}
+            void (^apply)(void)=^{
+                if(![account isEqual:QBCurrentDramaAccount()]||
+                   UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
+                if(drama){
+                    QBSaveAccountPreference(defaults,QBDramaPreferenceKey,account,on);
+                    if(on)[QBDramaPausedActors removeObject:account];
+                }else if(live){
+                    QBSetLiveShoppingConfigured(account,on);
+                }else QBSaveSeparateShop(defaults,account,NO,on);
+            };
+            if(on){
+                [settings confirmTitle:@"Enable automatic blocking?"
+                    message:@"This blocks the creator’s account, not just the post or livestream."
+                    action:@"Enable" perform:apply];
+            }else apply();
+        }else if([key isEqual:@"deep"]){
+            [defaults setBool:on forKey:QBDeepDiagnosticsKey];
             QBUpdateInterruptionMonitor();
-            QBTraceEvent(@"Diagnostics",enable?@"Deep diagnostics enabled.":@"Deep diagnostics disabled.",nil);
+            QBTraceEvent(@"Diagnostics",on?@"Deep diagnostics enabled.":@"Deep diagnostics disabled.",nil);
             QBUpdateSessionReporting();
-            [QBActiveFeed updateDiagnosticPair];
-            [QBActiveSearchPlayback updateDiagnosticPair];
-            [QBActiveLiveHost updateDiagnosticPair];
-        }]];
-    if(QBDeepDiagnostics()){
-        [dialog addAction:[UIAlertAction actionWithTitle:QBAutoReportEnabled()?@"Stop automatic uploads":@"Enable automatic uploads"
-            style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
-                if(QBAutoReportEnabled()){
-                    [NSUserDefaults.standardUserDefaults setObject:@"deny" forKey:QBAutoReportChoiceKey];
-                    QBUpdateSessionReporting();
-                }else{
-                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,500*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-                        QBAskAutoReporting(window,YES);
-                    });
-                }
-            }]];
-    }
-    [dialog addAction:[UIAlertAction actionWithTitle:@"BlockTok updates" style:UIAlertActionStyleDefault
-        handler:^(__unused UIAlertAction *action){QBShowUpdates(window,presenter,root);}]];
-    if(QBIncidentTrace.count||QBPinnedMisses.count||QBReportTrace.count){
-        [dialog addAction:[UIAlertAction actionWithTitle:@"Clear session diagnostics" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action){
+        }else if([key isEqual:@"flag"]||[key isEqual:@"quick"]){
+            if(!on||QBDeepDiagnostics())
+                [defaults setBool:on forKey:[key isEqual:@"flag"]?QBDiagnosticFlagVisibleKey:QBDiagnosticSendVisibleKey];
+        }else if([key isEqual:@"auto"]){
+            if(!on){
+                [defaults setObject:@"deny" forKey:QBAutoReportChoiceKey];
+                QBUpdateSessionReporting();
+            }else QBAskAutoReporting(currentWindow,YES);
+        }else if([key isEqual:@"clear"]){
+            [settings confirmTitle:@"Clear session diagnostics?" message:@"This deletes local logs only."
+                action:@"Clear" perform:^{
             [QBIncidentTrace removeAllObjects];QBEarlierIncidents=0;QBMissSequence=0;
             [QBPinnedMisses removeAllObjects];QBEarlierMisses=0;QBLastVisibleTrace=nil;
             [QBReportTrace removeAllObjects];[QBReportMarks removeAllObjects];
@@ -1955,13 +1915,8 @@ static __weak QBController *QBActiveSearchPlayback;
             QBLastLiveManualTapAt=0;QBLastLiveManualTapVisit=0;QBLastLiveManualTapController=nil;
             [QBLiveTrace removeAllObjects];[QBTraceReportSources removeAllObjects];QBLiveEarlierEvents=0;
             QBLivePreviousTraceEvent=nil;QBLiveTraceEpoch=CACurrentMediaTime();
-        }]];
-    }
-    if(QBDeepDiagnostics()&&(QBReportTrace.count||QBReportMarks.count)){
-        [dialog addAction:[UIAlertAction actionWithTitle:@"Send diagnostics" style:UIAlertActionStyleDefault
-            handler:^(__unused UIAlertAction *action){QBPreviewReport(window,presenter,root);}]];
-    }
-    [dialog addAction:[UIAlertAction actionWithTitle:@"Copy diagnostics" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
+            }];
+        }else if([key isEqual:@"copy"]){
         NSString *shopStatus=!QBVerifiedDramaBuild()?@"Unsupported":
             (QBLiveShoppingConfigured(QBCurrentDramaAccount())?@"On":@"Off");
         NSString *history=QBLiveTrace.count?[QBLiveTrace componentsJoinedByString:@"\n"]:@"No session events captured.";
@@ -1978,13 +1933,20 @@ static __weak QBController *QBActiveSearchPlayback;
             QBIncidentTrace.count?[QBIncidentTrace componentsJoinedByString:@"\n"]:@"None recorded."];
         [UIPasteboard.generalPasteboard setItems:@[@{@"public.utf8-plain-text":report}]
             options:@{UIPasteboardOptionLocalOnly:@YES}];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-            [self feedbackNotice:@"Session diagnostics copied."];
-        });
-    }]];
-    [dialog addAction:[UIAlertAction actionWithTitle:@"Done" style:UIAlertActionStyleCancel handler:nil]];
-    objc_setAssociatedObject(dialog,&QBOwnedPresentationKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    [presenter presentViewController:dialog animated:YES completion:nil];
+            UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,@"Session diagnostics copied.");
+            [settings dismissViewControllerAnimated:YES completion:^{[control feedbackNotice:@"Session diagnostics copied."];}];
+        }else if([key isEqual:@"send"]||[key isEqual:@"updates"]){
+            [settings dismissViewControllerAnimated:YES completion:^{
+                if([key isEqual:@"send"])QBPreviewReport(currentWindow,original,originalRoot);
+                else QBShowUpdates(currentWindow,original,originalRoot);
+            }];
+        }
+        [settings refreshSettings];
+        [QBActiveFeed updateDiagnosticPair];
+        [QBActiveSearchPlayback updateDiagnosticPair];
+        [QBActiveLiveHost updateDiagnosticPair];
+    };
+    [presenter presentViewController:navigation animated:YES completion:nil];
     return YES;
 }
 - (BOOL)accessibilitySettings:(__unused UIAccessibilityCustomAction *)action {
@@ -2115,16 +2077,20 @@ static __weak QBController *QBActiveSearchPlayback;
     if(!button)return;
     QBUploadPhase phase=QBUploadCurrentPhase(QBDiagnosticUploadState,CACurrentMediaTime());
     button.enabled=phase==QBUploadIdle&&(QBReportTrace.count||QBReportMarks.count||QBReportExternalOpens.count);
-    QBApplyUploadIcon(button,phase,!self.diagnosticPair.hidden&&button.window!=nil);
+    QBApplyUploadIcon(button,phase,!self.diagnosticPair.hidden&&!button.hidden&&button.window!=nil);
 }
 - (void)updateDiagnosticPair {
     UIView *root=self.feed.viewIfLoaded;
     BOOL surface=self.liveHostPlayback?QBLiveOpenedSurface(self.feed):
         (self.searchPlayback?self==QBActiveSearchPlayback&&[self stableSearchPlayback]:QBVerifiedForYou(self.feed));
     CGRect safe=root.safeAreaLayoutGuide.layoutFrame;
-    BOOL flag=!self.liveHostPlayback;
-    CGSize size=CGSizeMake(QBDiagnosticTargetSize,flag?2*QBDiagnosticTargetSize+QBDiagnosticPairGap:QBDiagnosticTargetSize);
-    if(!QBDeepDiagnostics()||!surface||!root.window||!self.blockPosition||self.button.hidden||
+    NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
+    unsigned diagnostics=QBDiagnosticControlsVisible(QBDeepDiagnostics(),
+        [defaults boolForKey:QBDiagnosticFlagVisibleKey],[defaults boolForKey:QBDiagnosticSendVisibleKey],self.liveHostPlayback);
+    BOOL flag=(diagnostics&QBFlagControlMask)!=0;
+    BOOL quick=(diagnostics&QBQuickSendControlMask)!=0;
+    CGSize size=CGSizeMake(QBDiagnosticTargetSize,(flag&&quick)?2*QBDiagnosticTargetSize+QBDiagnosticPairGap:QBDiagnosticTargetSize);
+    if(!diagnostics||!surface||!root.window||!self.blockPosition||self.button.hidden||
        CGRectGetWidth(safe)<size.width||CGRectGetHeight(safe)<size.height){
         self.diagnosticPair.hidden=YES;
         [self refreshDiagnosticUploadIndicator];return;
@@ -2137,7 +2103,7 @@ static __weak QBController *QBActiveSearchPlayback;
         self.diagnosticPairPosition=position;
         UIAccessibilityCustomAction *reset=[[UIAccessibilityCustomAction alloc]
             initWithName:@"Reset diagnostic controls position" target:self selector:@selector(resetDiagnosticPairPosition:)];
-        if(flag){
+        if(!self.liveHostPlayback){
             UIButton *button=QBMakeDiagnosticControl(@"flag.fill",[UIColor colorWithRed:0.58 green:0.22 blue:0.025 alpha:0.62]);
             button.accessibilityLabel=@"BlockTok: Log miss and block";
             button.accessibilityHint=@"Records this post before using the normal manual block. Hold and drag to move the diagnostics controls.";
@@ -2166,6 +2132,10 @@ static __weak QBController *QBActiveSearchPlayback;
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(diagnosticMotionChanged:)
             name:UIAccessibilityReduceMotionStatusDidChangeNotification object:nil];
     }
+    self.diagnosticPair.bounds=(CGRect){CGPointZero,size};
+    self.diagnosticButton.hidden=!flag;
+    self.reportButton.hidden=!quick;
+    self.reportButton.frame=CGRectMake(0,(flag&&quick)?QBDiagnosticTargetSize+QBDiagnosticPairGap:0,QBDiagnosticTargetSize,QBDiagnosticTargetSize);
     if(!self.diagnosticPairDragging){
         QBOverlayPosition *position=self.diagnosticPairPosition;
         [self restorePosition:position];
@@ -2180,7 +2150,7 @@ static __weak QBController *QBActiveSearchPlayback;
         [root bringSubviewToFront:self.diagnosticPair];
 }
 - (void)openDiagnosticsReport:(UIButton *)sender {
-    if(sender!=self.reportButton||self.diagnosticPair.hidden||self.diagnosticPairDragging||!QBDeepDiagnostics()||
+    if(sender!=self.reportButton||sender.hidden||self.diagnosticPair.hidden||self.diagnosticPairDragging||!QBDeepDiagnostics()||
        QBUploadCurrentPhase(QBDiagnosticUploadState,CACurrentMediaTime())!=QBUploadIdle)return;
     UIView *root=self.feed.viewIfLoaded;
     UIWindow *window=root.window;
@@ -2345,7 +2315,7 @@ static __weak QBController *QBActiveSearchPlayback;
 }
 
 - (void)markMissAndBlock:(__unused UIButton *)sender {
-    if(!QBDeepDiagnostics()||!self.diagnosticButton||self.diagnosticPair.hidden||self.diagnosticPairDragging||self.liveHostPlayback||self.busy||self.dragging||
+    if(!QBDeepDiagnostics()||!self.diagnosticButton||self.diagnosticButton.hidden||self.diagnosticPair.hidden||self.diagnosticPairDragging||self.liveHostPlayback||self.busy||self.dragging||
        self.feedbackActive||![self verifiedDramaSurface]||
        UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
     UIView *root=self.feed.viewIfLoaded;

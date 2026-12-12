@@ -22,16 +22,16 @@
 | --- | --- |
 | **Red Block** | Blocks the visible creator on For You or in opened Search playback, or the host inside an opened LIVE. Confirmation is on by default. |
 | **Gray × Not interested** | Sends TikTok’s native recommendation feedback on For You without opening Share or blocking the creator. It requests the next post only after matching native feedback confirmation. |
-| **Orange Flag** | Records why an on-screen post may have been missed, then uses the normal manual Block action. Available with Deep diagnostics in For You and opened Search playback. |
+| **Orange Flag** | Records why an on-screen post may have been missed, then uses the normal manual Block action. Turn on **Show Flag button** under Diagnostics and errors. Available with Deep Diagnostics in For You and opened Search playback. |
 | **Send diagnostics** | Opens a redacted report preview. The refresh icon shows when a diagnostic upload is in progress. |
 
-Hold **×** on For You for about five seconds to open **BlockTok Settings**. Drag the red and gray buttons independently; Flag and Send move as a pair without moving either quick-action button. VoiceOver provides settings and placement-reset actions. The upload indicator stays still when Reduce Motion is on.
+Hold **×** on For You for about five seconds to open **BlockTok Settings**. Drag the red and gray buttons independently; Flag and Quick Send are hidden by default and have their own switches under **Diagnostics and errors**. If both are visible, drag them as a pair without moving either quick-action button. VoiceOver provides settings and placement-reset actions. The upload indicator stays still when Reduce Motion is on.
 
-### Diagnostic upload status (1.2.51)
+### Diagnostic upload status
 
 The blue paper airplane turns into a yellow upload icon for at least 10 seconds. A green checkmark lasts seven seconds only after the server confirms receipt. The timing is visual: uploads start immediately, and unconfirmed uploads do not show success.
 
-**From 1.2.51 Preview 2:** Automatic diagnostics need both your opt-in and a fresh allowance for your exact build from the BlockTok server. If the server disables the build or cannot confirm the policy, automatic reporting stops; manually previewed reports remain available. Newer releases for your channel can show a green update notice for 15 seconds once the For You screen is ready. The notice does not install anything.
+**From 1.2.7:** Automatic diagnostics need both your opt-in and a fresh allowance for your exact build from the BlockTok server. If the server disables the build or cannot confirm the policy, automatic reporting stops; manually previewed reports remain available. Newer releases for your channel can show a green update notice for 15 seconds once the For You screen is ready. The notice does not install anything.
 
 ### In the 1.2.6 release
 
@@ -112,7 +112,7 @@ The gray **×** uses the recommendation-feedback path, not the account-block pat
 ## Report a missed block
 
 1. On For You, hold **×** for about five seconds and check that **Deep diagnostics** is on. Local diagnostics are on by default unless you turned them off.
-2. On a missed Shop or Short Drama post, tap the **orange flag** while the post is still visible, before opening the product link or swiping. The flag records the pre-block state, then follows your normal manual confirmation setting.
+2. Turn on **Show Flag button** under **Diagnostics and errors**. On a missed Shop or Short Drama post, tap the **orange flag** while the post is still visible, before opening the product link or swiping. The flag records the pre-block state, then follows your normal manual confirmation setting.
 3. Choose **Send diagnostics**, review the redacted preview, and send. If you describe the issue on [GitHub](https://github.com/itschase/BlockTok/issues), include the report ID, the screen, and what you expected. For a LIVE interruption, return to For You and send from the **same app session** so the lead-up is still in the timeline.
 
 | Symptom | Useful evidence |
@@ -124,7 +124,7 @@ The gray **×** uses the recommendation-feedback path, not the account-block pat
 
 ### Automatic session uploads
 
-Automatic uploads are **opt-in** and create **one public GitHub issue per app session**. Choose **Not now** to keep logs local, or change the preference in BlockTok Settings. Returning from the background continues the same issue; a separate manual send is not an append to the automatic issue.
+Automatic uploads are **opt-in** and create **one public GitHub issue per app session**. Choose **Not now** to keep logs local, or change **Automatic uploads** in BlockTok Settings. Accepting automatic uploads turns on Deep Diagnostics, but does not show either floating diagnostic button. Returning from the background continues the same issue; a separate manual send is not an append to the automatic issue.
 
 In **1.2.6**, the first automatic upload is attempted after about **15 seconds** while active. Routine batches run every **five minutes**. A recorded interruption or app backgrounding can request an earlier checkpoint, with incident attempts spaced by at least **30 seconds**. These are timing targets, not delivery guarantees: iOS may suspend the app and the server can ask it to retry later. A force-quit isn’t guaranteed to flush the buffer.
 
