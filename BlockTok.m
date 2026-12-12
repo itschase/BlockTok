@@ -638,7 +638,9 @@ static void QBResetLiveDiagBlock(void) {
 }
 static char QBOwnedPresentationKey;
 #import "BlockTokUpdates.h"
-static NSUInteger QBManualDiagnosticUploads;
+#import "BlockTokUploadIndicator.h"
+static QBUploadIndicator QBDiagnosticUploadState;
+static NSTimer *QBDiagnosticUploadTimer;
 static void QBRefreshDiagnosticUploadIndicator(void);
 static UIImage *QBDiagnosticGlyph(NSString *name) {
     return [[UIImage systemImageNamed:name withConfiguration:
@@ -657,10 +659,43 @@ static void QBDiagnosticUploadMotion(UIButton *button,BOOL busy) {
         [layer addAnimation:turn forKey:rotationKey];
     }
 }
-static void QBSetManualDiagnosticUploadActive(BOOL active) {
-    if(active)QBManualDiagnosticUploads++;
-    else if(QBManualDiagnosticUploads)QBManualDiagnosticUploads--;
+static void QBApplyUploadIcon(UIButton *button, QBUploadPhase phase, BOOL visible) {
+    NSString *value=phase==QBUploadSending?@"Uploading diagnostics":
+        phase==QBUploadReceived?@"Diagnostics received by server":nil;
+    if(button.tag!=phase||!button.currentImage){
+        button.tag=phase;
+        NSString *symbol=phase==QBUploadSending?@"arrow.clockwise":
+            phase==QBUploadReceived?@"checkmark":@"paperplane.fill";
+        UIImage *glyph=QBDiagnosticGlyph(symbol);
+        [button setImage:glyph forState:UIControlStateNormal];
+        [button setImage:glyph forState:UIControlStateDisabled];
+        button.tintColor=phase==QBUploadSending?[UIColor colorWithRed:1 green:0.84 blue:0.26 alpha:1]:
+            phase==QBUploadReceived?[UIColor colorWithRed:0.40 green:1 blue:0.60 alpha:1]:
+                [UIColor colorWithRed:0.54 green:0.76 blue:1 alpha:1];
+        button.accessibilityValue=value;
+        button.accessibilityHint=phase==QBUploadIdle?
+            @"Opens the report preview. Hold and drag to move the diagnostics controls.":nil;
+    }
+    QBDiagnosticUploadMotion(button,phase==QBUploadSending&&visible);
+}
+static void QBUpdateDiagnosticUploadDisplay(void) {
+    [QBDiagnosticUploadTimer invalidate];QBDiagnosticUploadTimer=nil;
+    double now=CACurrentMediaTime();
+    double next=QBUploadNextChange(QBDiagnosticUploadState,now);
+    if(next>0){
+        QBDiagnosticUploadTimer=[NSTimer timerWithTimeInterval:MAX(0.01,next-now)
+            repeats:NO block:^(__unused NSTimer *timer){ QBUpdateDiagnosticUploadDisplay(); }];
+        [NSRunLoop.mainRunLoop addTimer:QBDiagnosticUploadTimer forMode:NSRunLoopCommonModes];
+    }
     QBRefreshDiagnosticUploadIndicator();
+}
+static void QBStartDiagnosticUpload(void) {
+    QBUploadBegin(&QBDiagnosticUploadState,CACurrentMediaTime());
+    QBUpdateDiagnosticUploadDisplay();
+}
+static void QBFinishDiagnosticUpload(BOOL received) {
+    QBUploadFinish(&QBDiagnosticUploadState,CACurrentMediaTime(),received);
+    QBUpdateDiagnosticUploadDisplay();
 }
 #import "BlockTokReports.h"
 static void QBUpdateInterruptionMonitor(void);
@@ -2078,14 +2113,9 @@ static __weak QBController *QBActiveSearchPlayback;
 - (void)refreshDiagnosticUploadIndicator {
     UIButton *button=self.reportButton;
     if(!button)return;
-    BOOL busy=QBManualDiagnosticUploads>0||QBSessionReportBusy;
-    if(busy!=(button.accessibilityValue!=nil)){
-        button.accessibilityValue=busy?@"Uploading":nil;
-        UIImage *glyph=QBDiagnosticGlyph(busy?@"arrow.clockwise":@"paperplane.fill");
-        [button setImage:glyph forState:UIControlStateNormal];
-        [button setImage:glyph forState:UIControlStateDisabled];
-    }
-    QBDiagnosticUploadMotion(button,busy&&!self.diagnosticPair.hidden&&button.window!=nil);
+    QBUploadPhase phase=QBUploadCurrentPhase(QBDiagnosticUploadState,CACurrentMediaTime());
+    button.enabled=phase==QBUploadIdle&&(QBReportTrace.count||QBReportMarks.count||QBReportExternalOpens.count);
+    QBApplyUploadIcon(button,phase,!self.diagnosticPair.hidden&&button.window!=nil);
 }
 - (void)updateDiagnosticPair {
     UIView *root=self.feed.viewIfLoaded;
@@ -2118,6 +2148,7 @@ static __weak QBController *QBActiveSearchPlayback;
             [pair addSubview:button];self.diagnosticButton=button;
         }
         UIButton *send=QBMakeDiagnosticControl(@"paperplane.fill",[UIColor colorWithRed:0.14 green:0.26 blue:0.51 alpha:0.62]);
+        send.tag=-1; // Paint the idle state on the first refresh.
         send.accessibilityLabel=@"Send diagnostics";
         send.accessibilityHint=@"Opens the report preview. Hold and drag to move the diagnostics controls.";
         send.accessibilityIdentifier=@"BlockTok.diagnostics.send";
@@ -2144,13 +2175,13 @@ static __weak QBController *QBActiveSearchPlayback;
         self.diagnosticPair.hidden=![self placeDiagnosticPairNear:preferred safeArea:safe];
     }
     self.diagnosticButton.enabled=self.button.enabled&&!self.busy&&!self.feedbackActive&&!self.dragging;
-    self.reportButton.enabled=QBReportTrace.count||QBReportMarks.count||QBReportExternalOpens.count;
     [self refreshDiagnosticUploadIndicator];
     if(!self.diagnosticPair.hidden&&root.subviews.lastObject!=self.diagnosticPair)
         [root bringSubviewToFront:self.diagnosticPair];
 }
 - (void)openDiagnosticsReport:(UIButton *)sender {
-    if(sender!=self.reportButton||self.diagnosticPair.hidden||self.diagnosticPairDragging||!QBDeepDiagnostics())return;
+    if(sender!=self.reportButton||self.diagnosticPair.hidden||self.diagnosticPairDragging||!QBDeepDiagnostics()||
+       QBUploadCurrentPhase(QBDiagnosticUploadState,CACurrentMediaTime())!=QBUploadIdle)return;
     UIView *root=self.feed.viewIfLoaded;
     UIWindow *window=root.window;
     UIViewController *presenter=QBPresenter(window);

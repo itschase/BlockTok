@@ -354,9 +354,13 @@ static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArra
 @property(nonatomic,copy) NSDictionary *report;
 @property(nonatomic,strong) UIBarButtonItem *sendButton;
 @property(nonatomic,strong) UIButton *uploadIcon;
+@property(nonatomic,strong) NSTimer *uploadStatusTimer;
+@property(nonatomic,copy) NSString *uploadError;
 @end
 
-@implementation QBReportPreviewController
+@implementation QBReportPreviewController {
+    QBUploadIndicator _uploadStatus;
+}
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title=@"Redacted diagnostics";
@@ -389,28 +393,45 @@ static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArra
         [preview.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor]]];
 }
 - (void)uploadMotionChanged:(__unused NSNotification *)notice {
-    QBDiagnosticUploadMotion(self.uploadIcon,self.uploadIcon!=nil);
+    QBDiagnosticUploadMotion(self.uploadIcon,self.uploadIcon!=nil&&self.uploadIcon.tag==QBUploadSending);
 }
-- (void)showUploadProgress:(BOOL)sending {
-    self.sendButton.enabled=!sending;
-    self.title=sending?@"Sending diagnostics…":@"Redacted diagnostics";
-    if(sending){
+- (void)refreshUploadStatus {
+    [self.uploadStatusTimer invalidate];self.uploadStatusTimer=nil;
+    double now=CACurrentMediaTime();
+    QBUploadPhase phase=QBUploadCurrentPhase(_uploadStatus,now);
+    double next=QBUploadNextChange(_uploadStatus,now);
+    if(next>0){
+        __weak QBReportPreviewController *weakSelf=self;
+        self.uploadStatusTimer=[NSTimer timerWithTimeInterval:MAX(0.01,next-now)
+            repeats:NO block:^(__unused NSTimer *timer){ [weakSelf refreshUploadStatus]; }];
+        [NSRunLoop.mainRunLoop addTimer:self.uploadStatusTimer forMode:NSRunLoopCommonModes];
+    }
+    self.sendButton.enabled=phase==QBUploadIdle;
+    self.title=phase==QBUploadSending?@"Uploading diagnostics":
+        phase==QBUploadReceived?@"Diagnostics received":@"Redacted diagnostics";
+    if(phase==QBUploadIdle){
+        QBDiagnosticUploadMotion(self.uploadIcon,NO);
+        self.uploadIcon=nil;
+        self.navigationItem.rightBarButtonItem=self.sendButton;
+        NSString *error=self.uploadError;self.uploadError=nil;
+        if(error)[self notice:@"Report not confirmed" message:error];
+        return;
+    }
+    if(!self.uploadIcon){
         UIButton *icon=[UIButton buttonWithType:UIButtonTypeCustom];
         icon.translatesAutoresizingMaskIntoConstraints=NO;
-        icon.tintColor=UIColor.labelColor;
-        [icon setImage:QBDiagnosticGlyph(@"arrow.clockwise") forState:UIControlStateNormal];
-        icon.accessibilityLabel=@"Uploading diagnostics";
-        icon.accessibilityTraits=UIAccessibilityTraitUpdatesFrequently;
+        icon.userInteractionEnabled=NO;
+        icon.accessibilityLabel=@"Diagnostic upload status";
+        icon.accessibilityTraits=UIAccessibilityTraitStaticText;
         [NSLayoutConstraint activateConstraints:@[[icon.widthAnchor constraintEqualToConstant:44],
             [icon.heightAnchor constraintEqualToConstant:44]]];
         self.uploadIcon=icon;
         self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithCustomView:icon];
-        [self uploadMotionChanged:nil];
-    }else{
-        QBDiagnosticUploadMotion(self.uploadIcon,NO);
-        self.uploadIcon=nil;
-        self.navigationItem.rightBarButtonItem=self.sendButton;
     }
+    BOOL announce=self.uploadIcon.tag!=phase;
+    QBApplyUploadIcon(self.uploadIcon,phase,YES);
+    if(announce&&self.viewIfLoaded.window&&!self.isBeingDismissed&&!self.navigationController.isBeingDismissed)
+        UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,self.uploadIcon.accessibilityValue);
 }
 - (void)cancel { [self dismissViewControllerAnimated:YES completion:nil]; }
 - (void)notice:(NSString *)title message:(NSString *)message {
@@ -421,7 +442,7 @@ static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArra
     [self presentViewController:alert animated:YES completion:nil];
 }
 - (void)upload {
-    if(!QBDeepDiagnostics()||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||
+    if(QBUploadCurrentPhase(_uploadStatus,CACurrentMediaTime())!=QBUploadIdle||!QBDeepDiagnostics()||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||
        !self.viewIfLoaded.window||self.isBeingDismissed||self.navigationController.isBeingDismissed)return;
     NSData *body=[NSJSONSerialization dataWithJSONObject:self.report options:0 error:NULL];
     if(!body.length||body.length>147456){[self notice:@"Report unavailable" message:@"The report exceeded the size limit."];return;}
@@ -442,21 +463,22 @@ static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArra
     delegate.limit=1024;
     delegate.data=[NSMutableData data];
     [delegate beginTrace:@"Diagnostic upload request"];
-    [self showUploadProgress:YES];
-    QBSetManualDiagnosticUploadActive(YES);
+    QBUploadBegin(&_uploadStatus,CACurrentMediaTime());
+    [self refreshUploadStatus];
+    QBStartDiagnosticUpload();
     __weak QBReportPreviewController *weakSelf=self;
     delegate.reply=^(NSHTTPURLResponse *response, NSData *data){
         QBReportPreviewController *controller=weakSelf;
-        QBSetManualDiagnosticUploadActive(NO);
-        [controller showUploadProgress:NO];
         id payload=(response.statusCode==201&&data.length)?[NSJSONSerialization JSONObjectWithData:data options:0 error:NULL]:nil;
         NSString *idText=[payload isKindOfClass:NSDictionary.class]&&[payload[@"id"] isKindOfClass:NSString.class]?payload[@"id"]:nil;
-        if(idText.length==36&&[[NSUUID alloc] initWithUUIDString:idText]){
-            [controller notice:@"Diagnostics sent" message:[@"Report ID: " stringByAppendingString:idText]];
-        }else{
-            NSString *message=response.statusCode==429?@"Too many reports were sent recently. Try again in a minute.":
+        BOOL received=idText.length==36&&[[NSUUID alloc] initWithUUIDString:idText]!=nil;
+        QBFinishDiagnosticUpload(received);
+        if(controller){
+            if(!received)controller.uploadError=response.statusCode==429?
+                @"Too many reports were sent recently. Try again in a minute.":
                 @"The server did not confirm receipt. You can try again from the preview.";
-            [controller notice:@"Report not confirmed" message:message];
+            QBUploadFinish(&controller->_uploadStatus,CACurrentMediaTime(),received);
+            [controller refreshUploadStatus];
         }
     };
     NSURLSession *session=[NSURLSession sessionWithConfiguration:config delegate:delegate delegateQueue:NSOperationQueue.mainQueue];
@@ -545,7 +567,7 @@ static void QBFlushSessionReport(BOOL handoff) {
     QBSessionReportBusy=YES;
     QBSessionReportLastAttemptAt=now;
     [delegate beginTrace:@"Diagnostic upload request"];
-    QBRefreshDiagnosticUploadIndicator();
+    QBStartDiagnosticUpload();
     delegate.reply=^(NSHTTPURLResponse *response,NSData *data){
         task=nil;QBSessionReportTask=nil;
         if(backgroundTask!=UIBackgroundTaskInvalid){
@@ -557,7 +579,8 @@ static void QBFlushSessionReport(BOOL handoff) {
         if(hasIssue)QBSessionReportOpened=YES;
         // A POST 200 can mean that only an existing issue was found. Do
         // not discard any rows until the opening body or append is confirmed.
-        if(QBSessionReceiptAcknowledges(opening,response.statusCode,hasIssue)&&QBAutoReportEnabled()){
+        BOOL received=QBSessionReceiptAcknowledges(opening,response.statusCode,hasIssue);
+        if(received&&QBAutoReportEnabled()){
             QBSessionReportRetryAfterAt=0;
             QBDiscardAcknowledgedRows(sources);
         }else if(response.statusCode==429){
@@ -568,7 +591,7 @@ static void QBFlushSessionReport(BOOL handoff) {
             QBSessionReportNextAt=CACurrentMediaTime()+QBSessionIncidentUploadSeconds;
         }
         QBSessionReportBusy=NO;
-        QBRefreshDiagnosticUploadIndicator();
+        QBFinishDiagnosticUpload(received);
         QBUpdateSessionReporting();
     };
     NSURLSession *session=[NSURLSession sessionWithConfiguration:config delegate:delegate delegateQueue:NSOperationQueue.mainQueue];

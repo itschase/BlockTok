@@ -27,6 +27,10 @@
 
 Hold **×** on For You for about five seconds to open **BlockTok Settings**. Drag the red and gray buttons independently; Flag and Send move as a pair without moving either quick-action button. VoiceOver provides settings and placement-reset actions. The upload indicator stays still when Reduce Motion is on.
 
+### Diagnostic upload status (1.2.51)
+
+The blue paper airplane turns into a yellow upload icon for at least 10 seconds. A green checkmark lasts seven seconds only after the server confirms receipt. The timing is visual: uploads start immediately, and unconfirmed uploads do not show success.
+
 ### In the 1.2.6 release
 
 The first automatic diagnostic batch starts sooner, and the timeline distinguishes an upload attempt from an acknowledged batch. Incident checkpoints can capture the lead-up to a playback interruption without waiting for the next routine batch. See the [1.2.6 release notes](https://github.com/itschase/BlockTok/releases/tag/v1.2.6) for build validation and remaining on-device checks.
