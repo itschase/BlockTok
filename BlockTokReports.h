@@ -179,6 +179,16 @@ static NSArray<NSString *> *QBReportDetails(NSString *scope, NSString *event) {
         }
     }
     NSMutableOrderedSet<NSString *> *details=[NSMutableOrderedSet orderedSet];
+    if([scope isEqual:@"external"]||[scope isEqual:@"interruption"]){
+        NSRegularExpression *origin=[NSRegularExpression regularExpressionWithPattern:
+            @"\\A(?:URL route: (?:https?|x-safari-https?|other scheme|unverified)|Universal-link-only option: (?:yes|no|not supplied)|No observed synchronous (?:control|touch) dispatch|Open nested in (?:control dispatch \\(touch event\\)|control dispatch \\(no event supplied\\)|completed touch dispatch)|Platform frame: f(?:[1-9]|[1-3][0-9]) [A-Za-z0-9_.-]{1,80} \\+0x[0-9a-f]{1,16}(?: (?:[+-]\\[[A-Za-z0-9_.$(): +\\-]{1,300}\\]|[_A-Za-z0-9]+))?)\\z"
+            options:0 error:NULL];
+        for(NSString *piece in [event componentsSeparatedByString:@" | "]){
+            if(details.count>=13)break;
+            if([origin numberOfMatchesInString:piece options:0 range:NSMakeRange(0,piece.length)]==1)
+                [details addObject:piece];
+        }
+    }
     for(NSArray<NSString *> *pair in @[
         @[@"drama=matched",@"Drama matched"],@[@"shop=matched",@"Shop matched"],
         @[@"Drama=signal absent",@"Drama signal absent"],@[@"Shop=signal absent",@"Shop signal absent"],

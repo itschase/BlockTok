@@ -144,12 +144,13 @@ int main(void) {
             [QBExternalURLRoute(nil) isEqual:@"unverified"],"URL observation uses fixed route names only");
         NSDictionary *origin=QBRedactedReport(@[
             @[@47.182,@"External open",@"#1 | Type: observed | Handoff prelude: open origin | URL route: other scheme | Native selector: openURL:options:completionHandler: | No observed synchronous control dispatch | No observed synchronous touch dispatch"],
-            @[@75.513,@"External open",@"#4 | Type: observed | Handoff prelude: open origin | URL route: https | Native selector: openURL:options:completionHandler: | Native selector: sendEvent: | UI class: GBLSystemMessageCollectionViewCell | Platform frames: https://example.invalid/?token=synthetic"]
+            @[@75.513,@"External open",@"#4 | Type: observed | Handoff prelude: open origin | URL route: https | Native selector: openURL:options:completionHandler: | Native selector: sendEvent: | UI class: GBLSystemMessageCollectionViewCell | Platform frame: f4 UIKitCore +0x1234 -[UIWindow sendEvent:] | Platform frame: https://example.invalid/?token=synthetic"]
         ],@[],@"1.2.3",@"48.1.0",@"27.2.1");
         NSArray *origins=origin[@"events"];
-        check([origins[0][3] isEqual:@1]&&[origins[0][4] isEqual:@[@"Native selector: openURL:options:completionHandler:"]]&&
+        check([origins[0][3] isEqual:@1]&&[origins[0][4] isEqual:@[@"URL route: other scheme",@"No observed synchronous control dispatch",@"No observed synchronous touch dispatch",@"Native selector: openURL:options:completionHandler:"]]&&
             [origins[1][3] isEqual:@4]&&[origins[1][4] containsObject:@"Native selector: sendEvent:"]&&
-            [origins[1][4] containsObject:@"UI class: GBLSystemMessageCollectionViewCell"]&&[origins[1][4] count]==3,
+            [origins[1][4] containsObject:@"UI class: GBLSystemMessageCollectionViewCell"]&&
+            [origins[1][4] containsObject:@"Platform frame: f4 UIKitCore +0x1234 -[UIWindow sendEvent:]"]&&[origins[1][4] count]==5,
             "only synchronous, allowlisted source details attach to each open; URL-shaped details stay out");
         check([QBReportCodes(@"block",@"#2 | Type: observed | pager accepted | Native reply confirmed").firstObject isEqual:@"observed"], "pager state does not relabel correlation");
         check([QBReportCodes(@"interruption",@"#3 | Type: window_key | GBLStreamMediaCoverView").firstObject isEqual:@"window_key"], "window without open");

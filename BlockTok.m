@@ -4130,10 +4130,10 @@ static NSString *QBExternalPlatformCallers(NSArray<NSNumber *> *frames) {
         }
         BOOL named=match||[symbol hasPrefix:@"_dispatch_"]||[symbol hasPrefix:@"__CFRUNLOOP_"]||
            [symbol hasPrefix:@"__CFRunLoop"]||[symbol isEqual:@"UIApplicationMain"];
-        [symbols addObject:[NSString stringWithFormat:@"f%lu %@ +0x%llx%@%@",(unsigned long)i,path.lastPathComponent,
+        [symbols addObject:[NSString stringWithFormat:@"Platform frame: f%lu %@ +0x%llx%@%@",(unsigned long)i,path.lastPathComponent,
             (unsigned long long)(pc-(uintptr_t)info.dli_fbase),named?@" ":@"",named?symbol:@""]];
     }
-    if(symbols.count)[methods addObject:[@"Platform frames: " stringByAppendingString:[symbols componentsJoinedByString:@", "]]];
+    [methods addObjectsFromArray:symbols];
     return methods.count?[methods componentsJoinedByString:@" | "]:@"Platform symbols unobserved";
 }
 
