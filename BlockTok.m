@@ -106,7 +106,6 @@ static void QBViews(UIView *root,NSMutableArray *out){
     if(!root || !QBVisible(root))return;
     [out addObject:root];for(UIView *v in root.subviews)QBViews(v,out);
 }
-static NSArray *QBWindowViews(UIWindow *w){NSMutableArray *a=[NSMutableArray array];QBViews(w,a);return a;}
 static NSString *QBPostID(id model){return QBString(model,@"awemeId")?:QBString(model,@"itemID")?:QBString(model,@"awemeID")?:QBString(model,@"itemId")?:QBString(model,@"aweme_id");}
 static id QBAuthor(id model){
     for(NSString *k in @[@"author",@"authorModel",@"authorUser",@"authorInfo"]){
@@ -565,7 +564,7 @@ static void QBTraceRecordAt(NSString *scope, NSString *event, NSString *context,
         QBTraceReportSources[QBTraceReportSources.count-1]=row;
         [trace addObject:row];
         if(trace.count>(mark?32:420)){[trace removeObjectAtIndex:0];QBReportSkipped++;}
-        if([scope isEqual:@"Flow"]||[scope isEqual:@"Block timing"]||[scope isEqual:@"Playback structure"]){
+        if(visit||[scope isEqual:@"Block timing"]||[scope isEqual:@"Playback structure"]){
             if(!QBImportantReportRows)QBImportantReportRows=[NSMutableOrderedSet orderedSet];
             [QBImportantReportRows addObject:row];
             if(QBImportantReportRows.count>160){[QBImportantReportRows removeObjectAtIndex:0];QBReportSkipped++;}
@@ -1934,7 +1933,8 @@ static __weak QBController *QBActiveSearchPlayback;
 @property(nonatomic) CFTimeInterval nextShopProbeAt;
 @property(nonatomic) NSUInteger shopSendTicket;
 @property(nonatomic,copy) NSString *shopSendPost;
-- (void)recheckFeedAfterConfirmedBlock:(NSString *)postID actor:(NSString *)actor;
+- (void)recheckFeedAfterConfirmedBlock:(NSString *)postID actor:(NSString *)actor
+    operation:(NSUInteger)operation visit:(NSUInteger)visit lane:(NSString *)lane;
 @property(nonatomic,copy) NSString *shopRenderRetryPost;
 - (void)considerShop;
 - (void)blockTarget:(NSDictionary *)target postID:(NSString *)postID sender:(UIButton *)sender automatic:(BOOL)automatic shop:(BOOL)shop;
@@ -2927,10 +2927,13 @@ static __weak QBController *QBActiveSearchPlayback;
             [NSString stringWithFormat:@"No qualifying native drama signal: %@.",evidence],target);
         if(controller.searchPlayback)
             QBLastSearchDramaCheck=dramaProof?@"Native Short Drama evidence found.":evidence;
-        if([QBDramaAttemptedAccounts containsObject:uid?:@""]||
-           !QBMayAutoBlockDrama(actor,QBCurrentDramaAccount(),uid,postID,postID,dramaProof)){
-            QBFlow(visit,lane,@"skipped",!uid.length?@"Target no longer matches":
-                ([QBDramaAttemptedAccounts containsObject:uid]?@"Target already attempted":@"Native evidence missing"));
+        BOOL attempted=uid.length&&[QBDramaAttemptedAccounts containsObject:uid];
+        NSString *activeAccount=QBCurrentDramaAccount();
+        if(attempted||!QBMayAutoBlockDrama(actor,activeAccount,uid,postID,postID,dramaProof)){
+            NSString *reason=attempted?@"Target already attempted":
+                (!uid.length||!postID.length||[uid isEqual:activeAccount]?@"Target no longer matches":
+                (![actor isEqual:activeAccount]?@"Auto-block disabled":@"Native evidence missing"));
+            QBFlow(visit,lane,@"skipped",reason);
             controller.dramaCheckQueued=NO;return;
         }
         QBFollowState relationship=QBFeedFollowState(QBAuthor(post));
@@ -3023,11 +3026,14 @@ static __weak QBController *QBActiveSearchPlayback;
         if(shopDetected)QBFlow(visit,lane,@"signal",@"Shop proof observed");
         QBFlow(visit,lane,@"evaluated",shopDetected?@"Shop proof observed":@"Native evidence missing");
         QBTraceAction(@"For You · Shop",shopDetected?@"Native Shop product card verified.":(target?@"No native Shop product binding for the current post.":@"No verified post or creator."),target);
-        if(!uid.length||[QBDramaAttemptedAccounts containsObject:uid]||
-           QBHasFeedShopAttempt(QBFeedShopAttempts,actor,uid)||QBManualFeedBlockKnown(actor,uid)||
-           !QBMayAutoBlockDrama(actor,QBCurrentDramaAccount(),uid,postID,postID,shopDetected)){
-            QBFlow(visit,lane,@"skipped",!uid.length?@"Target no longer matches":
-                (shopDetected?@"Target already attempted":@"Native evidence missing"));
+        BOOL attempted=uid.length&&([QBDramaAttemptedAccounts containsObject:uid]||
+            QBHasFeedShopAttempt(QBFeedShopAttempts,actor,uid)||QBManualFeedBlockKnown(actor,uid));
+        NSString *activeAccount=QBCurrentDramaAccount();
+        if(attempted||!QBMayAutoBlockDrama(actor,activeAccount,uid,postID,postID,shopDetected)){
+            NSString *reason=attempted?@"Target already attempted":
+                (!uid.length||!postID.length||[uid isEqual:activeAccount]?@"Target no longer matches":
+                (![actor isEqual:activeAccount]?@"Auto-block disabled":@"Native evidence missing"));
+            QBFlow(visit,lane,@"skipped",reason);
             return;
         }
         QBFollowState follow=QBFeedFollowState(QBAuthor(post));
@@ -3426,8 +3432,6 @@ static QBOverlayPosition *QBMakeOverlay(QBController *c, UIView *root, BOOL feed
     QBSetCenterGlyph(b,glyph,NO);
     b.contentHorizontalAlignment=UIControlContentHorizontalAlignmentCenter;
     b.contentVerticalAlignment=UIControlContentVerticalAlignmentCenter;
-    b.adjustsImageWhenHighlighted=NO;
-    b.adjustsImageWhenDisabled=NO;
     b.accessibilityLabel=feedback?@"BlockTok: Not interested":@"BlockTok: Block account";
     b.accessibilityHint=feedback?@"Mark this post not interested. Hold for five seconds to open settings. Dragging does not cancel the hold.":@"Block this account. Touch and hold, then drag to move.";
     SEL reset=feedback?@selector(resetFeedbackPosition:):@selector(resetPosition:);

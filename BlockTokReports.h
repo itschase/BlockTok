@@ -404,6 +404,7 @@ static NSDictionary *QBManualPendingBatch;
 static BOOL QBManualReportSending;
 static CFTimeInterval QBManualRetryAfterAt;
 static NSOrderedSet<NSArray *> *QBManualFlagTimeline;
+static NSMutableOrderedSet<NSArray *> *QBManualAcknowledged;
 
 static NSDictionary *QBMakePublicationBatch(NSDictionary *report, NSArray *sources, NSString *submission, NSUInteger sequence) {
     if(!report)return nil;
@@ -474,6 +475,10 @@ static NSUInteger QBRawReportOperation(NSArray *row) {
 }
 
 static void QBRetireManualFlags(NSDictionary *batch) {
+    if(!QBManualAcknowledged)QBManualAcknowledged=[NSMutableOrderedSet orderedSet];
+    [QBManualAcknowledged addObjectsFromArray:batch[@"sources"]];
+    if(QBManualAcknowledged.count>900)
+        [QBManualAcknowledged removeObjectsInRange:NSMakeRange(0,QBManualAcknowledged.count-900)];
     for(NSArray *row in batch[@"sources"]){
         if(![row[1] isEqual:@"Marked miss"])continue;
         [QBFlagEvidence removeObjectForKey:@(QBRawReportOperation(row))];
@@ -581,6 +586,13 @@ static NSDictionary *QBReportInputs(BOOL manual) {
     if(manual){
         recent=[recent arrayByAddingObjectsFromArray:QBManualFlagTimeline.array?:@[]];
         marks=[marks arrayByAddingObjectsFromArray:QBFlagRows.array?:@[]];
+        if(QBManualAcknowledged.count){
+            NSPredicate *unpublished=[NSPredicate predicateWithBlock:^BOOL(NSArray *row,__unused NSDictionary *bindings){
+                return ![QBManualAcknowledged containsObject:row];
+            }];
+            recent=[recent filteredArrayUsingPredicate:unpublished];
+            marks=[marks filteredArrayUsingPredicate:unpublished];
+        }
     }else{
         // Sending a diagnostic batch must not create the next batch by itself.
         double epoch=QBLiveTraceEpoch,allowedFrom=QBAutoReportShareFrom;
@@ -640,6 +652,7 @@ static void QBResetDiagnosticBuffers(void) {
     [QBFlagEvidence removeAllObjects];
     [QBImportantReportRows removeAllObjects];
     QBManualFlagTimeline=nil;
+    [QBManualAcknowledged removeAllObjects];
     QBManualPendingBatch=nil;
     QBReportSkipped=0;
     QBReportCoalesced=0;

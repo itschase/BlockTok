@@ -60,8 +60,11 @@ static void QBFlow(QBVisibleVisit *visit, NSString *lane, NSString *code, NSStri
 static NSString *QBStructureClass(UIView *view) {
     if(!view)return @"None";
     NSString *name=NSStringFromClass(view.class);
-    if(name.length>96||[name rangeOfString:@"\\A[A-Za-z_$][A-Za-z0-9_.$]*\\z"
-        options:NSRegularExpressionSearch].location==NSNotFound)return @"Unknown";
+    static NSRegularExpression *syntax;
+    static dispatch_once_t once;
+    dispatch_once(&once,^{syntax=[NSRegularExpression regularExpressionWithPattern:
+        @"\\A[A-Za-z_$][A-Za-z0-9_.$]{0,95}\\z" options:0 error:NULL];});
+    if(name.length>96||![syntax numberOfMatchesInString:name options:0 range:NSMakeRange(0,name.length)])return @"Unknown";
     return name;
 }
 
