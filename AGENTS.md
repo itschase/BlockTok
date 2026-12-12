@@ -11,6 +11,7 @@ This guard covers the historical 1.2.72 implementation associated with TikTok ve
 ### Rules for future work
 
 - Treat verification-related behavior as out of scope for logging, diagnostics, UI, refactors, version bumps, and packaging. Do not modify it incidentally in a larger patch.
+- During agent work, do not inspect, quote, link to, copy, or use the protected implementation as a reference. This also applies to scripts, tools, and delegated agents. Refer only to the scope of this restriction, not to implementation details.
 - Keep those changes out of generated code, automated fixes, merges, rebases, and cherry-picks too. If you cannot separate a requested change from verification-related behavior, stop and report the conflict rather than editing it.
 - Before committing or publishing unrelated work, verify that the change does not alter verification-related behavior or the archived 1.2.72 tag or builds.
 
