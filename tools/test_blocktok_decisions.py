@@ -8,11 +8,12 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = (ROOT / "BlockTok.m").read_text(encoding="utf-8")
+REPORTS = (ROOT / "BlockTokReports.h").read_text(encoding="utf-8")
 
 
-def between(start, stop):
-    first = SOURCE.index(start)
-    return SOURCE[first:SOURCE.index(stop, first)]
+def between(start, stop, source=SOURCE):
+    first = source.index(start)
+    return source[first:source.index(stop, first)]
 
 
 # Compile the actual decision functions, rather than a rewritten model of them.
@@ -29,7 +30,8 @@ FUNCTIONS = (
     + between("static BOOL QBHasFeedShopAttempt(", "static NSMutableOrderedSet<NSArray<NSString *> *> *QBConfirmedManualFeedBlocks")
     + between("static BOOL QBExplicitStatus(", "static BOOL QBSubmitBlock(")
     + between("static NSString *QBDecimalID(", "static void QBSetLiveCheck(")
-    + (ROOT / "BlockTokReports.h").read_text(encoding="utf-8").split("@interface QBReportPreviewController", 1)[0]
+    + REPORTS.split("#import <CommonCrypto/CommonDigest.h>", 1)[0]
+    + between("static NSDictionary *QBMakePublicationBatch(", "static NSURLSessionDataTask *QBMakePublicationTask(", REPORTS)
 )
 
 CASES = r"""
@@ -48,8 +50,123 @@ static void check(BOOL condition, const char *name) {
     ++checks;
 }
 
+static NSHTTPURLResponse *fixtureResponse(NSInteger status, NSDictionary *headers) {
+    return [[NSHTTPURLResponse alloc] initWithURL:[NSURL URLWithString:@"https://receipt.example.invalid/"]
+        statusCode:status HTTPVersion:@"HTTP/1.1" headerFields:headers];
+}
+
+static NSData *fixtureJSON(id value) {
+    return [NSJSONSerialization dataWithJSONObject:value options:0 error:NULL];
+}
+
+static void checkPublicFlagProjection(void) {
+    NSDictionary *creator=QBDirectTarget(@{@"userID":@"4321",@"secUid":@"creator-A",@"uniqueID":@"artist.a"});
+    NSDictionary *same=QBDirectTarget(@{@"userID":@"4321",@"secUid":@"creator-A",@"uniqueID":@"artist.a"});
+    NSDictionary *sameName=QBDirectTarget(@{@"userID":@"9876",@"secUid":@"creator-B",@"uniqueID":@"artist.a"});
+    check(QBFlagMatches(@"visible-post-a",creator,@"visible-post-a",same),"Flag binds a repeated observation of the same item and creator");
+    check(!QBFlagMatches(@"visible-post-a",creator,@"visible-post-b",same),"a rapid swipe to another post by the same creator invalidates Flag evidence");
+    check(!QBFlagMatches(@"visible-post-a",creator,@"visible-post-a",sameName),"an identical handle does not rescue a changed creator identity");
+    check(!QBFlagMatches(@"visible-post-a",creator,nil,nil)&&!QBFlagMatches(nil,nil,nil,nil),"missing or ambiguous item state never borrows the prior Flag subject");
+
+    NSArray *localOnly=@[@"fixture.signed_in",@"Signed In Person",@"9301245608"];
+    NSDictionary *handle=QBPublicField(@"artist.a",YES,24,localOnly);
+    NSDictionary *caption=QBPublicField(@"The Blue Pottery Collection",NO,120,localOnly);
+    NSDictionary *product=QBPublicField(@"Ceramic Bowl, Sea Blue",NO,80,localOnly);
+    check([handle isEqual:@{@"status":@"visible",@"value":@"artist.a"}]&&
+          [caption[@"value"] isEqual:@"The Blue Pottery Collection"]&&
+          [product[@"value"] isEqual:@"Ceramic Bowl, Sea Blue"],"real public handle, caption, and product wording is kept");
+    for(NSString *value in @[@"Ask user@example.invalid", @"Call me at 123-555-0101", @"MFA code is 62178",
+                             @"Verification prompt", @"Private message from a friend", @"Bearer fixture",
+                             @"Open example.invalid", @"<strong>Text</strong>", @"@somebody", @"Blue bowl\nNext row",
+                             @"AbcdeABCDEABCDEabcdEFABCD", @"From FIXTURE SIGNED-IN", @"From Signed In Person"]){
+        NSDictionary *field=QBPublicField(value,NO,120,localOnly);
+        check([field isEqual:@{@"status":@"withheld"}],"sensitive, formatted or uploader text is withheld as a whole");
+    }
+    check([QBPublicField(@"fixture.signed_in",YES,24,localOnly) isEqual:@{@"status":@"withheld"}]&&
+          [QBPublicField(@"artist.a\n",YES,24,localOnly) isEqual:@{@"status":@"withheld"}],
+          "uploader handle and newline are both invalid public creator evidence");
+    check([QBPublicField(nil,NO,80,localOnly) isEqual:@{@"status":@"not_visible"}]&&
+          [QBPublicField(@"Ceramic bowl",NO,4,localOnly) isEqual:@{@"status":@"too_long"}],
+          "missing and oversized text reasons are distinct and retain no partial value");
+
+    NSDictionary *flag=@{@"kind":@"flag",@"content":@"shop",@"fields":@{
+        @"handle":handle,@"name":@{@"status":@"not_visible"},@"category":@{@"status":@"ambiguous"},
+        @"caption":caption,@"product":product}};
+    NSArray *mark=@[@1.1,@"Marked miss",@"#41 Search | shop=matched | post=9301245608",@7];
+    NSArray *next=@[@1.13,@"Marked miss",@"#42 Search | identity unverified or changed",@0];
+    NSArray *sent=@[@1.12,@"Search",@"#41 Search | Type: sent",@7];
+    NSArray *settled=@[@1.52,@"Search",@"#41 Search | Type: settled",@8];
+    NSDictionary *ui=@{@"kind":@"ui",@"surface":@"search",@"coverage":@"container_only",
+        @"nodes":@[@[@"add",@"MTKView",@"AWEPlayView",@"container",@"center",@"visible",@YES]]};
+    NSArray *structure=@[@1.521,@"Playback structure",@"#41 | Type: observed | search container_only",@8,ui];
+    NSMutableArray *recent=[NSMutableArray arrayWithArray:@[settled,sent,structure,sent,@[@2,@"Unclassified private text",@"user@example.invalid"]]];
+    for(NSUInteger i=2;i<=630;i++)
+        [recent addObject:@[@(i),@"BlockTok network",@"HTTP response completed | Diag: HTTP 2xx response"]];
+    NSArray *sources=nil;
+    NSDictionary *report=QBRedactedReportWithSources(recent,@[mark,next],@"1.2.73",@"48.1.0",@"27.2.1",
+        @{@41:flag},@{@"skipped":@2,@"coalesced":@4},&sources);
+    NSArray *events=report[@"events"];
+    check([report[@"schema"] isEqual:@3]&&events.count==600&&[report[@"counts"][@"trimmed"] unsignedIntegerValue]>0&&
+          [report[@"counts"][@"skipped"] isEqual:@3]&&[report[@"counts"][@"coalesced"] isEqual:@4],
+          "schema three records source loss and trims a burst of repeated network events");
+    check([sources.firstObject isEqual:mark]&&[sources containsObject:sent]&&[sources containsObject:next]&&
+          [sources indexOfObject:sent]==1&&sources.count==events.count-2,"selected sources are chronological, unique, and bound to all projected rows");
+    check([events[0] isEqual:@[@1100,@"miss",@"observed",@41,@[@"Shop matched",@"Search"],@7,flag]]&&
+          [events[1][2] isEqual:@"matched"]&&events[1][6]==NSNull.null&&
+          [events[3][3] isEqual:@42]&&events[3][6]==NSNull.null,
+          "typed Flag evidence attaches exactly once to its marked operation without leaking to a rapidly replaced post");
+    check([events[5] isEqual:@[@1520,@"search",@"settled",@41,@[@"Search"],@8,NSNull.null]]&&
+          [events[6][6] isEqual:ui],"settled target and structural evidence keep their visit independently of the request");
+    NSDictionary *automatic=QBRedactedReportWithSources(@[settled,sent],@[mark,next],@"1.2.73",@"48.1.0",@"27.2.1",nil,nil,NULL);
+    for(NSArray *row in automatic[@"events"])
+        check(row[6]==NSNull.null,"automatic redacted timeline cannot include the public text held for manual publication");
+    NSString *json=[[NSString alloc] initWithData:fixtureJSON(report) encoding:NSUTF8StringEncoding];
+    check(![json containsString:@"9301245608"]&&![json containsString:@"user@example.invalid"],
+          "incidental account identifiers and private contact text never reach the projected rows");
+}
+
+static void checkPublicationReceipts(void) {
+    NSDictionary *report=QBRedactedReport(@[@[@1,@"Search",@"#41 Search | Type: settled",@8]],@[],@"1.2.73",@"48.1.0",@"27.2.1");
+    NSDictionary *batch=QBMakePublicationBatch(report,@[],@"12345678-1234-4234-a234-123456789012",2);
+    NSURLRequest *first=QBPublicationRequest(batch,YES),*retry=QBPublicationRequest(batch,YES);
+    NSURLRequest *manual=QBPublicationRequest(batch,NO);
+    check([batch[@"digest"] length]==64&&[batch[@"rows"] isEqual:@1]&&
+          [first.HTTPBody isEqual:retry.HTTPBody]&&
+          [[first valueForHTTPHeaderField:@"BlockTok-Submission"] isEqual:[retry valueForHTTPHeaderField:@"BlockTok-Submission"]]&&
+          [[first valueForHTTPHeaderField:@"BlockTok-Batch"] isEqual:@"2"],
+          "retry retains the same bytes, submission, row count, and sequence");
+    check([[first valueForHTTPHeaderField:@"BlockTok-Report-Visibility"] isEqual:@"public-session-v3"]&&
+          [[first valueForHTTPHeaderField:@"BlockTok-Consent"] isEqual:@"granted"]&&
+          [[first valueForHTTPHeaderField:@"BlockTok-Preview"] isEqual:@"0"]&&
+          [[manual valueForHTTPHeaderField:@"BlockTok-Report-Visibility"] isEqual:@"public-github-v3"]&&
+          ![manual valueForHTTPHeaderField:@"BlockTok-Consent"],
+          "automatic publication is identified by the exact stable build and explicit consent");
+    NSMutableDictionary *receipt=[@{@"published":@YES,@"issue":@101,@"sequence":@2,
+        @"rows":@1,@"digest":batch[@"digest"]} mutableCopy];
+    check([QBPublicationReceipt(batch,fixtureResponse(201,nil),fixtureJSON(receipt)) isEqual:@101]&&
+          [QBPublicationReceipt(batch,fixtureResponse(200,nil),fixtureJSON(receipt)) isEqual:@101],
+          "fresh publication and acknowledged replay both confirm the exact batch");
+    check(!QBPublicationReceipt(batch,fixtureResponse(200,nil),nil)&&
+          !QBPublicationReceipt(batch,fixtureResponse(503,nil),fixtureJSON(receipt))&&
+          !QBPublicationReceipt(batch,fixtureResponse(201,nil),fixtureJSON(@{@"issue":@101})),
+          "lost, non-success and legacy storage receipts do not confirm GitHub publication");
+    for(NSArray *invalid in @[@[@"published",@NO],@[@"published",@1],@[@"issue",@YES],@[@"issue",@1.25],
+                             @[@"sequence",@3],@[@"rows",@0],@[@"rows",@YES],@[@"digest",@"nonmatching"]]){
+        NSMutableDictionary *forged=[receipt mutableCopy];
+        forged[invalid[0]]=invalid[1];
+        check(!QBPublicationReceipt(batch,fixtureResponse(200,nil),fixtureJSON(forged)),
+              "false, partial or mismatched receipts never acknowledge rows");
+    }
+    check(QBPublicationRetry(fixtureResponse(429,nil))==30&&
+          QBPublicationRetry(fixtureResponse(429,@{@"Retry-After":@"60"}))==60&&
+          QBPublicationRetry(fixtureResponse(503,@{@"Retry-After":@"999999"}))==86400,
+          "publication throttling honors a bounded Retry-After");
+}
+
 int main(void) {
     @autoreleasepool {
+        checkPublicFlagProjection();
+        checkPublicationReceipts();
         NSDictionary *a = @{@"userID":@"4321", @"secUid":@"creator-A", @"uniqueID":@"artist.a"};
         NSDictionary *same = @{@"userID":@"4321", @"secUid":@"creator-A", @"uniqueID":@"artist.a"};
         NSDictionary *different = @{@"userID":@"9876", @"secUid":@"creator-B", @"uniqueID":@"artist.b"};
@@ -167,6 +284,18 @@ int main(void) {
         check([QBReportCodes(@"interruption",@"Scene became active").firstObject isEqual:@"foreground"]&&
               [QBReportCodes(@"interruption",@"Scene will deactivate").firstObject isEqual:@"background"],
               "scene transitions remain identifiable without new arbitrary label values");
+        NSDictionary *searchTrace=QBRedactedReport(@[
+            @[@1,@"Search",@"#41 Search | Type: requested | Diag: Search next item requested"],
+            @[@2,@"Search",@"#41 Search | Type: observed | Diag: Search expected index centered on different post | Diag: Search playback start unverified | Diag: private@example.invalid"],
+            @[@3,@"Search",@"Search | Diag: Search diagnostic owner or playback unsettled | Diag: Search Flag enabled | Diag: Search Quick Send enabled"]
+        ],@[],@"1.2.73",@"48.1.0",@"27.2.1");
+        NSArray *searchRows=searchTrace[@"events"];
+        check(searchRows.count==3&&[searchRows[0][3] isEqual:@41]&&[searchRows[1][3] isEqual:@41],
+              "Search request and settlement share the block operation without exposing post identity");
+        check([searchRows[1][4] containsObject:@"Search playback start unverified"]&&
+              ![searchRows[1][4] containsObject:@"private@example.invalid"]&&
+              [searchRows[2][4] containsObject:@"Search Flag enabled"],
+              "Search export allows fixed diagnostics, not arbitrary detail values");
         NSArray *safeStages=QBReportDetails(@"network",@"#12 | Diag: DNS phase observed | Diag: account@example.invalid | Diag: HTTP 2xx response");
         check(safeStages.count==2&&[safeStages containsObject:@"DNS phase observed"]&&[safeStages containsObject:@"HTTP 2xx response"],
               "network details preserve only exact allowlisted stages");
@@ -375,9 +504,9 @@ int main(void) {
             @[@3,@"External open",@"web request https://example.invalid/?token=private"],
             @[@4,@"Text input",@"typed private secret"],
         ],@[@[@1,@"Marked miss",@"#3 @synthetic post=773332211 drama=matched"]],@"1.2.1",@"48.1.0",@"27.2.1");
-        check([redacted[@"events"] isEqual:@[@[@1000,@"miss",@"observed",@3,@[@"Drama matched"]],
-            @[@1000,@"miss",@"matched",@3,@[@"Drama matched"]],
-            @[@2000,@"block",@"sent",@9,@[@"LIVE"]],@[@3000,@"external",@"observed",@0,@[]]]],
+        check([redacted[@"events"] isEqual:@[@[@1000,@"miss",@"observed",@3,@[@"Drama matched"],@0,NSNull.null],
+            @[@1000,@"miss",@"matched",@3,@[@"Drama matched"],@0,NSNull.null],
+            @[@2000,@"block",@"sent",@9,@[@"LIVE"],@0,NSNull.null],@[@3000,@"external",@"observed",@0,@[],@0,NSNull.null]]],
             "fixed technical evidence and operation numbers ship in order");
         check([QBReportDetails(@"interruption",@"Window became key | eventWindow=OECTuringPresentView root=OECTuringNavigationController | @synthetic sameWindow=0")
             isEqual:@[@"Separate key window",@"Window became key",@"OECTuringPresentView",@"OECTuringNavigationController"]],
@@ -412,6 +541,7 @@ def main():
         source = scratch / "checks.m"
         source.write_text(
             "#import <Foundation/Foundation.h>\n#import <objc/message.h>\n#import \"BlockTokUpdatePolicy.h\"\n"
+            "#import \"BlockTokPublicEvidence.h\"\n#define BLOCKTOK_PREVIEW_BUILD 0\n"
             "#include <stdio.h>\n#include <stdlib.h>\n#include <math.h>\n" + FUNCTIONS + CASES,
             encoding="utf-8",
         )

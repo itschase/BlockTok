@@ -5,9 +5,19 @@ This is the permanent release history. Dates are UTC. Version numbers marked **d
 [Download the current release](https://github.com/itschase/BlockTok/releases/latest) · [Installation and compatibility](README.md#install-with-sideloadly) · [Detection and diagnostics](README.md#how-detection-works)
 
 <!-- consolidated-release-notes -->
-## BlockTok 1.2.0–1.2.72
+## BlockTok 1.2.0–1.2.73
 
-BlockTok went from independent Shop and Short Drama detectors to a build with per-account protection, clearer playback and feedback outcomes, opt-in diagnostic sessions, verified update notices, and adjustable controls. **1.2.72** is the retained stable download. Earlier Git tags remain available as source history; they are not download links for the old binaries.
+BlockTok went from independent Shop and Short Drama detectors to a build with per-account protection, clearer playback and feedback outcomes, opt-in diagnostic sessions, verified update notices, and adjustable controls. The release page identifies the current stable download. Earlier Git tags preserve the source history.
+
+### 1.2.73 · Release candidate
+
+- **Flag and Send.** The diagnostic preview can show a verified public handle and other usable public details for an explicitly flagged post. The final issue can include only the fields shown in that preview. Text withheld by privacy checks, content missing from the visible item, and ambiguous identity have separate outcomes.
+- **Quick Send.** During an eligible, opted-in automatic session, tap the paper plane to append a redacted batch to that session's issue without opening the preview. Use Settings → Send diagnostics to review and explicitly publish flagged public-post details.
+- **Reports and receipts.** Published reports can link local visit and operation numbers to detector decisions, block replies, pager requests, and observed transitions. Bounded UI summaries distinguish incomplete observations from confirmed absence. Flag and outcome rows take priority at the export limit. The upload checkmark requires a matching GitHub publication receipt.
+- **Playback and interruptions.** Search records the requested index and early and late settlement evidence, along with separate Flag and Quick Send availability. LIVE feedback keeps observed navigation separate from a verified action result. TikTok's ordinary verification and external navigation remain available.
+- **Button appearance.** Glyph opacity is shared by the floating controls. Upload animation responds to scene visibility and Reduce Motion.
+
+Physical iPhone acceptance and production reporting checks are required for stable release. Search playback and auction eligibility remain open pending their specific device evidence. [Device checks](docs/testing.md) · [Diagnostics #69](https://github.com/itschase/BlockTok/issues/69)
 
 ### 1.2.72 · 2026-12-12 — Adjustable, borderless controls
 
@@ -71,6 +81,8 @@ BlockTok went from independent Shop and Short Drama detectors to a build with pe
 - Holding the gray × opens BlockTok Settings for confirmation controls and copyable diagnostics. Historical release notes recorded iPhone testing with TikTok Plus 48.1.0; tests are specific to the app build and device. [1.2.0 source](https://github.com/itschase/BlockTok/tree/v1.2.0)
 
 ### Install or update
+
+Use **BlockTok updates → Check for updates** from the For You settings menu, or tap the green notification when a newer release is offered. The notification opens the release page; it does not install the tweak.
 
 Download **BlockTok.dylib** and **SHA256.txt** from this release. Verify the checksum, replace the old dylib, and sign and sideload using the same bundle ID and signing account. The package is built for physical ARM64 iPhones and does not include a TikTok IPA. For troubleshooting, see the [README](https://github.com/itschase/BlockTok#readme).
 <!-- /consolidated-release-notes -->

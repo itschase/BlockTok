@@ -58,9 +58,19 @@ On Windows, run `Get-FileHash .\BlockTok.dylib -Algorithm SHA256` from the downl
 
 </details>
 
-## Updates and compatibility
+## Update notifications
 
-From For You, hold **×**, then choose **BlockTok updates → Check for updates**. Foreground notices are on by default and can be turned off. Stable and numbered preview builds check separate channels. Notices open the versioned GitHub release page; they do not download, export, install, or replace the signed tweak on iOS. Download and sideload updates from your PC.
+When you open or return to TikTok, BlockTok can check for a newer release once the **For You** feed is ready. If it finds an update for your release channel, it shows a **green notice for 15 seconds**. Tap it to open that version's GitHub release page. Foreground notices are on by default; you can turn them off without disabling manual checks.
+
+| If you want to… | What to do |
+| --- | --- |
+| **Check manually** | On For You, press and hold the gray **×**. Open **BlockTok updates** and tap **Check for updates**. This works with foreground notices turned off. |
+| **Find the stable download** | Open [Latest stable release](https://github.com/itschase/BlockTok/releases/latest). Stable builds don't advertise numbered previews. |
+| **Install the update** | On your computer, download **BlockTok.dylib** and **SHA256.txt** and verify the checksum. In Sideloadly, replace the old dylib entry, keep the same bundle ID and signing account, and sideload again. Include only one BlockTok dylib. |
+
+The notice does not download or install anything on your iPhone. If you missed it, use **Check for updates** or visit GitHub on your computer.
+
+## Compatibility and troubleshooting
 
 Older TikTok builds may still show manual controls without supporting automation. Region, account eligibility, TikTok experiments, and other injected tweaks can change what is visible or supported. A build passing CI doesn’t prove it works on your particular phone.
 
@@ -115,7 +125,7 @@ The gray **×** uses the recommendation-feedback path, not the account-block pat
 
 1. On For You, hold **×** for about five seconds and check that **Deep diagnostics** is on. Local diagnostics are on by default unless you turned them off.
 2. Turn on **Show Flag button** under **Diagnostics and errors**. On a missed Shop or Short Drama post, tap the **orange flag** while the post is still visible, before opening the product link or swiping. The flag records the pre-block state, then follows your normal manual confirmation setting.
-3. Choose **Send diagnostics**, review the redacted preview, and send. If you describe the issue on [GitHub](https://github.com/itschase/BlockTok/issues), include the report ID, the screen, and what you expected. For a LIVE interruption, return to For You and send from the **same app session** so the lead-up is still in the timeline.
+3. Choose **Send diagnostics** in Settings, review the public preview, and send. The preview lists any verified public creator handle, display name, category, caption, or product label captured for the Flag. Fields that could not be verified or passed through the privacy filter are shown as unavailable or withheld. For a LIVE interruption, return to For You and send from the **same app session** so the lead-up is still in the timeline. Include the screen and what you expected if you add context to the issue.
 
 | Symptom | Useful evidence |
 | --- | --- |
@@ -126,20 +136,22 @@ The gray **×** uses the recommendation-feedback path, not the account-block pat
 
 ### Automatic session uploads
 
-Automatic uploads are **opt-in** and create **one public GitHub issue per app session**. Choose **Not now** to keep logs local, or change **Automatic uploads** in BlockTok Settings. Accepting automatic uploads turns on Deep Diagnostics, but does not show either floating diagnostic button. Returning from the background continues the same issue; a separate manual send is not an append to the automatic issue.
+Automatic uploads are **opt-in** and create one public GitHub issue for the active diagnostic session. Choose **Not now** to keep logs local, or change **Automatic uploads** in BlockTok Settings. Accepting automatic uploads turns on Deep Diagnostics. Use the separate controls if you also want Flag or Quick Send on screen.
+
+During an eligible automatic session, **Quick Send** requests an append to the session issue without opening a dialog. It waits for any pending batch and the applicable retry time. Automatic batches share the redacted timeline. Use **Settings → Send diagnostics** to preview and publish the public fields captured by an explicit Flag.
 
 In **1.2.71**, the first automatic upload is attempted after about **15 seconds** while active. Routine batches run about every **two minutes**. A recorded interruption or app backgrounding can request an earlier checkpoint, with incident attempts spaced by at least **30 seconds**. These are timing targets, not delivery guarantees: iOS may suspend the app and the server can ask it to retry later. A force-quit isn’t guaranteed to flush the buffer.
 
 <details>
 <summary>How batches, acknowledgments, and redaction work</summary>
 
-The client turns eligible local events into a bounded, versioned report before sending them. Each row records relative time, event category, outcome, an operation number when available, and structured details. Linked rows can show **request → app background → foreground → cover cleared**, or show that the connection ended before the result could be verified. A nearby click or block is timing evidence, not proof it caused a redirect.
+The client turns eligible local events into a bounded, versioned report before sending them. Schema 3 records relative time, category, outcome, local visit and operation numbers, and structured details. Rows can link a detector decision, request, native reply, pager request, and later playback observation. The structural summary reports changes to visible classes and controls within a capture budget. The counts show where rows were skipped, trimmed, or coalesced.
 
-The first request opens an issue. Later requests append to it, and the server splits formatted reports across the issue and comments as needed. An existing-issue response isn’t proof that the opening batch was posted. The client clears only the rows covered by a confirmed receipt. Events recorded during a send are not included in that receipt, and unconfirmed batches remain eligible for retry while retained locally. Collection is bounded; it isn’t a complete recording or a durable archive.
+The first acknowledged batch opens an issue. Later batches append to it. The receiver splits long reports across the issue body and comments in order. The green check appears after GitHub publication is confirmed for the matching batch. Retries reuse the same batch, and events recorded during a send stay available for the next one.
 
-Public logs may include versions, rendering and focus state, decision labels, technical call frames, route **categories**, and timing or outcomes for BlockTok’s own network requests. They don’t include raw TikTok traffic, complete URLs, account or device identifiers, passwords, or verification payloads. Use **Stop automatic uploads** to stop sharing future logs; it does not delete posts already made public.
+The redacted timeline contains versions, UI structure, focus and playback observations, decision labels, route categories, and technical timing. Public post fields appear only in a reviewed manual Flag report. The client filters unsupported or sensitive text before display and the receiver checks each field again. **Stop automatic uploads** prevents future automatic batches. Previously published issues remain on GitHub.
 
-**Copy diagnostics** is local and can include public handles and numeric creator or post IDs from marked misses. Review it before sharing. You can disable Deep diagnostics or clear the in-app timeline after testing.
+**Copy diagnostics** is a separate local troubleshooting action. To confirm publication, use Send or Quick Send and verify the resulting issue or session comment.
 
 </details>
 

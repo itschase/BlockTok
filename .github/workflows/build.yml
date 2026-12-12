@@ -35,15 +35,11 @@ jobs:
           VERSION="$(tr -d '\r\n' < VERSION)"
           [[ "$PREVIEW_BUILD" =~ ^(0|[1-9][0-9]{0,7})$ ]] || { echo "Invalid preview number"; exit 1; }
           SDK=$(xcrun --sdk iphoneos --show-sdk-path)
-          xcrun --sdk iphoneos clang -DBLOCKTOK_VERSION=\"$VERSION\" -DBLOCKTOK_PREVIEW_BUILD="$PREVIEW_BUILD" -arch arm64 -isysroot "$SDK" -miphoneos-version-min=15.0 -fobjc-arc -fblocks -Wall -Wextra -dynamiclib BlockTok.m -framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore -install_name @rpath/BlockTok.dylib -o dist/BlockTok.dylib
+          xcrun --sdk iphoneos clang -DBLOCKTOK_VERSION=\"$VERSION\" -DBLOCKTOK_PREVIEW_BUILD="$PREVIEW_BUILD" -arch arm64 -isysroot "$SDK" -miphoneos-version-min=15.0 -fobjc-arc -fblocks -Wall -Wextra -dynamiclib BlockTok.m -framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore -framework AVFoundation -install_name @rpath/BlockTok.dylib -o dist/BlockTok.dylib
           xcrun lipo dist/BlockTok.dylib -verify_arch arm64
           (cd dist && shasum -a 256 BlockTok.dylib > SHA256.txt)
       - name: Verify account targeting and response checks offline
         run: python3 -B tools/test_blocktok_decisions.py
-      - name: Verify unsolicited handoff policy
-        run: |
-          clang -Wall -Wextra -Werror tests/handoff-policy.c -o /tmp/blocktok-handoff
-          /tmp/blocktok-handoff
       - name: Check drag position and safe-area geometry
         run: |
           xcrun --sdk macosx clang -Wall -Wextra -Werror tests/placement.c -framework CoreGraphics -o /tmp/blocktok-placement
@@ -56,6 +52,10 @@ jobs:
         run: |
           clang -Wall -Wextra -Werror tests/upload-indicator.c -o /tmp/blocktok-upload-indicator
           /tmp/blocktok-upload-indicator
+      - name: Verify preview observation and presentation boundaries
+        run: |
+          clang -Wall -Wextra -Werror tests/preview-observations.c -o /tmp/blocktok-preview-observations
+          /tmp/blocktok-preview-observations
       - name: Check packaging and preflight regressions
         run: |
           python3 -B tools/test_blocktok_preflight.py
