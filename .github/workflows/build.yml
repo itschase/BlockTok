@@ -44,6 +44,10 @@ jobs:
         run: |
           xcrun --sdk macosx clang -Wall -Wextra -Werror tests/placement.c -framework CoreGraphics -o /tmp/blocktok-placement
           /tmp/blocktok-placement
+      - name: Verify update metadata and diagnostic receipt policy
+        run: |
+          xcrun --sdk macosx clang -fobjc-arc tests/update-policy.m -framework Foundation -o /tmp/blocktok-update-policy
+          /tmp/blocktok-update-policy
       - name: Check packaging and preflight regressions
         run: |
           python3 -B tools/test_blocktok_preflight.py

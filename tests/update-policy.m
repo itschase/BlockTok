@@ -1,0 +1,33 @@
+#import "../BlockTokUpdatePolicy.h"
+#import "../BlockTokSessionPolicy.h"
+#include <assert.h>
+static NSDictionary *item(NSString *tag, BOOL prerelease, NSString *host, BOOL verified){
+    NSString *base=[NSString stringWithFormat:@"https://%@/itschase/BlockTok/releases",host];
+    NSString *hash=[@"" stringByPaddingToLength:64 withString:@"1" startingAtIndex:0];
+    return @{@"tag_name":tag,@"draft":@NO,@"prerelease":@(prerelease),
+        @"html_url":[base stringByAppendingFormat:@"/tag/%@",tag],@"assets":@[
+            @{@"name":@"BlockTok.dylib",@"size":@500,@"state":@"uploaded",
+              @"digest":verified?[@"sha256:" stringByAppendingString:hash]:@"",
+              @"browser_download_url":[base stringByAppendingFormat:@"/download/%@/BlockTok.dylib",tag]},
+            @{@"name":@"SHA256.txt",@"size":@81,@"state":@"uploaded",
+              @"browser_download_url":[base stringByAppendingFormat:@"/download/%@/SHA256.txt",tag]}]};
+}
+int main(void){ @autoreleasepool {
+    assert(QBSessionUploadIntervalSeconds==300);
+    assert(!QBSessionBatchDue(300,301,false)); assert(QBSessionBatchDue(301,301,false));
+    assert(!QBSessionBatchDue(301,301,true)); assert(!QBSessionBatchDue(301,0,false));
+    assert(QBSessionReceiptAcknowledges(true,201,true)); assert(QBSessionReceiptAcknowledges(false,200,true));
+    assert(!QBSessionReceiptAcknowledges(true,200,true)); assert(!QBSessionReceiptAcknowledges(false,503,true));
+    assert(!QBSessionReceiptAcknowledges(false,200,false));
+    NSArray *feed=@[item(@"v1.2.4",NO,@"github.com",YES),item(@"v1.2.8-preview.1",YES,@"example.org",YES),
+                   item(@"v1.2.6-preview.1",YES,@"github.com",NO),item(@"v1.2.5-preview.1",YES,@"github.com",YES),
+                   item(@"v1.2.5-preview.4",YES,@"github.com",YES)];
+    NSDictionary *preview=QBPreviewCandidateFromGitHub(feed,@"1.2.4",99);
+    assert([preview[@"version"] isEqual:@"1.2.5-preview.4"]);assert([preview[@"sha256"] length]==64);
+    assert(QBPreviewCandidateFromGitHub(feed,@"1.2.5",4).count==0);
+    assert(QBPreviewCandidateFromGitHub(feed,@"1.2.5",0)==nil);
+    assert(QBPreviewCandidateFromGitHub(@{},@"1.2.5",1)==nil);
+    assert(QBUpdateCandidate(item(@"v1.2.4",NO,@"github.com",YES),@"1.2.3").count>0);
+    assert(QBUpdateCandidate(item(@"v1.2.4",NO,@"github.com",YES),@"1.2.4").count==0);
+    assert(QBUpdateNoticeEligible(YES,@"1.2.5",@"1.2.4"));assert(!QBUpdateNoticeEligible(YES,@"1.2.5",@"1.2.5"));
+} return 0; }

@@ -2,6 +2,7 @@
 #import <CommonCrypto/CommonDigest.h>
 
 static NSString *const QBUpdateEndpoint=@"https://api.github.com/repos/itschase/BlockTok/releases/latest";
+static NSString *const QBGitHubPreviewEndpoint=@"https://api.github.com/repos/itschase/BlockTok/releases?per_page=10";
 static NSString *const QBPreviewEndpoint=@"https://apps.itschase.workers.dev/api/blocktok/v1/update/preview";
 static NSString *const QBUpdateReleaseRoot=@"https://github.com/itschase/BlockTok/releases";
 static NSString *const QBUpdateBinary=@"BlockTok.dylib";
@@ -61,7 +62,7 @@ static NSDictionary *QBUpdateCandidateForBuild(id json, NSString *installed, NSU
     if(![page isEqual:json[@"html_url"]])return nil;
     NSComparisonResult order=NSOrderedSame;
     for(NSUInteger i=0;i<3&&order==NSOrderedSame;i++)order=[candidate[i] compare:current[i]];
-    if(order==NSOrderedAscending||(!preview&&order==NSOrderedSame)||(preview&&build<=installedBuild))return @{};
+    if(order==NSOrderedAscending||(!preview&&order==NSOrderedSame)||(preview&&order==NSOrderedSame&&build<=installedBuild))return @{};
 
     if(![json[@"assets"] isKindOfClass:NSArray.class])return nil;
     NSMutableDictionary *result=[@{@"version":version,@"page":page} mutableCopy];
@@ -81,6 +82,38 @@ static NSDictionary *QBUpdateCandidateForBuild(id json, NSString *installed, NSU
     return result[QBUpdateBinary]&&result[QBUpdateChecksum]?[result copy]:nil;
 }
 
+static inline NSDictionary *QBPreviewCandidateFromGitHub(id json, NSString *installed, NSUInteger installedBuild) {
+    if(![json isKindOfClass:NSArray.class]||[json count]>10||!installedBuild)return nil;
+    NSDictionary *best=@{};
+    NSString *bestVersion=nil;
+    for(id item in json){
+        if(![item isKindOfClass:NSDictionary.class])continue;
+        NSString *tag=[item[@"tag_name"] isKindOfClass:NSString.class]?item[@"tag_name"]:nil;
+        if(![tag hasPrefix:@"v"]||tag.length>44)continue;
+        NSArray *pieces=[[tag substringFromIndex:1] componentsSeparatedByString:@"-preview."];
+        if(pieces.count!=2||!QBUpdateVersion(pieces[0]))continue;
+        NSString *build=pieces[1];
+        if(!build.length||build.length>8||[build rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet.invertedSet].location!=NSNotFound)continue;
+        NSInteger number=build.integerValue;
+        if(number<1||![[NSString stringWithFormat:@"%ld",(long)number] isEqual:build])continue;
+        NSArray *assets=[item[@"assets"] isKindOfClass:NSArray.class]?item[@"assets"]:nil;
+        NSString *hash=nil;
+        for(id asset in assets){
+            if(![asset isKindOfClass:NSDictionary.class]||![QBUpdateBinary isEqual:asset[@"name"]])continue;
+            NSString *digest=[asset[@"digest"] isKindOfClass:NSString.class]?asset[@"digest"]:nil;
+            if([digest hasPrefix:@"sha256:"])hash=[digest substringFromIndex:7];
+        }
+        if(!hash)continue;
+        NSMutableDictionary *entry=[item mutableCopy];
+        entry[@"preview_build"]=@(number);entry[@"sha256"]=hash;
+        NSDictionary *candidate=QBUpdateCandidateForBuild(@{@"preview":entry},installed,installedBuild);
+        if(!candidate.count)continue;
+        NSString *version=[NSString stringWithFormat:@"%@-preview.%@",pieces[0],build];
+        if(!bestVersion||[version compare:bestVersion options:NSNumericSearch]==NSOrderedDescending){best=candidate;bestVersion=version;}
+    }
+    return best;
+}
+
 static inline NSDictionary *QBUpdateCandidate(id json, NSString *installed) {
     return QBUpdateCandidateForBuild(json,installed,0);
 }
@@ -89,7 +122,7 @@ static inline BOOL QBUpdateNoticeEligible(BOOL optedIn, NSString *candidate, NSS
     return optedIn&&candidate.length>0&&![candidate isEqualToString:lastShown];
 }
 
-static BOOL QBUpdateChecksumMatches(NSData *binary, NSData *manifest) {
+static __attribute__((unused)) BOOL QBUpdateChecksumMatches(NSData *binary, NSData *manifest) {
     if(!binary.length||binary.length>QBUpdateBinaryLimit||!manifest.length||manifest.length>QBUpdateChecksumLimit)return NO;
     NSString *line=[[NSString alloc] initWithData:manifest encoding:NSASCIIStringEncoding];
     NSRegularExpression *format=[NSRegularExpression regularExpressionWithPattern:
