@@ -426,11 +426,16 @@ static NSDictionary *QBReportSnapshot(void) {
 static NSTimer *QBSessionReportTimer;
 static NSString *QBSessionReportToken;
 static NSSet<NSArray *> *QBSessionReportedRows;
-static BOOL QBSessionReportBusy,QBSessionReportOpened,QBSessionReportPending;
+static BOOL QBSessionReportBusy,QBSessionReportOpened,QBSessionReportPending,QBSessionReportPendingHandoff;
 static CFTimeInterval QBSessionReportRetryAt;
-static void QBFlushSessionReport(void) {
-    if(!QBDeepDiagnostics()||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
-    if(QBSessionReportBusy){QBSessionReportPending=YES;return;}
+static void QBFlushSessionReport(BOOL handoff) {
+    UIApplication *app=UIApplication.sharedApplication;
+    if(!QBDeepDiagnostics()||(!handoff&&app.applicationState!=UIApplicationStateActive))return;
+    if(QBSessionReportBusy){
+        QBSessionReportPending=YES;
+        QBSessionReportPendingHandoff|=handoff;
+        return;
+    }
     if(CACurrentMediaTime()<QBSessionReportRetryAt)return;
     if(!QBSessionReportToken){
         QBSessionReportToken=NSUUID.UUID.UUIDString;
@@ -455,8 +460,22 @@ static void QBFlushSessionReport(void) {
     config.timeoutIntervalForRequest=15;config.timeoutIntervalForResource=45;
     QBUpdateRequest *delegate=[QBUpdateRequest new];
     delegate.limit=1024;delegate.data=[NSMutableData data];
-    QBSessionReportBusy=YES;QBSessionReportPending=NO;
+    __block NSURLSessionDataTask *task=nil;
+    __block UIBackgroundTaskIdentifier backgroundTask=UIBackgroundTaskInvalid;
+    backgroundTask=[app beginBackgroundTaskWithName:@"BlockTok diagnostic upload" expirationHandler:^{
+        [task cancel];
+        if(backgroundTask!=UIBackgroundTaskInvalid){
+            [app endBackgroundTask:backgroundTask];
+            backgroundTask=UIBackgroundTaskInvalid;
+        }
+    }];
+    QBSessionReportBusy=YES;QBSessionReportPending=NO;QBSessionReportPendingHandoff=NO;
     delegate.reply=^(NSHTTPURLResponse *response,NSData *data){
+        task=nil;
+        if(backgroundTask!=UIBackgroundTaskInvalid){
+            [app endBackgroundTask:backgroundTask];
+            backgroundTask=UIBackgroundTaskInvalid;
+        }
         id result=data.length?[NSJSONSerialization JSONObjectWithData:data options:0 error:NULL]:nil;
         BOOL hasIssue=[result isKindOfClass:NSDictionary.class]&&[result[@"issue"] isKindOfClass:NSNumber.class]&&[result[@"issue"] integerValue]>0;
         if(hasIssue)QBSessionReportOpened=YES;
@@ -466,19 +485,20 @@ static void QBFlushSessionReport(void) {
             QBSessionReportRetryAt=CACurrentMediaTime()+60;
         }
         QBSessionReportBusy=NO;
-        if(QBSessionReportPending)QBFlushSessionReport();
+        if(QBSessionReportPending)QBFlushSessionReport(QBSessionReportPendingHandoff);
     };
     NSURLSession *session=[NSURLSession sessionWithConfiguration:config delegate:delegate delegateQueue:NSOperationQueue.mainQueue];
-    [[session dataTaskWithRequest:request] resume];
+    task=[session dataTaskWithRequest:request];
+    [task resume];
 }
 
 static void QBUpdateSessionReporting(void) {
     [QBSessionReportTimer invalidate];QBSessionReportTimer=nil;
     if(!QBDeepDiagnostics()||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
     QBSessionReportTimer=[NSTimer scheduledTimerWithTimeInterval:30 repeats:YES block:^(__unused NSTimer *timer){
-        QBFlushSessionReport();
+        QBFlushSessionReport(NO);
     }];
-    QBFlushSessionReport();
+    QBFlushSessionReport(NO);
 }
 
 static void QBPreviewReport(UIWindow *window,UIViewController *presenter,UIView *root) {

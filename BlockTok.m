@@ -4176,7 +4176,7 @@ static void QBObserveExternalOpenRequests(void) {
             QBTraceLiveInterruptionLink([kind isEqual:@"web"]?@"web request;":
                 ([kind isEqual:@"other scheme"]?@"other scheme request;":@"external request;"),
                 observedOperation,QBDiagPlayback(nil));
-            dispatch_async(dispatch_get_main_queue(),^{ QBFlushSessionReport(); });
+            dispatch_async(dispatch_get_main_queue(),^{ QBFlushSessionReport(YES); });
         }
         if(!observedOperation){
             ((void(*)(id,SEL,id,id,id))original)(app,selector,url,options,completion);
