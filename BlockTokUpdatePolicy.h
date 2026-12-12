@@ -122,7 +122,7 @@ static inline BOOL QBUpdateNoticeEligible(BOOL optedIn, NSString *candidate, NSS
     return optedIn&&candidate.length>0&&![candidate isEqualToString:lastShown];
 }
 
-static BOOL QBUpdateChecksumMatches(NSData *binary, NSData *manifest) {
+static __attribute__((unused)) BOOL QBUpdateChecksumMatches(NSData *binary, NSData *manifest) {
     if(!binary.length||binary.length>QBUpdateBinaryLimit||!manifest.length||manifest.length>QBUpdateChecksumLimit)return NO;
     NSString *line=[[NSString alloc] initWithData:manifest encoding:NSASCIIStringEncoding];
     NSRegularExpression *format=[NSRegularExpression regularExpressionWithPattern:

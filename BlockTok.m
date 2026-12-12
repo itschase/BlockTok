@@ -3072,7 +3072,8 @@ static void QBMaybeShowUpdateNotice(void) {
     notice.titleLabel.adjustsFontSizeToFitWidth=YES;
     notice.backgroundColor=[UIColor colorWithWhite:0.13 alpha:0.95];
     notice.layer.cornerRadius=10;
-    notice.accessibilityHint=@"Opens BlockTok updates";
+    notice.accessibilityHint=@"Opens the official GitHub release page";
+    NSString *releasePage=QBAvailableUpdate[@"page"];
     notice.translatesAutoresizingMaskIntoConstraints=NO;
     __weak UIWindow *weakWindow=window;
     __weak UIView *weakRoot=root;
@@ -3084,7 +3085,7 @@ static void QBMaybeShowUpdateNotice(void) {
         UIViewController *currentPresenter=QBPresenter(currentWindow);
         if(QBUpdateCanPresent(currentWindow,currentPresenter,currentRoot)&&
            [currentRoot isDescendantOfView:currentPresenter.viewIfLoaded])
-            QBShowUpdates(currentWindow,currentPresenter,currentRoot);
+            QBOpenUpdatePage(releasePage);
     }] forControlEvents:UIControlEventTouchUpInside];
     [root addSubview:notice];
     UILayoutGuide *safe=root.safeAreaLayoutGuide;

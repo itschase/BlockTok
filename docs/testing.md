@@ -94,9 +94,9 @@ On return from an interruption, note whether the gray cover was actually on scre
 
 ### GitHub update checks
 
-Open **BlockTok updates** from BlockTok Settings. With foreground checks off, use **Check for updates**. When GitHub's stable release is older than the build on the phone, expect “No newer stable BlockTok release.” Enable foreground checks and transition to the Home Screen and back. Repeated foreground transitions within a day should not launch another automatic check.
+Open **BlockTok updates** from BlockTok Settings. With foreground checks off, use **Check for updates**. When GitHub's stable release is older than the build on the phone, expect “No newer stable BlockTok release.” Enable foreground checks and transition to the Home Screen and back. Repeated foreground transitions within the check interval should not launch another automatic check.
 
-When an official stable release is newer, expect an availability message before choosing **Download BlockTok**. Verify the exported dylib and checksum with preflight on the computer. A verified export is the acceptance point for the in-app update flow. Signing and upgrading are separate device checks. The offline fixtures use synthetic release metadata and bytes, so they can verify newer versions and checksum failures without publishing a test release.
+When an official release is newer, the update notice and menu should open the exact GitHub release. Neither route downloads or exports files on the phone. Verify the release ZIP contents or dylib/checksum on your PC as applicable. The offline tests check metadata, preview fallback, release URLs and upload receipt policy.
 
 ### Sending a redacted report
 

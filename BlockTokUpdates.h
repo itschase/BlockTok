@@ -116,7 +116,6 @@ static NSString *QBUpdateETag;
 static NSString *QBUpdateMessage;
 static BOOL QBUpdateBusy;
 static NSTimeInterval QBLastUpdateCheck;
-static NSArray<NSURL *> *QBVerifiedUpdateFiles;
 
 static void QBUpdateCheck(BOOL manual, void (^done)(void)) {
     NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
@@ -144,7 +143,7 @@ static void QBUpdateCheck(BOOL manual, void (^done)(void)) {
             QBAvailableUpdate=candidate;
             [defaults removeObjectForKey:QBUpdateRetry];
             [defaults removeObjectForKey:QBUpdateFailures];
-            QBUpdateMessage=candidate.count?[NSString stringWithFormat:@"BlockTok %@ is available",candidate[@"version"]]:
+            QBUpdateMessage=candidate.count?[NSString stringWithFormat:@"BlockTok %@ is available. Open its release page, then download and sign on your PC.",candidate[@"version"]]:
                 (BLOCKTOK_PREVIEW_BUILD>0?@"No newer BlockTok preview.":@"No newer stable BlockTok release.");
         }else{
             NSInteger failures=MAX(0,MIN(6,[defaults integerForKey:QBUpdateFailures]));
@@ -186,51 +185,11 @@ static void QBUpdateCheck(BOOL manual, void (^done)(void)) {
     });
 }
 
-static NSArray<NSURL *> *QBStoreVerifiedUpdate(NSData *binary, NSData *manifest, NSString *version) {
-    NSURL *cache=[NSFileManager.defaultManager URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask].firstObject;
-    NSString *folder=[NSString stringWithFormat:@"BlockTokUpdates/%@/%@",version,NSUUID.UUID.UUIDString];
-    NSURL *directory=[cache URLByAppendingPathComponent:folder isDirectory:YES];
-    NSFileManager *files=NSFileManager.defaultManager;
-    if(!directory||![files createDirectoryAtURL:directory withIntermediateDirectories:YES attributes:nil error:NULL])return nil;
-    NSURL *dylib=[directory URLByAppendingPathComponent:QBUpdateBinary];
-    NSURL *checksum=[directory URLByAppendingPathComponent:QBUpdateChecksum];
-    if([binary writeToURL:dylib options:NSDataWritingAtomic error:NULL]&&
-       [manifest writeToURL:checksum options:NSDataWritingAtomic error:NULL])return @[dylib,checksum];
-    [files removeItemAtURL:directory error:NULL];
-    return nil;
-}
-
-static void QBUpdateDownload(void (^done)(void)) {
-    if(QBUpdateBusy||!QBAvailableUpdate.count||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
-    NSDictionary *release=QBAvailableUpdate;
-    NSDictionary *checksum=release[QBUpdateChecksum], *dylib=release[QBUpdateBinary];
-    QBUpdateBusy=YES;
-    QBUpdateMessage=@"Retrieving update…";
-    UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,QBUpdateMessage);
-    void (^finish)(NSArray<NSURL *> *)=^(NSArray<NSURL *> *files){
-        QBUpdateBusy=NO;
-        if(files)QBVerifiedUpdateFiles=files;
-        QBUpdateMessage=files?[NSString stringWithFormat:@"BlockTok %@ verified and ready to export.",release[@"version"]]:
-            @"Could not verify or save the update.";
-        if(done)done();
-    };
-    NSUInteger checksumSize=[checksum[@"size"] unsignedIntegerValue];
-    NSUInteger binarySize=[dylib[@"size"] unsignedIntegerValue];
-    QBUpdateGet(checksum[@"url"],nil,checksumSize,^(NSHTTPURLResponse *response, NSData *manifest){
-        if(response.statusCode!=200||manifest.length!=checksumSize){finish(nil);return;}
-        NSString *pinnedHash=release[@"sha256"];
-        if(pinnedHash){
-            NSString *line=[[NSString alloc] initWithData:manifest encoding:NSASCIIStringEncoding];
-            if(![line.lowercaseString hasPrefix:pinnedHash]){finish(nil);return;}
-        }
-        QBUpdateGet(dylib[@"url"],nil,binarySize,^(NSHTTPURLResponse *asset, NSData *binary){
-            if(asset.statusCode!=200||binary.length!=binarySize||!QBUpdateChecksumMatches(binary,manifest)){
-                finish(nil);
-                return;
-            }
-            finish(QBStoreVerifiedUpdate(binary,manifest,release[@"version"]));
-        });
-    });
+static void QBOpenUpdatePage(NSString *expectedPage) {
+    NSURL *url=[NSURL URLWithString:expectedPage.length?expectedPage:QBUpdateReleaseRoot];
+    if(![url.scheme isEqual:@"https"]||![url.host isEqual:@"github.com"]||url.user||url.password||url.port||url.fragment||
+       !([url.path isEqual:@"/itschase/BlockTok/releases"]||[url.path hasPrefix:@"/itschase/BlockTok/releases/tag/"]))return;
+    [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
 }
 
 static void QBInstallUpdateObserver(void) {
@@ -266,29 +225,11 @@ static void QBShowUpdates(UIWindow *window, UIViewController *presenter, UIView 
                 if(!automatic)QBUpdateCheck(NO,nil);
                 refresh();
             }]];
-        [menu addAction:[UIAlertAction actionWithTitle:@"Open GitHub Releases" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
-            NSURL *releases=[NSURL URLWithString:QBUpdateReleaseRoot];
-            [UIApplication.sharedApplication openURL:releases options:@{} completionHandler:nil];
+        NSString *page=QBAvailableUpdate[@"page"];
+        NSString *label=page.length?[NSString stringWithFormat:@"View BlockTok %@ release",QBAvailableUpdate[@"version"]]:@"Open GitHub Releases";
+        [menu addAction:[UIAlertAction actionWithTitle:label style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
+            QBOpenUpdatePage(page);
         }]];
-        if(QBAvailableUpdate.count&&!QBUpdateBusy){
-            NSString *title=[NSString stringWithFormat:@"Download BlockTok %@",QBAvailableUpdate[@"version"]];
-            [menu addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault
-                handler:^(__unused UIAlertAction *action){QBUpdateDownload(refresh);}]];
-        }
-        if(QBVerifiedUpdateFiles.count){
-            NSArray *files=QBVerifiedUpdateFiles;
-            [menu addAction:[UIAlertAction actionWithTitle:@"Export verified files" style:UIAlertActionStyleDefault
-                handler:^(__unused UIAlertAction *action){
-                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,400*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-                        if(!QBUpdateCanPresent(window,presenter,root))return;
-                        UIActivityViewController *share=[[UIActivityViewController alloc] initWithActivityItems:files applicationActivities:nil];
-                        share.popoverPresentationController.sourceView=root;
-                        share.popoverPresentationController.sourceRect=CGRectMake(CGRectGetMidX(root.bounds),CGRectGetMidY(root.bounds),1,1);
-                        objc_setAssociatedObject(share,&QBOwnedPresentationKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-                        [presenter presentViewController:share animated:YES completion:nil];
-                    });
-                }]];
-        }
         [menu addAction:[UIAlertAction actionWithTitle:@"Official signing instructions" style:UIAlertActionStyleDefault
             handler:^(__unused UIAlertAction *action){
                 NSURL *guide=[NSURL URLWithString:@"https://github.com/itschase/BlockTok#install-with-sideloadly"];
