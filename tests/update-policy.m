@@ -58,6 +58,15 @@ int main(void){ @autoreleasepool {
     assert(QBUpdateCandidate(item(@"v1.2.4",NO,@"github.com",YES),@"1.2.3").count>0);
     assert(QBUpdateCandidate(item(@"v1.2.4",NO,@"github.com",YES),@"1.2.4").count==0);
     assert([QBUpdateCandidate(item(@"v1.2.71",NO,@"github.com",YES),@"1.2.7")[@"version"] isEqual:@"1.2.71"]);
+    NSDictionary *stable1273=item(@"v1.2.73",NO,@"github.com",YES);
+    assert([QBUpdateCandidate(stable1273,@"1.2.72")[@"version"] isEqual:@"1.2.73"]);
+    assert(QBUpdateCandidate(stable1273,@"1.2.73").count==0);
+    assert(QBUpdateCandidate(item(@"v1.2.73-preview.2",YES,@"github.com",YES),@"1.2.72").count==0);
+    NSDictionary *stablePolicy=@{@"schema":@1,@"version":@"1.2.73",@"preview":@0,@"collectLogs":@YES,@"update":NSNull.null};
+    assert(QBPolicyAllowsCollection(stablePolicy,@"1.2.73",0));
+    assert(!QBPolicyAllowsCollection(stablePolicy,@"1.2.73",2));
+    assert(!QBPolicyAllowsCollection(stablePolicy,@"1.2.72",0));
+    assert(!QBAutomaticDiagnosticsAllowed(YES,NO,300,299));
     NSDictionary *policy=@{@"schema":@1,@"version":@"1.2.51",@"preview":@2,@"collectLogs":@YES,@"update":NSNull.null};
     assert(QBPolicyAllowsCollection(policy,@"1.2.51",2));
     assert(!QBPolicyAllowsCollection(policy,@"1.2.51",1));

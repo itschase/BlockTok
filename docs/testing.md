@@ -38,7 +38,7 @@ The macOS build runs the same identity and reply checks used by the tweak agains
 - On For You, try the gray x once on a normal post whose manual TikTok menu offers Not interested. It should submit native feedback and continue to the next video without opening Share, a hold menu, or a BlockTok confirmation. A native feedback toast is fine. The blocked accounts list must not change.
 - Repeat with ASJTok installed. On an unsupported post or during a failed native request, there should be no menu, no fabricated success, no automatic retry, and no advance by BlockTok.
 - Drag each button separately, verify the other does not move, then reopen TikTok. Reset each separately with VoiceOver. Use the same Apple Account and bundle ID as an existing sideloaded installation, replacing the previous injection.
-- Tap a video in search results to enter full-screen playback. Only the red button should appear there. Check the username once and confirm against a test account. Swipe through at least three videos and wait for each to settle. The red button should return for each unambiguous centered result and should never offer the previous creator. Try swiping away while the confirmation is open to verify the old target is not submitted. A verified Short Drama category or card may also trigger the configured auto-block in full-screen search playback, never from search text or a grid tile. Verify the target in Blocked accounts. Nothing should appear over the search grid, search box, or non-video results.
+- Tap a video in search results to enter full-screen playback. With Flag and Quick Send disabled, only the red button should appear there. Check the username once and confirm against a test account. Swipe through at least three videos and wait for each to settle. The red button should return for each unambiguous centered result and should never offer the previous creator. Try swiping away while the confirmation is open to verify the old target is not submitted. A verified Short Drama category or card may also trigger the configured auto-block in full-screen search playback, never from search text or a grid tile. Verify the target in Blocked accounts. Nothing should appear over the search grid, search box, or non-video results.
 - Hold the gray x for about five seconds. Settings should open even if you drag during the hold; if moved, its position should be remembered. Releasing before five seconds during a drag should only save the new position, never open Settings or send feedback. A quick tap should still send normal feedback. The red button never opens Settings. VoiceOver exposes a separate BlockTok Settings action.
 - Confirm blocking is initially on. Turn it off in BlockTok Settings, relaunch, and confirm the preference is still off. Test only with an account you control. Turning it on again should restore the username confirmation. The gray x must still never prompt for a confirmation.
 - Switch posts, open another panel, or leave the feed during the feedback action. The shortcut must never apply to the next post. Lack of a crash is not proof of a successful native action.
@@ -61,7 +61,7 @@ The macOS build runs the same identity and reply checks used by the tweak agains
 
 - Open a controlled account's LIVE. Use the red button and confirm the host's exact handle. Change rooms before confirming and verify that nothing is sent. Guests, viewers, and the signed-in account must not be targets.
 - **LIVE Shop auto-block** is a separate setting, on by default for each verified TikTok account. Verify that it remains on after reopening TikTok, a new account starts on, and an explicit off choice persists after restarting or switching accounts. An uncertain request is not retried against the same host in that session. With it on, only an opened host with native Shop LIVE room data, room goods and a native shop/showcase, or a Shopping Ranking entry matching that same room owner can qualify. A retail category, a badge, a label alone, other leaderboard entries, or an old room's rank must not trigger a block.
-- After four confirmed automatic blocks in a row, verify the next room has an extended detection window. Check beyond eight distinct qualifying hosts without a chain cutoff, then stay in a regular LIVE and confirm Shop checks wind down without a block. Swipe to verify a fresh window. Repeat after an uncertain request and verify a different eligible host can still be blocked. Verify outcomes against Blocked accounts. After confirmed success, verify the room advances once if it is still showing and a next LIVE exists. Swipe during the request to verify it does not skip the new room. Try three distinct Shop hosts in succession, including LIVE Auctions. The confirmation of one block starts a bounded check for the next room even without a scroll callback. Verify a late Shop signal is picked up, and that waiting in the old room never sends a second block for the same host. Neither LIVE blocking mode should mark a stream Not interested, change the global LIVE preference, or fabricate a skip.
+- After four confirmed automatic blocks in a row, verify the next room has an extended detection window. Check beyond eight distinct qualifying hosts without a chain cutoff, then stay in a regular LIVE and confirm Shop checks wind down without a block. Swipe to verify a fresh window. Repeat after an uncertain request and verify a different eligible host can still be blocked. Verify outcomes against Blocked accounts. After confirmed success, verify the room advances once if it is still showing and a next LIVE exists. Swipe during the request to verify it does not skip the new room. Try three distinct verified Shop hosts in succession, and run the auction comparison under 1.2.73 stable acceptance separately. The confirmation of one block starts a bounded check for the next room even without a scroll callback. Verify a late Shop signal is picked up, and that waiting in the old room never sends a second block for the same host. Neither LIVE blocking mode should mark a stream Not interested, change the global LIVE preference, or fabricate a skip.
 
 - Switch to the Home Screen and back while viewing a LIVE. Confirm returning rechecks the visible host. In a failed-response test, verify the current host is not retried automatically in that session and that the next eligible host can still be blocked.
 
@@ -69,13 +69,73 @@ The macOS build runs the same identity and reply checks used by the tweak agains
 
 ## Report
 
-The session copy includes successful and skipped manual blocks, For You feedback, Shop and Drama detection, search paging, and LIVE outcomes. Try each once, then compare the different feature labels in a single copy.
+The diagnostic report can include successful and skipped manual blocks, For You feedback, Shop and Drama detection, Search paging, and LIVE outcomes. Try each once, then compare the feature labels in a real issue. Use **Send diagnostics** from Settings to preview the report. Any public-post evidence in that preview must come from an explicit Flag. Automatic session reports carry redacted operations and UI observations.
 
-After a missed Shop LIVE, leave the stream without opening another, then hold the gray × on For You and select **Copy diagnostics**. The copy includes public host handles, per-launch room labels, device model, versions, pager outcomes, LIVE Shop setting, and chain count. A local copy may also contain numeric creator and post IDs from marked misses. The redacted Send diagnostics export omits these and the public handles. Neither includes unique device identifiers, verification links, or raw network payloads.
+For a missed Shop LIVE, leave the stream without opening another, then hold the gray × on For You and choose **Send diagnostics**. The issue should preserve per-launch room labels and decision and pager outcomes. Keep any local diagnostics copy private. It is not evidence that an upload or GitHub publication succeeded.
 
 Open an issue with: build commit, TikTok version, iOS version, iPhone model, content type, exact symptom, whether the intended account appeared in the blocked list, and reproducible steps. Redact usernames and personal content in screenshots.
 
 No device test is recorded as passing until someone actually completes it.
+
+## 1.2.73 stable acceptance
+
+Use the exact ARM64 build with preview number `0`. Record the build commit,
+dylib SHA-256, iOS and TikTok versions, and the issue link for each real upload.
+Run the candidate and 1.2.72 on the same iPhone and TikTok build when available.
+
+### Public Flag and automatic session
+
+1. Open a controlled public post with a recognizable creator and harmless public text. In a different signed-in test account, enable Flag and Quick Send, center the test post, then tap Flag once. Open Settings → **Send diagnostics**. Confirm the preview shows the right public creator, content type, and safe details when visibly available. Check a second post with missing or ambiguous metadata. Before sending, check that neither test account's private data appears.
+2. Tap **Send** from the preview. Confirm normal browsing can continue while the upload runs. Wait for the confirmed-receipt checkmark, open the actual GitHub issue, and match the flagged fields, missing-field reasons, local visit and operation, related detector decision and any block and pager evidence. Verify that markup and mention-like text display inertly and that account, session, device and verification data stay out. Use harmless synthetic strings for any sensitive-value check. A clipboard copy or a response by itself does not complete this test.
+3. With automatic reporting eligible for exactly this build, opt in and confirm the first batch opens a public session issue. Capture another event, tap the paper plane, and check that the new redacted rows append to the same issue in order without opening a dialog. Explicit Flag public details are reserved for Settings → Send diagnostics. Turn uploads off and verify that further browsing produces no automatic append.
+4. Exercise one throttled or interrupted upload. Verify the logs stay available until the publication receipt matches the submitted batch, and check the issue for duplicate parts after retry. Repeat with quick and slow receipts. Background the app during a send, return without touching the screen, and check for the spinner when the upload is still pending. Repeat with Reduce Motion, then relaunch and check the saved glyph opacity on reused controls.
+
+### Opened Search, LIVE and interruptions
+
+- Reproduce [#64](https://github.com/itschase/BlockTok/issues/64) with Flag in opened Search playback. Compare regular Block and an ordinary swipe. After one tap, leave the screen untouched and verify the number of BlockTok pager requests and that the immediate next index settles and plays. Repeat with user or native motion intervening before the reply. Check Flag and Quick Send independently as the item settles. Use a verified native Drama example to evaluate automatic detection. A manual Flag block cannot establish automatic Shop support.
+- For [#68](https://github.com/itschase/BlockTok/issues/68), compare a known auction, an ordinary Shop LIVE and a non-Shop LIVE. Capture feed teaser and opened room separately. Check first eligible observation, room identity, follow protection and rapid swipes without tapping a product or bid card. Only a verified first-party signal for the current opened room can qualify for automatic blocking. A renderer class, creator category, caption, or earlier room cannot establish auction eligibility.
+- Compare the gray × and a native menu choice on For You. For [#50](https://github.com/itschase/BlockTok/issues/50), try each normally offered native LIVE choice on separate controlled rooms. Record a choice only when it can be verified and associate any receipt with that same visit. Record a swipe as a separate navigation control.
+- In the [#38](https://github.com/itschase/BlockTok/issues/38) LIVE flow, exercise a normal intentional link and observe any interruption that happens naturally. Compare presentation request, shown window or cover, foreground return, and observable playback. Unknown origin stays unknown. Complete any TikTok verification normally.
+
+### Timing evidence
+
+The recent 1.2.72 diagnostic sessions report TikTok 48.1.0 and iOS 27.2.1.
+The table uses distinct events from [#70](https://github.com/itschase/BlockTok/issues/70),
+[#71](https://github.com/itschase/BlockTok/issues/71), [#72](https://github.com/itschase/BlockTok/issues/72)
+and [#73](https://github.com/itschase/BlockTok/issues/73). Matched pairs share
+one nonzero operation number within the same issue. p95 uses the nearest rank.
+
+| 1.2.72 interval | Matched pairs | Median | p95 |
+| --- | ---: | ---: | ---: |
+| For You request to explicit confirmed block reply | 103 | 265 ms | 434 ms |
+| LIVE request to explicit confirmed block reply | 37 | 256 ms | 361 ms |
+| LIVE pager request to first observed different stable host | 38 | 697.5 ms | 822 ms |
+
+The For You rows do not reliably distinguish Shop from Drama. The LIVE
+transition sample includes the observation cadence and does not time the
+start of playback. These batches contain no matched opened Search operations
+and no complete same-visit renderer → signal → eligible → send series for any
+surface. There are no paired physical-device 1.2.73 samples yet. Report
+those intervals as unavailable until the same-device comparison is run.
+
+For that comparison, report sample count, median and p95 separately for
+For You Shop, For You Drama, opened Search, and LIVE. Match the same local
+visit and operation. Start the detector clock when a relevant renderer is
+first visible, then capture signal observed, eligibility and block request.
+Start the pager clock at the actual request and end it at the first stable
+next item. Record independently whether playback was observable.
+
+### Preview 2 Search trace
+
+The observational Preview 2 branch kept paging and playback unchanged and
+recorded early and late Search samples about 0.45 s and 1.60 s after a request.
+It distinguished the original post, a different post at the expected index,
+a different post at another index, and an unsettled or unobservable surface.
+Flag and Quick Send settings and the reason for their visibility were separate
+from Block. Its automatic reporting stayed disabled. Preview device evidence
+requires a manual Send, with no intervening swipe, repeated on a normal next
+video, a stalled video and a return from another app. Centered content alone
+does not establish playback. See [the Preview 2 tracker comment](https://github.com/itschase/BlockTok/issues/64#issuecomment-7654060741).
 
 
 ## 1.2.1 preview: Deep diagnostics
@@ -117,53 +177,18 @@ On supported TikTok 48.1.0, confirm all three switches are on for a newly verifi
 ### Consecutive For You Shop posts
 
 With For You Shop on, test more than eight distinct, qualifying unfollowed creators across consecutive posts. A native Shop match arriving during the cooldown should be rechecked when the request can send. Swipe away during that wait and confirm only a freshly verified visible post can be blocked. Confirm no duplicate requests and no additional automatic request after an unconfirmed outcome.
-# Issue #41: unsolicited handoffs and verification windows
+## Historical interruption notes for 1.2.5 and 1.2.6
 
 The 1.2.5 session in issue #41 records repeated `x-safari-https` opens with
 `ASJTok` in the stack and no synchronous touch/control dispatch, followed by
 `OECTuringPresentView` windows rooted in `OECTuringNavigationController`.
 The old observers forwarded these operations unchanged.
 
-The guard rejects unsolicited forced-Safari opens, and unsolicited HTTP(S)
-opens attributed to ASJTok, at both UIApplication URL entry points and the
-UIScene URL entry point. Rejected URL calls return failure rather than claiming
-a successful open. The verification guard prevents the identified controller
-presentation and window visibility/key operations. Real synchronous touch
-dispatch permits intentional navigation. These guards run with deep diagnostics
-disabled and without requiring a visible playback controller.
-
-Block requests continue unchanged. Suppressing challenge UI does not solve a
-server-side challenge or guarantee that TikTok accepts a subsequent request.
-No verification response is fabricated and no success is inferred from hiding UI.
-
-Device regression checks on TikTok 48.1.0:
-
-- Reproduce issue #41 and confirm queued ASJTok Safari launches stay in TikTok.
-- Confirm OECTuring does not become visible or key during unsolicited presentation.
-- Repeat with diagnostics disabled and during playback transitions.
-- Confirm ordinary TikTok menus, intentional links, and BlockTok update links work.
-- Confirm block requests continue and their native replies are still checked.
-
-The portable policy fixture covers the decision boundary; CI also compiles the
-full dylib against the physical iPhone SDK. An on-device session is required to
-verify the installed TikTok/tweak combination.
-
-
-Issue #43 follow-up: the report contains 14 block sends, 12 confirmed replies,
-one transport failure and one request still in flight at capture. It records
-one accepted HTTPS handoff after the initial suppression entries. Those entries
-were previously redacted to generic observed events, so the report could not
-count later blocked challenges reliably.
-
-Suppression now uses the existing state code with the intercepted UI class,
-selector or URL route. In presentation/external scopes, state means the guard
-prevented that operation; it is distinct from shown or an accepted external open.
-The HTTPS fallback is recognized by the exact image UUID and two call sites from
-issues #41/#43, without matching offsets in unrelated builds.
-
-Automatic reporting now attempts its first batch after 15 seconds. Routine
-batches remain five minutes apart; interception/background events can send a
-checkpoint at most every 30 seconds. The timer runs in common run-loop modes,
-so scrolling does not defer it. Automatic uploads record network request/result
-phases, retain unacknowledged rows, retry failures and honor Retry-After. Existing
-upload consent and diagnostic preferences still apply. Block sends are unchanged.
+The 1.2.6 change introduced a presentation and open guard. That behavior is
+historical. Version 1.2.73 lets TikTok present verification normally and keeps
+observation separate from action. [#43](https://github.com/itschase/BlockTok/issues/43)
+recorded 14 block sends, 12 confirmed replies, one transport failure and
+one in-flight request, plus one accepted HTTPS handoff. Those logs establish
+timing without establishing the cause of the handoff. See
+[#41](https://github.com/itschase/BlockTok/issues/41) and
+[#38](https://github.com/itschase/BlockTok/issues/38) for earlier reports.
