@@ -9,6 +9,7 @@
 #import <mach-o/dyld.h>
 #import <mach-o/loader.h>
 #import "BlockTokPlacement.h"
+#import "BlockTokLiveVerificationPolicy.h"
 
 #ifndef BLOCKTOK_VERSION
 #define BLOCKTOK_VERSION "development"
@@ -997,9 +998,11 @@ static void QBSetLiveShoppingConfigured(NSString *account, BOOL enabled) {
 static BOOL QBFeedShoppingConfigured(NSString *account) {
     return QBSeparateShopSaved(NSUserDefaults.standardUserDefaults,account,NO);
 }
+static BOOL QBLiveVerificationPaused;
+static NSString *const QBLiveVerificationPauseStatus=@"LIVE Shop auto-block paused for this session: TikTok Shop requested verification.";
 static BOOL QBLiveShoppingConsentMatches(void) {
     NSString *account=QBCurrentDramaAccount();
-    return UIApplication.sharedApplication.applicationState==UIApplicationStateActive&&QBLiveShoppingConfigured(account);
+    return !QBLiveVerificationPaused&&UIApplication.sharedApplication.applicationState==UIApplicationStateActive&&QBLiveShoppingConfigured(account);
 }
 static NSMutableSet<NSString *> *QBDramaPausedActors;
 static NSMutableSet<NSString *> *QBDramaAttemptedAccounts;
@@ -1855,12 +1858,13 @@ static __weak QBController *QBActiveSearchPlayback;
     if(supportsDrama&&QBCurrentDramaAccount().length){
         NSString *account=[QBCurrentDramaAccount() copy];
         BOOL enabled=QBLiveShoppingConfigured(account);
-        NSString *item=enabled?@"LIVE Shop: On":@"LIVE Shop: Off";
+        NSString *item=enabled?(QBLiveVerificationPaused?@"LIVE Shop: Paused":@"LIVE Shop: On"):@"LIVE Shop: Off";
         [dialog addAction:[UIAlertAction actionWithTitle:item style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
                 UIViewController *p=QBPresenter(self.window);
                 if(!p||[p isKindOfClass:UIAlertController.class]||![account isEqualToString:QBCurrentDramaAccount()])return;
                 NSString *help=@"Automatically block the host of a verified TikTok Shop LIVE. Creators you follow or whose follow status is unknown are skipped.";
+                if(QBLiveVerificationPaused)help=[help stringByAppendingString:@"\n\nTikTok requested verification. Automatic LIVE blocking is paused for the rest of this launch. Complete any verification in TikTok before restarting."];
                 UIAlertController *liveSettings=[UIAlertController alertControllerWithTitle:@"LIVE Shop" message:help preferredStyle:UIAlertControllerStyleAlert];
                 if(!enabled){
                     [liveSettings addAction:[UIAlertAction actionWithTitle:@"Turn on auto-block"
@@ -3469,7 +3473,7 @@ static void QBRefreshLiveHost(UIViewController *vc) {
             // Detection is local and independent of permission to send.
             // Opening a different host does not clear an interrupted request.
             if(!QBLiveShoppingConsentMatches()){
-                QBSetLiveCheck(@"LIVE Shop could not send because playback or the setting is inactive.");
+                QBSetLiveCheck(QBLiveVerificationPaused?QBLiveVerificationPauseStatus:@"LIVE Shop could not send because playback or the setting is inactive.");
                 return;
             }
             if(QBLiveManualBlockKnown(account,first[@"target"][@"user_id"])){
@@ -3589,7 +3593,7 @@ static void QBHookLiveShopSignal(void) {
         QBLiveRecentExternalAccount=nil;
         QBLiveRecentExternalAt=0;
         NSString *account=QBCurrentDramaAccount();
-        if(!QBLiveShoppingConfigured(account))return;
+        if(QBLiveVerificationPaused||!QBLiveShoppingConfigured(account))return;
         UIViewController *vc=QBActiveLiveHost.feed;
         if(!QBLiveOpenedSurface(vc))return;
         QBTraceLive(@"TikTok returned to the foreground; checking the current LIVE.");
@@ -4262,6 +4266,13 @@ static void QBObserveExternalOpenRequests(void) {
         if(NSThread.isMainThread&&QBLiveOpenedSurface(QBActiveLiveHost.feed)&&QBLiveShoppingConsentMatches()){
             QBLiveRecentExternalAccount=[QBCurrentDramaAccount() copy];
             QBLiveRecentExternalAt=CACurrentMediaTime();
+        }
+        // Observe, but do not alter the verification URL, its presentation, or the callback.
+        BOOL verification=NSThread.isMainThread&&QBLiveOpenedSurface(QBActiveLiveHost.feed)&&QBIsLiveShopVerificationRoute(url);
+        if(verification&&!QBLiveVerificationPaused){
+            QBLiveVerificationPaused=YES;
+            QBSetLiveCheck(QBLiveVerificationPauseStatus);
+            if(QBDeepDiagnostics())QBIncident(@"External open",@"#0 | Type: observed | Diag: Shop verification route; automatic LIVE actions paused",nil);
         }
         NSUInteger observedOperation=0;
         if(NSThread.isMainThread&&QBDeepDiagnostics()&&(QBDiagPlayback(nil)||QBLastVisibleTrace)){

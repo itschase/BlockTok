@@ -1,5 +1,6 @@
 #import "../BlockTokUpdatePolicy.h"
 #import "../BlockTokSessionPolicy.h"
+#import "../BlockTokLiveVerificationPolicy.h"
 #include <assert.h>
 static NSDictionary *item(NSString *tag, BOOL prerelease, NSString *host, BOOL verified){
     NSString *base=[NSString stringWithFormat:@"https://%@/itschase/BlockTok/releases",host];
@@ -13,6 +14,13 @@ static NSDictionary *item(NSString *tag, BOOL prerelease, NSString *host, BOOL v
               @"browser_download_url":[base stringByAppendingFormat:@"/download/%@/SHA256.txt",tag]}]};
 }
 int main(void){ @autoreleasepool {
+    NSString *route=@"cdn-fixture.tiktokcdn-us.com/obj/static-tx/oec-captcha-ttweb/captcha/ttp/example/index.html";
+    assert(QBIsLiveShopVerificationRoute([NSURL URLWithString:[@"x-safari-https://" stringByAppendingString:route]]));
+    assert(QBIsLiveShopVerificationRoute([NSURL URLWithString:[@"https://" stringByAppendingString:[route stringByAppendingString:@"?fixture=not-read"]]]));
+    assert(!QBIsLiveShopVerificationRoute([NSURL URLWithString:@"https://cdn-fixture.tiktokcdn-us.com.example.org/obj/static-tx/oec-captcha-ttweb/captcha/index.html"]));
+    assert(!QBIsLiveShopVerificationRoute([NSURL URLWithString:@"https://cdn-fixture.tiktokcdn-us.com/shop/index.html"]));
+    assert(!QBIsLiveShopVerificationRoute([NSURL URLWithString:[@"http://" stringByAppendingString:route]]));
+    assert(!QBIsLiveShopVerificationRoute(nil));
     assert(QBSessionUploadIntervalSeconds==300);
     assert(!QBSessionBatchDue(300,301,false)); assert(QBSessionBatchDue(301,301,false));
     assert(!QBSessionBatchDue(301,301,true)); assert(!QBSessionBatchDue(301,0,false));
