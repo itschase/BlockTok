@@ -1827,6 +1827,7 @@ static __weak QBController *QBActiveSearchPlayback;
 @property(nonatomic) BOOL liveHostPlayback;
 @property(nonatomic,weak) UIScrollView *searchScroll;
 @property(nonatomic) NSUInteger searchRefreshTicket;
+@property(nonatomic,copy) NSString *lastSearchDiagnosticVisibility;
 @property(nonatomic,copy) NSString *lastDramaNoticePost;
 - (void)searchScrollChanged:(UIPanGestureRecognizer *)pan;
 @property(nonatomic,weak) UIPanGestureRecognizer *livePagePan;
@@ -2245,6 +2246,16 @@ static __weak QBController *QBActiveSearchPlayback;
     QBCenterGlyph(self.diagnosticButton).alpha=QBGlyphOpacity();
     [self updateDiagnosticPair];
 }
+- (void)traceSearchDiagnosticVisibility:(NSString *)reason flag:(BOOL)flag quick:(BOOL)quick {
+    if(!self.searchPlayback)return;
+    if(!QBDeepDiagnostics()){self.lastSearchDiagnosticVisibility=nil;return;}
+    NSString *flags=flag?@"Search Flag enabled":@"Search Flag disabled";
+    NSString *send=quick?@"Search Quick Send enabled":@"Search Quick Send disabled";
+    NSString *state=[NSString stringWithFormat:@"Search | Diag: %@ | Diag: %@ | Diag: %@",reason,flags,send];
+    if([state isEqual:self.lastSearchDiagnosticVisibility])return;
+    self.lastSearchDiagnosticVisibility=state;
+    QBTraceEvent(@"Search",state,nil);
+}
 - (void)updateDiagnosticPair {
     UIView *root=self.feed.viewIfLoaded;
     BOOL surface=self.liveHostPlayback?QBLiveOpenedSurface(self.feed):
@@ -2259,6 +2270,14 @@ static __weak QBController *QBActiveSearchPlayback;
     if(!diagnostics||!surface||!root.window||!self.blockPosition||self.button.hidden||
        CGRectGetWidth(safe)<size.width||CGRectGetHeight(safe)<size.height){
         self.diagnosticPair.hidden=YES;
+        if(self.searchPlayback){
+            NSString *reason=!diagnostics?@"Search diagnostic controls disabled":
+                !root.window?@"Search diagnostic controls detached":
+                !surface?@"Search diagnostic owner or playback unsettled":
+                self.button.hidden||!self.blockPosition?@"Search Block control unavailable":
+                @"Search diagnostic safe area unavailable";
+            [self traceSearchDiagnosticVisibility:reason flag:flag quick:quick];
+        }
         [self refreshDiagnosticUploadIndicator];return;
     }
     if(!self.diagnosticPair){
@@ -2319,6 +2338,8 @@ static __weak QBController *QBActiveSearchPlayback;
         self.diagnosticPair.hidden=![self placeDiagnosticPairNear:preferred safeArea:safe];
     }
     self.diagnosticButton.enabled=self.button.enabled&&!self.busy&&!self.feedbackActive&&!self.dragging;
+    if(self.searchPlayback)[self traceSearchDiagnosticVisibility:
+        self.diagnosticPair.hidden?@"Search diagnostic placement unavailable":@"Search diagnostic controls visible" flag:flag quick:quick];
     [self refreshDiagnosticUploadIndicator];
     if(!self.diagnosticPair.hidden&&root.subviews.lastObject!=self.diagnosticPair)
         [root bringSubviewToFront:self.diagnosticPair];
@@ -2621,7 +2642,39 @@ static __weak QBController *QBActiveSearchPlayback;
     return !shown||(fabs(shown.bounds.origin.x-scroll.layer.bounds.origin.x)<=pixel&&
                    fabs(shown.bounds.origin.y-scroll.layer.bounds.origin.y)<=pixel);
 }
-- (BOOL)advanceSearchAfterBlock:(NSString *)expectedPost target:(NSDictionary *)target {
+- (void)traceSearchAdvance:(NSUInteger)operation originalPost:(NSString *)original
+                     pager:(UIScrollView *)pager expectedIndex:(NSIndexPath *)expected {
+    if(!operation||!QBDeepDiagnostics())return;
+    QBTraceEvent(@"Search",[NSString stringWithFormat:@"#%lu Search | Type: requested | Diag: Search next item requested",
+        (unsigned long)operation],nil);
+    __weak QBController *weakSelf=self;
+    __weak UIScrollView *weakPager=pager;
+    for(NSNumber *delay in @[@0.45,@1.60]){
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(delay.doubleValue*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+            QBController *c=weakSelf;
+            UIScrollView *list=weakPager;
+            if(!QBDeepDiagnostics())return;
+            NSString *stage=@"Search settlement unobserved";
+            if(c&&c==QBActiveSearchPlayback&&list&&list==c.searchScroll&&c.feed.viewIfLoaded.window.isKeyWindow&&
+               UIApplication.sharedApplication.applicationState==UIApplicationStateActive&&[c stableSearchPlayback]){
+                CGPoint center=CGPointMake(CGRectGetMidX(list.bounds),CGRectGetMidY(list.bounds));
+                NSIndexPath *centered=[list isKindOfClass:UICollectionView.class]?
+                    [(UICollectionView *)list indexPathForItemAtPoint:center]:[(UITableView *)list indexPathForRowAtPoint:center];
+                NSString *shown=QBPostID(QBCurrentPost(c.feed,YES));
+                if(shown.length&&centered){
+                    if(QBFeedbackPostMatches(original,shown))stage=@"Search original post still centered";
+                    else if([centered isEqual:expected])stage=@"Search expected index centered on different post";
+                    else stage=@"Search other index centered on different post";
+                }
+            }
+            QBTraceEvent(@"Search",[NSString stringWithFormat:
+                @"#%lu Search | Type: observed | Diag: %@ | Diag: %@ | Diag: Search playback start unverified",
+                (unsigned long)operation,stage,delay.doubleValue<1?
+                @"Search early settlement sample":@"Search late settlement sample"],nil);
+        });
+    }
+}
+- (BOOL)advanceSearchAfterBlock:(NSString *)expectedPost target:(NSDictionary *)target trace:(NSUInteger)trace {
     if(![self stableSearchPlayback]||!self.button.window.isKeyWindow||
        UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return NO;
     UIView *root=self.feed.viewIfLoaded;
@@ -2638,6 +2691,7 @@ static __weak QBController *QBActiveSearchPlayback;
         UICollectionViewLayoutAttributes *following=next?[list layoutAttributesForItemAtIndexPath:next]:nil;
         if(!attribute||!following||!QBSearchAdvanceGeometry(scroll.bounds,attribute.frame,following.frame))return NO;
         [list scrollToItemAtIndexPath:next atScrollPosition:UICollectionViewScrollPositionCenteredVertically animated:YES];
+        [self traceSearchAdvance:trace originalPost:expectedPost pager:scroll expectedIndex:next];
         return YES;
     }
     if([scroll isKindOfClass:UITableView.class]){
@@ -2648,6 +2702,7 @@ static __weak QBController *QBActiveSearchPlayback;
         if(!QBSearchAdvanceGeometry(scroll.bounds,[list rectForRowAtIndexPath:shown],[list rectForRowAtIndexPath:next]))return NO;
         [list scrollToRowAtIndexPath:next
                     atScrollPosition:UITableViewScrollPositionMiddle animated:YES];
+        [self traceSearchAdvance:trace originalPost:expectedPost pager:scroll expectedIndex:next];
         return YES;
     }
     return NO;
@@ -3104,7 +3159,7 @@ static __weak QBController *QBActiveSearchPlayback;
                 }
                 else if(self.searchPlayback){
                     [self feedbackNotice:automatic?@"Short Drama creator blocked.":@"Account blocked."];
-                    BOOL moved=pagerRequested||(canAutoAdvance&&[self advanceSearchAfterBlock:postID target:target]);
+                    BOOL moved=pagerRequested||(canAutoAdvance&&[self advanceSearchAfterBlock:postID target:target trace:traceID]);
                     QBTraceAction(traceScope,moved?@"Requested next search video.":@"No safe next search video was available.",target);
                     QBLastSearchDramaCheck=moved?@"Block confirmed; next search video requested.":
                         @"Block confirmed; no safe next search video was available.";
@@ -3138,7 +3193,7 @@ static __weak QBController *QBActiveSearchPlayback;
                 if(root.window.isKeyWindow&&QBCenter(root,root.window)&&top.isViewLoaded&&
                    ![top isKindOfClass:UIAlertController.class]&&[root isDescendantOfView:top.view]&&
                    QBFeedbackPostMatches(postID,QBPostID(shown))&&[target isEqual:QBDirectTarget(QBAuthor(shown))]){
-                    if(self.searchPlayback)pagerRequested=[self advanceSearchAfterBlock:postID target:target];
+                    if(self.searchPlayback)pagerRequested=[self advanceSearchAfterBlock:postID target:target trace:traceID];
                     else{
                         id list=QBGet(self.feed,@"tableView");
                         UIScrollView *scroll=[list isKindOfClass:UIScrollView.class]?list:nil;
