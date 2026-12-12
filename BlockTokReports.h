@@ -354,9 +354,13 @@ static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArra
 @property(nonatomic,copy) NSDictionary *report;
 @property(nonatomic,strong) UIBarButtonItem *sendButton;
 @property(nonatomic,strong) UIButton *uploadIcon;
+@property(nonatomic,strong) NSTimer *uploadStatusTimer;
+@property(nonatomic,copy) NSString *uploadError;
 @end
 
-@implementation QBReportPreviewController
+@implementation QBReportPreviewController {
+    QBUploadIndicator _uploadStatus;
+}
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title=@"Redacted diagnostics";
@@ -389,28 +393,45 @@ static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArra
         [preview.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor]]];
 }
 - (void)uploadMotionChanged:(__unused NSNotification *)notice {
-    QBDiagnosticUploadMotion(self.uploadIcon,self.uploadIcon!=nil);
+    QBDiagnosticUploadMotion(self.uploadIcon,self.uploadIcon!=nil&&self.uploadIcon.tag==QBUploadSending);
 }
-- (void)showUploadProgress:(BOOL)sending {
-    self.sendButton.enabled=!sending;
-    self.title=sending?@"Sending diagnostics…":@"Redacted diagnostics";
-    if(sending){
+- (void)refreshUploadStatus {
+    [self.uploadStatusTimer invalidate];self.uploadStatusTimer=nil;
+    double now=CACurrentMediaTime();
+    QBUploadPhase phase=QBUploadCurrentPhase(_uploadStatus,now);
+    double next=QBUploadNextChange(_uploadStatus,now);
+    if(next>0){
+        __weak QBReportPreviewController *weakSelf=self;
+        self.uploadStatusTimer=[NSTimer timerWithTimeInterval:MAX(0.01,next-now)
+            repeats:NO block:^(__unused NSTimer *timer){ [weakSelf refreshUploadStatus]; }];
+        [NSRunLoop.mainRunLoop addTimer:self.uploadStatusTimer forMode:NSRunLoopCommonModes];
+    }
+    self.sendButton.enabled=phase==QBUploadIdle;
+    self.title=phase==QBUploadSending?@"Uploading diagnostics":
+        phase==QBUploadReceived?@"Diagnostics received":@"Redacted diagnostics";
+    if(phase==QBUploadIdle){
+        QBDiagnosticUploadMotion(self.uploadIcon,NO);
+        self.uploadIcon=nil;
+        self.navigationItem.rightBarButtonItem=self.sendButton;
+        NSString *error=self.uploadError;self.uploadError=nil;
+        if(error)[self notice:@"Report not confirmed" message:error];
+        return;
+    }
+    if(!self.uploadIcon){
         UIButton *icon=[UIButton buttonWithType:UIButtonTypeCustom];
         icon.translatesAutoresizingMaskIntoConstraints=NO;
-        icon.tintColor=UIColor.labelColor;
-        [icon setImage:QBDiagnosticGlyph(@"arrow.clockwise") forState:UIControlStateNormal];
-        icon.accessibilityLabel=@"Uploading diagnostics";
-        icon.accessibilityTraits=UIAccessibilityTraitUpdatesFrequently;
+        icon.userInteractionEnabled=NO;
+        icon.accessibilityLabel=@"Diagnostic upload status";
+        icon.accessibilityTraits=UIAccessibilityTraitStaticText;
         [NSLayoutConstraint activateConstraints:@[[icon.widthAnchor constraintEqualToConstant:44],
             [icon.heightAnchor constraintEqualToConstant:44]]];
         self.uploadIcon=icon;
         self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithCustomView:icon];
-        [self uploadMotionChanged:nil];
-    }else{
-        QBDiagnosticUploadMotion(self.uploadIcon,NO);
-        self.uploadIcon=nil;
-        self.navigationItem.rightBarButtonItem=self.sendButton;
     }
+    BOOL announce=self.uploadIcon.tag!=phase;
+    QBApplyUploadIcon(self.uploadIcon,phase,YES);
+    if(announce&&self.viewIfLoaded.window&&!self.isBeingDismissed&&!self.navigationController.isBeingDismissed)
+        UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,self.uploadIcon.accessibilityValue);
 }
 - (void)cancel { [self dismissViewControllerAnimated:YES completion:nil]; }
 - (void)notice:(NSString *)title message:(NSString *)message {
@@ -421,7 +442,7 @@ static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArra
     [self presentViewController:alert animated:YES completion:nil];
 }
 - (void)upload {
-    if(!QBDeepDiagnostics()||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||
+    if(QBUploadCurrentPhase(_uploadStatus,CACurrentMediaTime())!=QBUploadIdle||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||
        !self.viewIfLoaded.window||self.isBeingDismissed||self.navigationController.isBeingDismissed)return;
     NSData *body=[NSJSONSerialization dataWithJSONObject:self.report options:0 error:NULL];
     if(!body.length||body.length>147456){[self notice:@"Report unavailable" message:@"The report exceeded the size limit."];return;}
@@ -442,21 +463,22 @@ static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArra
     delegate.limit=1024;
     delegate.data=[NSMutableData data];
     [delegate beginTrace:@"Diagnostic upload request"];
-    [self showUploadProgress:YES];
-    QBSetManualDiagnosticUploadActive(YES);
+    QBUploadBegin(&_uploadStatus,CACurrentMediaTime());
+    [self refreshUploadStatus];
+    QBStartDiagnosticUpload();
     __weak QBReportPreviewController *weakSelf=self;
     delegate.reply=^(NSHTTPURLResponse *response, NSData *data){
         QBReportPreviewController *controller=weakSelf;
-        QBSetManualDiagnosticUploadActive(NO);
-        [controller showUploadProgress:NO];
         id payload=(response.statusCode==201&&data.length)?[NSJSONSerialization JSONObjectWithData:data options:0 error:NULL]:nil;
         NSString *idText=[payload isKindOfClass:NSDictionary.class]&&[payload[@"id"] isKindOfClass:NSString.class]?payload[@"id"]:nil;
-        if(idText.length==36&&[[NSUUID alloc] initWithUUIDString:idText]){
-            [controller notice:@"Diagnostics sent" message:[@"Report ID: " stringByAppendingString:idText]];
-        }else{
-            NSString *message=response.statusCode==429?@"Too many reports were sent recently. Try again in a minute.":
+        BOOL received=idText.length==36&&[[NSUUID alloc] initWithUUIDString:idText]!=nil;
+        QBFinishDiagnosticUpload(received);
+        if(controller){
+            if(!received)controller.uploadError=response.statusCode==429?
+                @"Too many reports were sent recently. Try again in a minute.":
                 @"The server did not confirm receipt. You can try again from the preview.";
-            [controller notice:@"Report not confirmed" message:message];
+            QBUploadFinish(&controller->_uploadStatus,CACurrentMediaTime(),received);
+            [controller refreshUploadStatus];
         }
     };
     NSURLSession *session=[NSURLSession sessionWithConfiguration:config delegate:delegate delegateQueue:NSOperationQueue.mainQueue];
@@ -466,8 +488,12 @@ static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArra
 
 static NSString *const QBAutoReportChoiceKey=@"com.itschase.blocktok.automatic-public-reporting.v1";
 static CFTimeInterval QBAutoReportShareFrom;
+static CFTimeInterval QBAutoReportLastGrantUntil;
 static BOOL QBAutoReportEnabled(void) {
     return [[NSUserDefaults.standardUserDefaults stringForKey:QBAutoReportChoiceKey] isEqualToString:@"allow"];
+}
+static BOOL QBMayAutoReport(void) {
+    return QBAutomaticDiagnosticsAllowed(QBDeepDiagnostics(),QBAutoReportEnabled(),QBPolicyGrantUntil,CACurrentMediaTime());
 }
 static NSDictionary *QBReportSnapshot(NSArray **selectedSources) {
     NSArray *recent=[[(QBReportTrace?:@[]) arrayByAddingObjectsFromArray:QBReportContexts.array?:@[]]
@@ -486,7 +512,7 @@ static NSDictionary *QBReportSnapshot(NSArray **selectedSources) {
 
 static NSTimer *QBSessionReportTimer;
 static NSURLSessionDataTask *QBSessionReportTask;
-static BOOL QBConsentPromptInFlight;
+static BOOL QBConsentPromptInFlight,QBConsentAskedThisLaunch;
 static NSString *QBSessionReportToken;
 static const NSTimeInterval QBSessionReportInterval=QBSessionUploadIntervalSeconds;
 static BOOL QBSessionReportBusy,QBSessionReportOpened;
@@ -507,7 +533,7 @@ static void QBDiscardAcknowledgedRows(NSArray *sources) {
 }
 static void QBFlushSessionReport(BOOL handoff) {
     UIApplication *app=UIApplication.sharedApplication;
-    if(!QBDeepDiagnostics()||!QBAutoReportEnabled()||(!handoff&&app.applicationState!=UIApplicationStateActive))return;
+    if(!QBMayAutoReport()||(!handoff&&app.applicationState!=UIApplicationStateActive))return;
     CFTimeInterval now=CACurrentMediaTime();
     if(now<QBSessionReportRetryAfterAt)return;
     if(!QBSessionUploadDue(now,QBSessionReportNextAt,QBSessionReportBusy,handoff,QBSessionReportLastAttemptAt))return;
@@ -527,6 +553,8 @@ static void QBFlushSessionReport(BOOL handoff) {
     if(!request.HTTPBody.length)return;
     [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
     [request setValue:QBSessionReportToken forHTTPHeaderField:@"BlockTok-Session"];
+    [request setValue:[NSString stringWithFormat:@"%lu",(unsigned long)BLOCKTOK_PREVIEW_BUILD]
+        forHTTPHeaderField:@"BlockTok-Preview"];
     [request setValue:@"public-session-v1" forHTTPHeaderField:@"BlockTok-Report-Visibility"];
     NSURLSessionConfiguration *config=NSURLSessionConfiguration.ephemeralSessionConfiguration;
     config.HTTPShouldSetCookies=NO;config.HTTPCookieStorage=nil;config.URLCredentialStorage=nil;config.URLCache=nil;
@@ -545,7 +573,7 @@ static void QBFlushSessionReport(BOOL handoff) {
     QBSessionReportBusy=YES;
     QBSessionReportLastAttemptAt=now;
     [delegate beginTrace:@"Diagnostic upload request"];
-    QBRefreshDiagnosticUploadIndicator();
+    QBStartDiagnosticUpload();
     delegate.reply=^(NSHTTPURLResponse *response,NSData *data){
         task=nil;QBSessionReportTask=nil;
         if(backgroundTask!=UIBackgroundTaskInvalid){
@@ -557,7 +585,8 @@ static void QBFlushSessionReport(BOOL handoff) {
         if(hasIssue)QBSessionReportOpened=YES;
         // A POST 200 can mean that only an existing issue was found. Do
         // not discard any rows until the opening body or append is confirmed.
-        if(QBSessionReceiptAcknowledges(opening,response.statusCode,hasIssue)&&QBAutoReportEnabled()){
+        BOOL received=QBSessionReceiptAcknowledges(opening,response.statusCode,hasIssue);
+        if(received&&QBAutoReportEnabled()){
             QBSessionReportRetryAfterAt=0;
             QBDiscardAcknowledgedRows(sources);
         }else if(response.statusCode==429){
@@ -568,7 +597,7 @@ static void QBFlushSessionReport(BOOL handoff) {
             QBSessionReportNextAt=CACurrentMediaTime()+QBSessionIncidentUploadSeconds;
         }
         QBSessionReportBusy=NO;
-        QBRefreshDiagnosticUploadIndicator();
+        QBFinishDiagnosticUpload(received);
         QBUpdateSessionReporting();
     };
     NSURLSession *session=[NSURLSession sessionWithConfiguration:config delegate:delegate delegateQueue:NSOperationQueue.mainQueue];
@@ -579,18 +608,25 @@ static void QBFlushSessionReport(BOOL handoff) {
 
 static void QBUpdateSessionReporting(void) {
     [QBSessionReportTimer invalidate];QBSessionReportTimer=nil;
-    if(!QBDeepDiagnostics()||!QBAutoReportEnabled()){
+    if(!QBMayAutoReport()){
+        QBAutoReportShareFrom=0;QBAutoReportLastGrantUntil=0;
         QBSessionReportNextAt=0;
         [QBSessionReportTask cancel];
         return;
     }
+    CFTimeInterval now=CACurrentMediaTime();
+    if(QBAutoReportLastGrantUntil<=now||QBAutoReportShareFrom<=0){
+        QBAutoReportShareFrom=now;
+        QBSessionReportNextAt=0;
+    }
+    QBAutoReportLastGrantUntil=QBPolicyGrantUntil;
     if(UIApplication.sharedApplication.applicationState!=UIApplicationStateActive){
         QBFlushSessionReport(YES);
         return;
     }
-    CFTimeInterval now=CACurrentMediaTime();
     if(QBSessionReportNextAt<=0)QBSessionReportNextAt=now+QBSessionFirstUploadSeconds;
     NSTimeInterval wait=MAX(QBSessionReportBusy?1.0:0.05,MAX(QBSessionReportNextAt,QBSessionReportRetryAfterAt)-now);
+    wait=MAX(0.01,MIN(wait,QBPolicyGrantUntil-now));
     QBSessionReportTimer=[NSTimer timerWithTimeInterval:wait repeats:NO block:^(__unused NSTimer *timer){
         QBFlushSessionReport(NO);
         QBUpdateSessionReporting();
@@ -598,30 +634,52 @@ static void QBUpdateSessionReporting(void) {
     [NSRunLoop.mainRunLoop addTimer:QBSessionReportTimer forMode:NSRunLoopCommonModes];
 }
 
+static void QBAskAutoReporting(UIWindow *window,BOOL fromSettings);
+static void QBMaybeAskLaunchReporting(void);
+static void QBPolicyDidChange(void) {
+    QBUpdateSessionReporting();
+    [NSNotificationCenter.defaultCenter postNotificationName:@"BlockTok.SettingsPolicyChanged" object:nil];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,800*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+        QBMaybeAskLaunchReporting();
+    });
+}
 static void QBAskAutoReporting(UIWindow *window,BOOL fromSettings) {
     NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
-    if(QBConsentPromptInFlight||!QBDeepDiagnostics()||QBAutoReportEnabled()||
-       (!fromSettings&&[defaults objectForKey:QBAutoReportChoiceKey])||
+    if(QBConsentPromptInFlight||(QBDeepDiagnostics()&&QBAutoReportEnabled())||
+       QBPolicyGrantUntil<=CACurrentMediaTime()||(!fromSettings&&QBConsentAskedThisLaunch)||
        UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||
        !window.isKeyWindow||window.windowScene.activationState!=UISceneActivationStateForegroundActive)return;
     UIViewController *presenter=QBPresenter(window);
-    if(!presenter||presenter!=window.rootViewController||
+    BOOL inSettings=fromSettings&&[presenter isKindOfClass:UINavigationController.class]&&
+        [objc_getAssociatedObject(presenter,&QBOwnedPresentationKey) boolValue];
+    if(!presenter||(!inSettings&&presenter!=window.rootViewController)||
        presenter.viewIfLoaded.window!=window||presenter.isBeingDismissed||presenter.transitionCoordinator)return;
-    UIAlertController *dialog=[UIAlertController alertControllerWithTitle:@"Share diagnostics automatically?"
-        message:@"Help resolve BlockTok bugs. If you enable this, BlockTok creates one public GitHub issue per app session and uploads new redacted diagnostics every five minutes while the app is active. Confirmed entries are cleared locally. Anyone can read those issues. You can stop future uploads in BlockTok Settings. Choosing Not now keeps automatic uploads off."
-        preferredStyle:UIAlertControllerStyleAlert];
+    NSString *version=BLOCKTOK_PREVIEW_BUILD>0?[NSString stringWithFormat:@"%@ Preview %lu",
+        @BLOCKTOK_VERSION,(unsigned long)BLOCKTOK_PREVIEW_BUILD]:@BLOCKTOK_VERSION;
+    NSString *message=[NSString stringWithFormat:@"BlockTok %@ is accepting diagnostics. Turning them on helps us investigate missed detections and fix bugs. BlockTok redacts personal information before uploading reports to a public GitHub issue, where anyone can read them. You can turn automatic uploads off in BlockTok Settings.",version];
+    UIAlertController *dialog=[UIAlertController alertControllerWithTitle:@"Enable automatic diagnostics?"
+        message:message preferredStyle:UIAlertControllerStyleAlert];
     [dialog addAction:[UIAlertAction actionWithTitle:@"Not now" style:UIAlertActionStyleCancel handler:^(__unused UIAlertAction *action){
-        [defaults setObject:@"deny" forKey:QBAutoReportChoiceKey];
         QBConsentPromptInFlight=NO;
+        QBUpdateSessionReporting();
+        [NSNotificationCenter.defaultCenter postNotificationName:@"BlockTok.SettingsPolicyChanged" object:nil];
     }]];
-    [dialog addAction:[UIAlertAction actionWithTitle:@"Enable automatic uploads" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
+    [dialog addAction:[UIAlertAction actionWithTitle:@"Enable automatic diagnostics" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
+        if(QBPolicyGrantUntil<=CACurrentMediaTime()){
+            QBConsentPromptInFlight=NO;
+            [NSNotificationCenter.defaultCenter postNotificationName:@"BlockTok.SettingsPolicyChanged" object:nil];
+            return;
+        }
         QBAutoReportShareFrom=CACurrentMediaTime();
+        [defaults setBool:YES forKey:QBDeepDiagnosticsKey];
         [defaults setObject:@"allow" forKey:QBAutoReportChoiceKey];
+        QBUpdateInterruptionMonitor();
         QBConsentPromptInFlight=NO;QBSessionReportNextAt=0;
         QBTraceEvent(@"Interruption",@"Session became active | Type: observed",nil);
         QBUpdateSessionReporting();
+        [NSNotificationCenter.defaultCenter postNotificationName:@"BlockTok.SettingsPolicyChanged" object:nil];
     }]];
-    QBConsentPromptInFlight=YES;
+    QBConsentPromptInFlight=YES;QBConsentAskedThisLaunch=YES;
     objc_setAssociatedObject(dialog,&QBOwnedPresentationKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [presenter presentViewController:dialog animated:YES completion:nil];
 }
@@ -631,7 +689,7 @@ static void QBPreviewReport(UIWindow *window,UIViewController *presenter,UIView 
         arrayByAddingObjectsFromArray:QBReportNativeActions?:@[]];
     NSArray *marks=[(QBReportMarks?:@[]) arrayByAddingObjectsFromArray:QBReportExternalOpens?:@[]];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,400*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-        if(!QBDeepDiagnostics()||!QBUpdateCanPresent(window,presenter,root))return;
+        if(!QBUpdateCanPresent(window,presenter,root))return;
         NSDictionary *report=QBRedactedReport(recent,marks,@BLOCKTOK_VERSION,
             [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"],UIDevice.currentDevice.systemVersion);
         if(!report)return;

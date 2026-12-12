@@ -13,6 +13,13 @@ static NSDictionary *item(NSString *tag, BOOL prerelease, NSString *host, BOOL v
               @"browser_download_url":[base stringByAppendingFormat:@"/download/%@/SHA256.txt",tag]}]};
 }
 int main(void){ @autoreleasepool {
+    assert(QBDiagnosticControlsVisible(YES,NO,NO,NO)==0);
+    assert(QBDiagnosticControlsVisible(NO,YES,YES,NO)==0);
+    assert(QBDiagnosticControlsVisible(YES,YES,NO,NO)==QBFlagControlMask);
+    assert(QBDiagnosticControlsVisible(YES,YES,YES,NO)==(QBFlagControlMask|QBQuickSendControlMask));
+    assert(QBDiagnosticControlsVisible(YES,NO,YES,NO)==QBQuickSendControlMask);
+    assert(QBDiagnosticControlsVisible(YES,YES,YES,YES)==QBQuickSendControlMask);
+    assert(QBDiagnosticControlsVisible(YES,YES,NO,YES)==0);
     assert(QBSessionUploadIntervalSeconds==300);
     assert(QBSessionFirstUploadSeconds==15);
     assert(!QBSessionUploadDue(29,300,false,true,1));
@@ -36,5 +43,18 @@ int main(void){ @autoreleasepool {
     assert(QBPreviewCandidateFromGitHub(@{},@"1.2.5",1)==nil);
     assert(QBUpdateCandidate(item(@"v1.2.4",NO,@"github.com",YES),@"1.2.3").count>0);
     assert(QBUpdateCandidate(item(@"v1.2.4",NO,@"github.com",YES),@"1.2.4").count==0);
+    NSDictionary *policy=@{@"schema":@1,@"version":@"1.2.51",@"preview":@2,@"collectLogs":@YES,@"update":NSNull.null};
+    assert(QBPolicyAllowsCollection(policy,@"1.2.51",2));
+    assert(!QBPolicyAllowsCollection(policy,@"1.2.51",1));
+    assert(!QBPolicyAllowsCollection(policy,@"1.2.6",2));
+    assert(!QBPolicyAllowsCollection(@{},@"1.2.51",2));
+    assert(!QBPolicyAllowsCollection(@{@"schema":@1,@"version":@"1.2.51",@"preview":@2,@"collectLogs":@1},@"1.2.51",2));
+    assert(!QBPolicyAllowsCollection(@{@"schema":@1,@"version":@"1.2.51",@"preview":@2,@"collectLogs":@NO},@"1.2.51",2));
+    assert(!QBPolicyMatchesBuild(@{@"schema":@YES,@"version":@"1.2.51",@"preview":@2},@"1.2.51",2));
+    assert(!QBPolicyMatchesBuild(@{@"schema":@1,@"version":@"1.2.51",@"preview":@2.25},@"1.2.51",2));
+    assert(QBAutomaticDiagnosticsAllowed(YES,YES,180,179));
+    assert(!QBAutomaticDiagnosticsAllowed(YES,YES,180,180));
+    assert(!QBAutomaticDiagnosticsAllowed(YES,NO,180,179));
+    assert(!QBAutomaticDiagnosticsAllowed(NO,YES,180,179));
     assert(QBUpdateNoticeEligible(YES,@"1.2.5",@"1.2.4"));assert(!QBUpdateNoticeEligible(YES,@"1.2.5",@"1.2.5"));
 } return 0; }
