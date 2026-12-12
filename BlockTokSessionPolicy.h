@@ -2,6 +2,25 @@
 #define BLOCKTOK_SESSION_POLICY_H
 #include <stdbool.h>
 enum { QBSessionUploadIntervalSeconds = 120 };
+enum { QBSessionGrantWindowSeconds = 30 * 60 };
+typedef enum {
+    QBSessionGrantUnavailable,
+    QBSessionGrantConfirmed,
+    QBSessionGrantDenied
+} QBSessionGrantResult;
+
+// Only an explicit server grant starts or extends the window. A failed check
+// neither extends nor clears a known grant; the receiver checks each upload.
+static inline double QBSessionGrantDeadline(double previous, double now, QBSessionGrantResult result) {
+    if (result == QBSessionGrantConfirmed) return now + QBSessionGrantWindowSeconds;
+    if (result == QBSessionGrantDenied) return 0;
+    return previous;
+}
+
+static inline bool QBSessionGrantAllows(bool deep, bool optedIn, double grantUntil, double now) {
+    return deep && optedIn && grantUntil > now;
+}
+
 enum { QBSessionFirstUploadSeconds = 15, QBSessionIncidentUploadSeconds = 30 };
 static inline bool QBSessionBatchDue(double now, double nextAt, bool busy) {
     return !busy&&nextAt>0&&now>=nextAt;
