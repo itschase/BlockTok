@@ -1,7 +1,11 @@
 #ifndef BLOCKTOK_SESSION_POLICY_H
 #define BLOCKTOK_SESSION_POLICY_H
 #include <stdbool.h>
-enum { QBSessionUploadIntervalSeconds = 300 };
+#include <stddef.h>
+enum { QBSessionUploadIntervalSeconds = 300, QBSessionPressureSpacingSeconds = 60 };
+static inline bool QBSessionHasPressure(size_t rows, size_t bytes) {
+    return rows>=220||bytes>=96*1024;
+}
 static inline bool QBSessionBatchDue(double now, double nextAt, bool busy) {
     return !busy&&nextAt>0&&now>=nextAt;
 }
