@@ -24,7 +24,7 @@ static NSArray<NSString *> *QBReportCodes(NSString *scope, NSString *event) {
     if(fields.count>1&&[fields[1] hasPrefix:@"Type: "]){
         NSString *code=[fields[1] substringFromIndex:6];
         if([@[@"requested",@"success",@"failed",@"background",@"foreground",@"stream_cover",@"visible",
-              @"observed",@"changed",@"window_key",@"window_resigned",@"shown",@"not_verified"] containsObject:code])return @[code];
+              @"observed",@"changed",@"window_key",@"window_resigned",@"shown",@"not_verified",@"state"] containsObject:code])return @[code];
     }
     if([scope isEqual:@"external"]){
         NSString *head=fields.firstObject;
@@ -491,6 +491,9 @@ static NSString *QBSessionReportToken;
 static const NSTimeInterval QBSessionReportInterval=QBSessionUploadIntervalSeconds;
 static BOOL QBSessionReportBusy,QBSessionReportOpened;
 static CFTimeInterval QBSessionReportNextAt;
+static CFTimeInterval QBSessionReportLastAttemptAt;
+static CFTimeInterval QBSessionReportRetryAfterAt;
+static void QBUpdateSessionReporting(void);
 static void QBDiscardAcknowledgedRows(NSArray *sources) {
     if(!sources.count)return;
     NSSet *received=[NSSet setWithArray:sources];
@@ -506,7 +509,8 @@ static void QBFlushSessionReport(BOOL handoff) {
     UIApplication *app=UIApplication.sharedApplication;
     if(!QBDeepDiagnostics()||!QBAutoReportEnabled()||(!handoff&&app.applicationState!=UIApplicationStateActive))return;
     CFTimeInterval now=CACurrentMediaTime();
-    if(!QBSessionBatchDue(now,QBSessionReportNextAt,QBSessionReportBusy))return;
+    if(now<QBSessionReportRetryAfterAt)return;
+    if(!QBSessionUploadDue(now,QBSessionReportNextAt,QBSessionReportBusy,handoff,QBSessionReportLastAttemptAt))return;
     QBSessionReportNextAt=now+QBSessionReportInterval;
     if(!QBSessionReportToken){
         QBSessionReportToken=NSUUID.UUID.UUIDString;
@@ -539,6 +543,8 @@ static void QBFlushSessionReport(BOOL handoff) {
         }
     }];
     QBSessionReportBusy=YES;
+    QBSessionReportLastAttemptAt=now;
+    [delegate beginTrace:@"Diagnostic upload request"];
     QBRefreshDiagnosticUploadIndicator();
     delegate.reply=^(NSHTTPURLResponse *response,NSData *data){
         task=nil;QBSessionReportTask=nil;
@@ -552,13 +558,18 @@ static void QBFlushSessionReport(BOOL handoff) {
         // A POST 200 can mean that only an existing issue was found. Do
         // not discard any rows until the opening body or append is confirmed.
         if(QBSessionReceiptAcknowledges(opening,response.statusCode,hasIssue)&&QBAutoReportEnabled()){
+            QBSessionReportRetryAfterAt=0;
             QBDiscardAcknowledgedRows(sources);
         }else if(response.statusCode==429){
             double retry=[[response valueForHTTPHeaderField:@"Retry-After"] doubleValue];
-            if(retry>0)QBSessionReportNextAt=MAX(QBSessionReportNextAt,CACurrentMediaTime()+MIN(86400,retry));
+            QBSessionReportRetryAfterAt=CACurrentMediaTime()+MIN(86400,MAX(30,retry));
+            QBSessionReportNextAt=QBSessionReportRetryAfterAt;
+        }else{
+            QBSessionReportNextAt=CACurrentMediaTime()+QBSessionIncidentUploadSeconds;
         }
         QBSessionReportBusy=NO;
         QBRefreshDiagnosticUploadIndicator();
+        QBUpdateSessionReporting();
     };
     NSURLSession *session=[NSURLSession sessionWithConfiguration:config delegate:delegate delegateQueue:NSOperationQueue.mainQueue];
     task=[session dataTaskWithRequest:request];
@@ -573,14 +584,18 @@ static void QBUpdateSessionReporting(void) {
         [QBSessionReportTask cancel];
         return;
     }
-    if(UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
+    if(UIApplication.sharedApplication.applicationState!=UIApplicationStateActive){
+        QBFlushSessionReport(YES);
+        return;
+    }
     CFTimeInterval now=CACurrentMediaTime();
-    if(QBSessionReportNextAt<=0)QBSessionReportNextAt=now+QBSessionReportInterval;
-    NSTimeInterval wait=MAX(QBSessionReportBusy?1.0:0.05,QBSessionReportNextAt-now);
-    QBSessionReportTimer=[NSTimer scheduledTimerWithTimeInterval:wait repeats:NO block:^(__unused NSTimer *timer){
+    if(QBSessionReportNextAt<=0)QBSessionReportNextAt=now+QBSessionFirstUploadSeconds;
+    NSTimeInterval wait=MAX(QBSessionReportBusy?1.0:0.05,MAX(QBSessionReportNextAt,QBSessionReportRetryAfterAt)-now);
+    QBSessionReportTimer=[NSTimer timerWithTimeInterval:wait repeats:NO block:^(__unused NSTimer *timer){
         QBFlushSessionReport(NO);
         QBUpdateSessionReporting();
     }];
+    [NSRunLoop.mainRunLoop addTimer:QBSessionReportTimer forMode:NSRunLoopCommonModes];
 }
 
 static void QBAskAutoReporting(UIWindow *window,BOOL fromSettings) {

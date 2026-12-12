@@ -117,3 +117,53 @@ On supported TikTok 48.1.0, confirm all three switches are on for a newly verifi
 ### Consecutive For You Shop posts
 
 With For You Shop on, test more than eight distinct, qualifying unfollowed creators across consecutive posts. A native Shop match arriving during the cooldown should be rechecked when the request can send. Swipe away during that wait and confirm only a freshly verified visible post can be blocked. Confirm no duplicate requests and no additional automatic request after an unconfirmed outcome.
+# Issue #41: unsolicited handoffs and verification windows
+
+The 1.2.5 session in issue #41 records repeated `x-safari-https` opens with
+`ASJTok` in the stack and no synchronous touch/control dispatch, followed by
+`OECTuringPresentView` windows rooted in `OECTuringNavigationController`.
+The old observers forwarded these operations unchanged.
+
+The guard rejects unsolicited forced-Safari opens, and unsolicited HTTP(S)
+opens attributed to ASJTok, at both UIApplication URL entry points and the
+UIScene URL entry point. Rejected URL calls return failure rather than claiming
+a successful open. The verification guard prevents the identified controller
+presentation and window visibility/key operations. Real synchronous touch
+dispatch permits intentional navigation. These guards run with deep diagnostics
+disabled and without requiring a visible playback controller.
+
+Block requests continue unchanged. Suppressing challenge UI does not solve a
+server-side challenge or guarantee that TikTok accepts a subsequent request.
+No verification response is fabricated and no success is inferred from hiding UI.
+
+Device regression checks on TikTok 48.1.0:
+
+- Reproduce issue #41 and confirm queued ASJTok Safari launches stay in TikTok.
+- Confirm OECTuring does not become visible or key during unsolicited presentation.
+- Repeat with diagnostics disabled and during playback transitions.
+- Confirm ordinary TikTok menus, intentional links, and BlockTok update links work.
+- Confirm block requests continue and their native replies are still checked.
+
+The portable policy fixture covers the decision boundary; CI also compiles the
+full dylib against the physical iPhone SDK. An on-device session is required to
+verify the installed TikTok/tweak combination.
+
+
+Issue #43 follow-up: the report contains 14 block sends, 12 confirmed replies,
+one transport failure and one request still in flight at capture. It records
+one accepted HTTPS handoff after the initial suppression entries. Those entries
+were previously redacted to generic observed events, so the report could not
+count later blocked challenges reliably.
+
+Suppression now uses the existing state code with the intercepted UI class,
+selector or URL route. In presentation/external scopes, state means the guard
+prevented that operation; it is distinct from shown or an accepted external open.
+The HTTPS fallback is recognized by the exact image UUID and two call sites from
+issues #41/#43, without matching offsets in unrelated builds.
+
+Automatic reporting now attempts its first batch after 15 seconds. Routine
+batches remain five minutes apart; interception/background events can send a
+checkpoint at most every 30 seconds. The timer runs in common run-loop modes,
+so scrolling does not defer it. Automatic uploads record network request/result
+phases, retain unacknowledged rows, retry failures and honor Retry-After. Existing
+upload consent and diagnostic preferences still apply. Block sends are unchanged.

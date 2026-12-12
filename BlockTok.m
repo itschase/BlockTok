@@ -9,6 +9,8 @@
 #import <mach-o/dyld.h>
 #import <mach-o/loader.h>
 #import "BlockTokPlacement.h"
+#import "BlockTokHandoffPolicy.h"
+static _Thread_local unsigned QBUserDispatchDepth;
 
 #ifndef BLOCKTOK_VERSION
 #define BLOCKTOK_VERSION "development"
@@ -4191,7 +4193,7 @@ static NSString *QBExternalCallerKind(void) {
     NSArray<NSNumber *> *frames=NSThread.callStackReturnAddresses;
     NSString *first=nil;
     NSMutableOrderedSet<NSString *> *known=[NSMutableOrderedSet orderedSet];
-    for(NSUInteger i=1;i<MIN(frames.count,12);i++){
+    for(NSUInteger i=1;i<MIN(frames.count,40);i++){
         Dl_info info={0};
         if(!dladdr((const void *)(uintptr_t)frames[i].unsignedLongLongValue,&info)||!info.dli_fname||
            (own.dli_fbase&&info.dli_fbase==own.dli_fbase))continue;
@@ -4212,6 +4214,111 @@ static NSString *QBExternalCallerKind(void) {
 
 // These contexts exist only while UIKit is dispatching on the main thread.
 static NSString *QBExternalTouchDispatch,*QBExternalControlDispatch;
+
+static BOOL QBKnownForcedBrowserCaller(void) {
+    NSArray<NSNumber *> *frames=NSThread.callStackReturnAddresses;
+    for(NSUInteger i=1;i<MIN(frames.count,40);i++){
+        uintptr_t pc=(uintptr_t)frames[i].unsignedLongLongValue;
+        Dl_info info={0};
+        if(!pc||!dladdr((const void *)(pc-1),&info)||!info.dli_fbase)continue;
+        uintptr_t base=(uintptr_t)info.dli_fbase;
+        if(pc<=base)continue;
+        uint64_t offset=pc-base;
+        if(offset!=0x1d834770&&offset!=0x1bfb5398)continue;
+        if(QBKnownForcedBrowserSite([QBExternalImageUUID(info.dli_fbase) UTF8String],offset))return YES;
+    }
+    return NO;
+}
+
+static BOOL QBRejectExternalURL(NSURL *url) {
+    NSString *scheme=url.scheme.lowercaseString;
+    BOOL safari=[scheme isEqual:@"x-safari-http"]||[scheme isEqual:@"x-safari-https"];
+    BOOL web=safari||[scheme isEqual:@"http"]||[scheme isEqual:@"https"];
+    // Use image attribution already verified in issue #41; never match a URL's text.
+    BOOL injected=web&&([QBExternalCallerKind() containsString:@"Stack frame: ASJTok"]||QBKnownForcedBrowserCaller());
+    BOOL reject=QBPreventExternalHandoff(safari,web,injected,QBUserDispatchDepth>0);
+    if(reject)dispatch_async(dispatch_get_main_queue(),^{
+        QBIncident(@"External open",[NSString stringWithFormat:
+            @"#%lu | Type: state | URL route: %@ | Native selector: openURL:options:completionHandler: | Unsolicited browser handoff prevented",
+            (unsigned long)++QBExternalTraceSequence,QBExternalURLRoute(url)],nil);
+        QBFlushSessionReport(YES);
+    });
+    return reject;
+}
+
+static BOOL QBVerificationClass(id object) {
+    for(Class cls=object_getClass(object);cls;cls=class_getSuperclass(cls)){
+        NSString *name=NSStringFromClass(cls);
+        if([name isEqual:@"OECTuringPresentView"]||[name isEqual:@"OECTuringNavigationController"])return YES;
+    }
+    return NO;
+}
+static BOOL QBRejectVerification(id object,SEL selector) {
+    BOOL verification=QBVerificationClass(object);
+    if([object isKindOfClass:UIWindow.class])
+        verification=verification||QBVerificationClass([(UIWindow *)object rootViewController]);
+    if(!verification)return NO;
+    BOOL reject=QBPreventVerificationPresentation(verification,QBUserDispatchDepth>0);
+    if(reject&&QBDeepDiagnostics()){
+        NSString *kind=QBDiagClass(object),*entry=NSStringFromSelector(selector);
+        dispatch_async(dispatch_get_main_queue(),^{
+            QBIncident(@"Presentation",[NSString stringWithFormat:
+                @"#%lu | Type: state | UI class: %@ | Native selector: %@ | Unsolicited verification presentation prevented",
+                (unsigned long)++QBPresentationSequence,kind,entry],nil);
+            QBFlushSessionReport(YES);
+        });
+    }
+    return reject;
+}
+
+static void QBPreventVerificationWindows(void) {
+    SEL hidden=@selector(setHidden:);
+    Method hm=class_getInstanceMethod(UIWindow.class,hidden);
+    IMP originalHidden=method_getImplementation(hm);
+    IMP guardHidden=imp_implementationWithBlock(^(UIWindow *window,BOOL value){
+        if(!value&&QBRejectVerification(window,hidden))return;
+        ((void(*)(id,SEL,BOOL))originalHidden)(window,hidden,value);
+    });
+    class_replaceMethod(UIWindow.class,hidden,guardHidden,method_getTypeEncoding(hm));
+    // makeKeyAndVisible can make a window key before setHidden: is reached.
+    for(NSString *name in @[@"makeKeyAndVisible",@"makeKeyWindow"]){
+        SEL selector=NSSelectorFromString(name);
+        Method method=class_getInstanceMethod(UIWindow.class,selector);
+        IMP original=method_getImplementation(method);
+        IMP guard=imp_implementationWithBlock(^(UIWindow *window){
+            if(QBRejectVerification(window,selector))return;
+            ((void(*)(id,SEL))original)(window,selector);
+        });
+        class_replaceMethod(UIWindow.class,selector,guard,method_getTypeEncoding(method));
+    }
+}
+
+static void QBTrackUserDispatch(void) {
+    SEL action=@selector(sendAction:to:from:forEvent:);
+    Method am=class_getInstanceMethod(UIApplication.class,action);
+    IMP originalAction=method_getImplementation(am);
+    IMP actionGuard=imp_implementationWithBlock(^BOOL(UIApplication *app,SEL selector,id target,id sender,UIEvent *event){
+        BOOL user=NSThread.isMainThread&&event&&event.type==UIEventTypeTouches;
+        if(user)++QBUserDispatchDepth;
+        @try {return ((BOOL(*)(id,SEL,SEL,id,id,id))originalAction)(app,action,selector,target,sender,event);}
+        @finally {if(user)--QBUserDispatchDepth;}
+    });
+    class_replaceMethod(UIApplication.class,action,actionGuard,method_getTypeEncoding(am));
+    SEL send=@selector(sendEvent:);
+    Method em=class_getInstanceMethod(UIWindow.class,send);
+    IMP originalEvent=method_getImplementation(em);
+    IMP eventGuard=imp_implementationWithBlock(^(UIWindow *window,UIEvent *event){
+        BOOL user=NO;
+        if(NSThread.isMainThread&&event.type==UIEventTypeTouches){
+            for(UITouch *touch in [event touchesForWindow:window])
+                if(touch.phase==UITouchPhaseEnded){user=YES;break;}
+        }
+        if(user)++QBUserDispatchDepth;
+        @try {((void(*)(id,SEL,id))originalEvent)(window,send,event);}
+        @finally {if(user)--QBUserDispatchDepth;}
+    });
+    class_replaceMethod(UIWindow.class,send,eventGuard,method_getTypeEncoding(em));
+}
 
 static NSString *QBExternalPlatformCallers(NSArray<NSNumber *> *frames) {
     static NSRegularExpression *methodPattern;
@@ -4251,6 +4358,11 @@ static void QBObserveExternalOpenRequests(void) {
     if(!QBTraceHookSignature([NSMethodSignature signatureWithObjCTypes:types],@[@"@",@"@",@"@?"]))return;
     IMP original=method_getImplementation(method);
     IMP observe=imp_implementationWithBlock(^(UIApplication *app, NSURL *url, NSDictionary *options, id completion){
+        if(QBRejectExternalURL(url)){
+            if(completion){void (^callback)(BOOL)=completion;
+                dispatch_async(dispatch_get_main_queue(),^{callback(NO);});}
+            return;
+        }
         if(NSThread.isMainThread&&QBLiveOpenedSurface(QBActiveLiveHost.feed)&&QBLiveShoppingConsentMatches()){
             QBLiveRecentExternalAccount=[QBCurrentDramaAccount() copy];
             QBLiveRecentExternalAt=CACurrentMediaTime();
@@ -4298,6 +4410,28 @@ static void QBObserveExternalOpenRequests(void) {
         });
     });
     class_replaceMethod(UIApplication.class,selector,observe,types);
+    SEL legacy=@selector(openURL:);
+    Method lm=class_getInstanceMethod(UIApplication.class,legacy);
+    IMP old=method_getImplementation(lm);
+    IMP guard=imp_implementationWithBlock(^BOOL(UIApplication *app,NSURL *url){
+        if(QBRejectExternalURL(url))return NO;
+        return ((BOOL(*)(id,SEL,id))old)(app,legacy,url);
+    });
+    class_replaceMethod(UIApplication.class,legacy,guard,method_getTypeEncoding(lm));
+    SEL sceneOpen=@selector(openURL:options:completionHandler:);
+    Method sm=class_getInstanceMethod(UIScene.class,sceneOpen);
+    if(sm){
+        IMP sceneOriginal=method_getImplementation(sm);
+        IMP sceneGuard=imp_implementationWithBlock(^(UIScene *scene,NSURL *url,id options,id completion){
+            if(QBRejectExternalURL(url)){
+                if(completion){void (^callback)(BOOL)=completion;
+                    dispatch_async(dispatch_get_main_queue(),^{callback(NO);});}
+                return;
+            }
+            ((void(*)(id,SEL,id,id,id))sceneOriginal)(scene,sceneOpen,url,options,completion);
+        });
+        class_replaceMethod(UIScene.class,sceneOpen,sceneGuard,method_getTypeEncoding(sm));
+    }
 }
 static void QBObservePlaybackActions(void) {
     SEL send=@selector(sendAction:to:from:forEvent:);
@@ -4396,6 +4530,7 @@ static void QBObservePlaybackActions(void) {
     if(vm){
         IMP orig=method_getImplementation(vm);
         IMP observer=imp_implementationWithBlock(^(UIViewController *source,UIViewController *popup,BOOL animated,id completion){
+            if(QBRejectVerification(popup,present))return;
             if(NSThread.isMainThread&&QBDeepDiagnostics()&&source.viewIfLoaded.window){
                 QBController *control=QBDiagPlayback(source.viewIfLoaded.window);
                 if(control&&popup){
@@ -4484,6 +4619,8 @@ static void QBHook(void){
     QBObserveNativeFeedback();
     QBObservePlaybackActions();
     QBObserveExternalOpenRequests();
+    QBPreventVerificationWindows();
+    QBTrackUserDispatch();
     if(QBVerifiedDramaBuild())QBObserveFeedbackSelectors();
     Class cell=NSClassFromString(@"AWEFeedViewTemplateCell");
     if(cell){
