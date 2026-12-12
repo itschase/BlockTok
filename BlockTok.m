@@ -1823,7 +1823,7 @@ static __weak QBController *QBActiveSearchPlayback;
             });
         }]];
     }
-    [dialog addAction:[UIAlertAction actionWithTitle:QBDeepDiagnostics()?@"Stop diagnostics and public reporting":@"Start diagnostics and public reporting"
+    [dialog addAction:[UIAlertAction actionWithTitle:QBDeepDiagnostics()?@"Turn off Deep diagnostics":@"Turn on Deep diagnostics"
         style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
             BOOL enable=!QBDeepDiagnostics();
             [NSUserDefaults.standardUserDefaults setBool:enable forKey:QBDeepDiagnosticsKey];
@@ -1836,6 +1836,19 @@ static __weak QBController *QBActiveSearchPlayback;
             [QBActiveSearchPlayback updateReportButton];
             [QBActiveLiveHost updateReportButton];
         }]];
+    if(QBDeepDiagnostics()){
+        [dialog addAction:[UIAlertAction actionWithTitle:QBAutoReportEnabled()?@"Stop automatic uploads":@"Enable automatic uploads"
+            style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
+                if(QBAutoReportEnabled()){
+                    [NSUserDefaults.standardUserDefaults setObject:@"deny" forKey:QBAutoReportChoiceKey];
+                    QBUpdateSessionReporting();
+                }else{
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,500*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+                        QBAskAutoReporting(window,YES);
+                    });
+                }
+            }]];
+    }
     [dialog addAction:[UIAlertAction actionWithTitle:@"BlockTok updates" style:UIAlertActionStyleDefault
         handler:^(__unused UIAlertAction *action){QBShowUpdates(window,presenter,root);}]];
     if(QBIncidentTrace.count||QBPinnedMisses.count||QBReportTrace.count){
@@ -3019,6 +3032,12 @@ static void QBInstall(UIViewController *vc, BOOL searchPlayback){
     QBController *c=[QBController new];c.feed=vc;c.window=vc.view.window;c.searchPlayback=searchPlayback;
     c.blockPosition=QBMakeOverlay(c,vc.view,NO);c.button=c.blockPosition.button;
     QBTraceAction(searchPlayback?@"Search":@"For You",@"Playback controls installed.",nil);
+    if(!searchPlayback){
+        __weak UIWindow *promptWindow=vc.viewIfLoaded.window;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,800*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+            QBAskAutoReporting(promptWindow,NO);
+        });
+    }
     if(searchPlayback)c.button.accessibilityIdentifier=@"BlockTok.search.block";
     if(!searchPlayback){c.feedbackPosition=QBMakeOverlay(c,vc.view,YES);QBActiveFeed=c;}
     objc_setAssociatedObject(vc,&QBKey,c,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
