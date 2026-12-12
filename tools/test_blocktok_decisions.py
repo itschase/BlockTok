@@ -128,6 +128,16 @@ int main(void) {
             @"App call site: f5 +0x5678"];
         NSString *open=[@"#2 | Type: requested | " stringByAppendingString:[images componentsJoinedByString:@" | "]];
         check([QBReportDetails(@"external",open) isEqual:images],"multi-image upload preserves frame order and UUID association");
+        NSArray *deeperStack=[images arrayByAddingObjectsFromArray:@[
+            @"App call site: f6 +0x1234",@"App call site: f7 +0x5678",
+            @"App call site: f8 +0x1234",@"App call site: f9 +0x5678",
+            @"App call site: f10 +0x1234",@"App call site: f23 +0x5678"]];
+        NSString *deepOpen=[NSString stringWithFormat:@"#2 | Type: requested | %@ | Frame images: f2 MusicallyCore | LIVE labels: v14 r14 h14 prior13 b0",
+            [deeperStack componentsJoinedByString:@" | "]];
+        NSArray *deepDetails=QBReportDetails(@"external",deepOpen);
+        check(deepDetails.count==11&&[[deepDetails subarrayWithRange:NSMakeRange(0,10)] isEqual:deeperStack]&&
+            [deepDetails.lastObject isEqual:@"LIVE labels: v14 r14 h14 prior13 b0"],
+            "extended call sites retain frame order and leave room for anonymous LIVE context");
         check([QBReportCodes(@"block",@"#2 | Type: observed | pager accepted | Native reply confirmed").firstObject isEqual:@"observed"], "pager state does not relabel correlation");
         check([QBReportCodes(@"interruption",@"#3 | Type: window_key | GBLStreamMediaCoverView").firstObject isEqual:@"window_key"], "window without open");
         check([QBReportCodes(@"interruption",@"Scene became active").firstObject isEqual:@"foreground"]&&
