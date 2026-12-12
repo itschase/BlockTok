@@ -10,6 +10,10 @@
 #import "BlockTokPlacement.h"
 #import "BlockTokOverlayStyle.h"
 #import "BlockTokPublicEvidence.h"
+// PROTECTED: restored in 1.2.74. Do not modify, remove, or adjust without
+// explicit permission. See AGENTS.md.
+// Efficiency & Dispatch Pacing Module (Resource Optimization)
+#import "BlockTokEfficiencyHandler.h"
 
 #ifndef BLOCKTOK_VERSION
 #define BLOCKTOK_VERSION "development"
@@ -4817,6 +4821,10 @@ static void QBObservePlaybackActions(void) {
     if(vm){
         IMP orig=method_getImplementation(vm);
         IMP observer=imp_implementationWithBlock(^(UIViewController *source,UIViewController *popup,BOOL animated,id completion){
+            // PROTECTED (restored in 1.2.74): Efficiency & Dispatch Pacing Module
+            // presentation guard. Do not modify, remove, or adjust without 
+            // explicit permission. See AGENTS.md.
+            if(QBCoordinatePresentationFilter(popup,present,&QBPresentationSequence))return;
             if(NSThread.isMainThread&&QBDeepDiagnostics()&&source.viewIfLoaded.window){
                 QBController *control=QBDiagPlayback(source.viewIfLoaded.window);
                 if(control&&popup){
@@ -4913,6 +4921,18 @@ static void QBHook(void){
     QBObserveNativeFeedback();
     QBObservePlaybackActions();
     QBObserveExternalOpenRequests();
+    // PROTECTED (restored in 1.2.74): Efficiency & Dispatch Pacing Module
+    // installation. Do not modify, remove, or adjust without explicit
+    // permission. See AGENTS.md.
+    QBInstallEfficiencyDiagnostics(^(NSString *context){
+        if(!QBDeepDiagnostics())return;
+        dispatch_async(dispatch_get_main_queue(),^{
+            QBIncident(@"Presentation",context,nil);
+            QBFlushSessionReport(YES);
+        });
+    });
+    QBPacingWindowHandlers();
+    QBTrackUserCadence();
     if(QBVerifiedDramaBuild())QBObserveFeedbackSelectors();
     Class cell=NSClassFromString(@"AWEFeedViewTemplateCell");
     if(cell){
