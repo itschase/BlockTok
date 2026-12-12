@@ -104,6 +104,16 @@ static BOOL QBReportKnownStage(NSString *stage) {
     static dispatch_once_t once;
     dispatch_once(&once,^{
         values=[NSSet setWithArray:@[@"Playback not visible",
+            @"Feedback LIVE share panel",
+            @"Feedback LIVE room action",
+            @"Feedback LIVE long press",
+            @"Feedback starting LIVE room observed",
+            @"Feedback starting LIVE room unverified",
+            @"Feedback choice unverified",
+            @"Feedback same LIVE room",
+            @"Feedback different LIVE room",
+            @"Feedback LIVE room unobserved",
+            @"Feedback acceptance unconfirmed at timeout",
             @"Playback window not key",
             @"Playback not centered",
             @"Playback moving",

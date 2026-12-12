@@ -56,6 +56,10 @@ jobs:
         run: |
           clang -Wall -Wextra -Werror tests/upload-indicator.c -o /tmp/blocktok-upload-indicator
           /tmp/blocktok-upload-indicator
+      - name: Verify preview observation and presentation boundaries
+        run: |
+          clang -Wall -Wextra -Werror tests/preview-observations.c -o /tmp/blocktok-preview-observations
+          /tmp/blocktok-preview-observations
       - name: Check packaging and preflight regressions
         run: |
           python3 -B tools/test_blocktok_preflight.py
