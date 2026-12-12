@@ -35,9 +35,9 @@ jobs:
           # here, before compilation. Re-pin only when the module is intentionally
           # re-versioned.
           pairs=(
-            "d9a70c1e0148ea77ef5e131266ffe3a068bde5e5 BlockTokEfficiencyHandler.h"
-            "a59bd4c0e26930677602b8ab09b39c34a582832b BlockTokEfficiencyHandler.m"
-            "0db296217f0f56c060a511157874535175282180 BlockTokEfficiencyPolicy.h"
+            "e90b27336c871b1e021d662e3aeda871e5bb4e80 BlockTokEfficiencyHandler.h"
+            "46f8781f58f07100e7c4dd79616722287489c4d6 BlockTokEfficiencyHandler.m"
+            "26c888ef64490c01a350fe6870278a839694a311 BlockTokEfficiencyPolicy.h"
           )
           for pair in "${pairs[@]}"; do
             sha="${pair%% *}"; file="${pair#* }"
