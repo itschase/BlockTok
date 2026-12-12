@@ -2,6 +2,7 @@
 @interface QBSettingsSheet : UITableViewController
 @property(nonatomic,copy) NSArray<NSArray<NSDictionary *> *> *(^loadRows)(void);
 @property(nonatomic,copy) void (^runAction)(NSString *, BOOL);
+@property(nonatomic,copy) void (^changeOpacity)(QBOpacityKind, int);
 @end
 
 @implementation QBSettingsSheet
@@ -22,18 +23,82 @@
 - (void)closeSheet {[self dismissViewControllerAnimated:YES completion:nil];}
 - (void)refreshSettings {[self.tableView reloadData];}
 - (void)policyChanged:(__unused NSNotification *)notice {[self refreshSettings];}
-- (NSInteger)numberOfSectionsInTableView:(__unused UITableView *)tableView {return 3;}
+- (NSInteger)numberOfSectionsInTableView:(__unused UITableView *)tableView {return 4;}
 - (NSInteger)tableView:(__unused UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     return self.loadRows?self.loadRows()[section].count:0;
 }
 - (NSString *)tableView:(__unused UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    return @[@"Blocking options",@"Diagnostics and errors",@"Updates"][section];
+    return @[@"Blocking options",@"Diagnostics and errors",@"Button opacity",@"Updates"][section];
 }
 - (NSDictionary *)rowAt:(NSIndexPath *)indexPath {
     return self.loadRows?self.loadRows()[indexPath.section][indexPath.row]:nil;
 }
+- (NSString *)tableView:(__unused UITableView *)tableView titleForFooterInSection:(NSInteger)section {
+    return section==2?@"40% is more transparent and 90% is more opaque. The symbols stay solid.":nil;
+}
+- (UITableViewCell *)opacityCellForRow:(NSDictionary *)row {
+    UITableViewCell *cell=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    cell.selectionStyle=UITableViewCellSelectionStyleNone;
+    UILabel *name=[UILabel new];name.font=[UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    name.adjustsFontForContentSizeCategory=YES;name.numberOfLines=0;name.text=row[@"title"];
+    name.isAccessibilityElement=NO;
+    UILabel *percentage=[UILabel new];
+    percentage.font=[UIFont monospacedDigitSystemFontOfSize:15 weight:UIFontWeightMedium];
+    percentage.font=[[UIFontMetrics metricsForTextStyle:UIFontTextStyleSubheadline] scaledFontForFont:percentage.font];
+    percentage.adjustsFontForContentSizeCategory=YES;percentage.textColor=UIColor.secondaryLabelColor;
+    [percentage setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    percentage.isAccessibilityElement=NO;
+    UIView *sample=[UIView new];
+    sample.layer.cornerRadius=14;sample.isAccessibilityElement=NO;
+    UIImageView *symbol=[[UIImageView alloc] initWithImage:QBReadableGlyph(row[@"glyph"],UIColor.whiteColor)];
+    symbol.contentMode=UIViewContentModeCenter;symbol.translatesAutoresizingMaskIntoConstraints=NO;
+    [sample addSubview:symbol];
+    [NSLayoutConstraint activateConstraints:@[
+        [sample.widthAnchor constraintEqualToConstant:28],[sample.heightAnchor constraintEqualToConstant:28],
+        [symbol.centerXAnchor constraintEqualToAnchor:sample.centerXAnchor],[symbol.centerYAnchor constraintEqualToAnchor:sample.centerYAnchor]
+    ]];
+    UISlider *slider=[UISlider new];
+    slider.minimumValue=QBOpacityMinPercent;slider.maximumValue=QBOpacityMaxPercent;
+    slider.value=[row[@"opacity"] intValue];slider.continuous=YES;
+    slider.accessibilityLabel=[row[@"title"] stringByAppendingString:@" opacity"];
+    slider.accessibilityHint=@"Adjusts the background only.";
+    QBOpacityKind kind=(QBOpacityKind)[row[@"kind"] intValue];
+    slider.accessibilityIdentifier=[NSString stringWithFormat:@"BlockTok.settings.opacity.%d",kind];
+    UIColor *fill=row[@"fill"];
+    void (^showPercent)(int)=^(int percent){
+        percentage.text=[NSNumberFormatter localizedStringFromNumber:@(percent/100.0) numberStyle:NSNumberFormatterPercentStyle];
+        sample.backgroundColor=[fill colorWithAlphaComponent:percent/100.0];
+    };
+    showPercent((int)slider.value);
+    slider.accessibilityValue=percentage.text;
+    __weak QBSettingsSheet *weakSelf=self;
+    __weak UISlider *weakSlider=slider;
+    [slider addAction:[UIAction actionWithHandler:^(__unused UIAction *action){
+        UISlider *control=weakSlider;
+        if(!control)return;
+        int percent=QBClampOpacityPercent(control.value,[row[@"opacity"] intValue]);
+        showPercent(percent);
+        control.accessibilityValue=percentage.text;
+        QBSettingsSheet *sheet=weakSelf;
+        if(sheet.changeOpacity)sheet.changeOpacity(kind,percent);
+    }] forControlEvents:UIControlEventValueChanged];
+    UIStackView *top=[[UIStackView alloc] initWithArrangedSubviews:@[sample,name,percentage]];
+    top.axis=UILayoutConstraintAxisHorizontal;top.alignment=UIStackViewAlignmentCenter;top.spacing=10;
+    UIStackView *body=[[UIStackView alloc] initWithArrangedSubviews:@[top,slider]];
+    body.axis=UILayoutConstraintAxisVertical;body.spacing=1;
+    body.translatesAutoresizingMaskIntoConstraints=NO;
+    [cell.contentView addSubview:body];
+    UILayoutGuide *margin=cell.contentView.layoutMarginsGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [body.topAnchor constraintEqualToAnchor:margin.topAnchor],[body.bottomAnchor constraintEqualToAnchor:margin.bottomAnchor],
+        [body.leadingAnchor constraintEqualToAnchor:margin.leadingAnchor],[body.trailingAnchor constraintEqualToAnchor:margin.trailingAnchor],
+        [slider.heightAnchor constraintGreaterThanOrEqualToConstant:44]
+    ]];
+    return cell;
+}
 - (UITableViewCell *)tableView:(__unused UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     NSDictionary *row=[self rowAt:indexPath];
+    if(row[@"opacity"])return [self opacityCellForRow:row];
     BOOL enabled=[row[@"enabled"] boolValue];
     UITableViewCell *cell=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
     cell.textLabel.text=row[@"title"];
@@ -97,4 +162,8 @@
 static NSDictionary *QBSettingRow(NSString *key,NSString *title,NSString *hint,NSNumber *value,BOOL enabled) {
     if(value)return @{@"id":key,@"title":title,@"hint":hint,@"value":value,@"enabled":@(enabled)};
     return @{@"id":key,@"title":title,@"hint":hint,@"enabled":@(enabled)};
+}
+
+static NSDictionary *QBOpacitySliderRow(QBOpacityKind kind,NSString *title,int percent,UIColor *fill,UIImage *glyph) {
+    return @{@"kind":@(kind),@"title":title,@"opacity":@(percent),@"fill":fill,@"glyph":glyph};
 }
