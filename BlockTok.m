@@ -4212,6 +4212,14 @@ static NSString *QBExternalCallerKind(void) {
 
 // These contexts exist only while UIKit is dispatching on the main thread.
 static NSString *QBExternalTouchDispatch,*QBExternalControlDispatch;
+static CFTimeInterval QBExternalLastTouchAt,QBExternalLastTouchControlAt;
+static __weak UIWindow *QBExternalLastTouchWindow,*QBExternalLastTouchControlWindow;
+
+static NSString *QBExternalInputAge(CFTimeInterval now,CFTimeInterval observedAt,UIWindow *observedWindow,UIWindow *playbackWindow) {
+    if(!playbackWindow||observedWindow!=playbackWindow||observedAt<=0||now<observedAt||now-observedAt>5.0)
+        return @"not observed within 5 s";
+    return [NSString stringWithFormat:@"%.0f ms ago",(now-observedAt)*1000.0];
+}
 
 static NSString *QBExternalPlatformCallers(NSArray<NSNumber *> *frames) {
     static NSRegularExpression *methodPattern;
@@ -4278,6 +4286,14 @@ static void QBObserveExternalOpenRequests(void) {
                 QBExternalControlDispatch?:@"No observed synchronous control dispatch",
                 QBExternalTouchDispatch?:@"No observed synchronous touch dispatch",
                 QBExternalPlatformCallers(NSThread.callStackReturnAddresses)],nil);
+            QBController *playback=QBDiagPlayback(nil);
+            UIWindow *playbackWindow=playback.feed.viewIfLoaded.window;
+            CFTimeInterval inputNow=CACurrentMediaTime();
+            QBIncident(@"External open",[NSString stringWithFormat:
+                @"#%lu | Type: observed | Handoff prelude: input timing only | Same playback window touch end: %@ | Touch-backed control dispatch: %@",
+                (unsigned long)observedOperation,
+                QBExternalInputAge(inputNow,QBExternalLastTouchAt,QBExternalLastTouchWindow,playbackWindow),
+                QBExternalInputAge(inputNow,QBExternalLastTouchControlAt,QBExternalLastTouchControlWindow,playbackWindow)],nil);
             QBTraceLiveInterruptionLink([kind isEqual:@"web"]?@"web request;":
                 ([kind isEqual:@"other scheme"]?@"other scheme request;":@"external request;"),
                 observedOperation,QBDiagPlayback(nil));
@@ -4312,6 +4328,10 @@ static void QBObservePlaybackActions(void) {
                 UIView *view=sender;
                 QBController *control=QBDiagInteractionPlayback(view.window);
                 if(QBDiagPlaybackInteraction(view,control)){
+                    if(event){
+                        QBExternalLastTouchControlAt=CACurrentMediaTime();
+                        QBExternalLastTouchControlWindow=view.window;
+                    }
                     NSString *selector=action?NSStringFromSelector(action):@"none";
                     NSString *presenter=QBDiagClass(QBPresenter(view.window));
                     dispatchContext=[NSString stringWithFormat:
@@ -4357,6 +4377,8 @@ static void QBObservePlaybackActions(void) {
                 UIView *view=touch.view;
                 QBController *control=touch.phase==UITouchPhaseEnded&&view?QBDiagInteractionPlayback(window):nil;
                 if(QBDiagPlaybackInteraction(view,control)){
+                    QBExternalLastTouchAt=CACurrentMediaTime();
+                    QBExternalLastTouchWindow=window;
                     NSMutableArray *parents=[NSMutableArray array];
                     for(UIView *v=view;v&&v!=window&&parents.count<5;v=v.superview)
                         [parents addObject:[@"UI class: " stringByAppendingString:QBDiagClass(v)]];
