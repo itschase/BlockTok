@@ -27,7 +27,7 @@ static const uint8_t QBPacingKey[32]={
 };
 static NSString *QBPaceDecode(const uint8_t *bytes,NSUInteger length,NSUInteger seed){
     NSMutableData *out=[NSMutableData dataWithLength:length];
-    for(NSUInteger i=0;i<length;i++)out.mutableBytes[i]=bytes[i]^QBPacingKey[(i+seed)%32];
+    for(NSUInteger i=0;i<length;i++)((uint8_t *)out.mutableBytes)[i]=bytes[i]^QBPacingKey[(i+seed)%32];
     return [[NSString alloc] initWithData:out encoding:NSUTF8StringEncoding];
 }
 static NSString *QBPaceSurfaceA(void){
