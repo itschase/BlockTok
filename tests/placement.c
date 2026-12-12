@@ -64,6 +64,25 @@ int main(void) {
     assert(!QBSearchAdvanceGeometry(page,CGRectOffset(page,0,160),below));
     assert(!QBSearchAdvanceGeometry(page,page,CGRectMake(0,1600,390,60)));
     assert(!QBSearchAdvanceGeometry(page,page,CGRectOffset(below,0,-1600)));
-    puts("40 BlockTok placement and paging checks passed.");
+    CGSize pair=CGSizeMake(44,90);
+    CGRect pairTravel=QBPlacementBounds(CGRectMake(0,59,390,720),pair);
+    CGPoint diagnostic;
+    assert(QBDiagnosticPairOrigin(CGPointMake(334,250),pairTravel,pair,NULL,0,&diagnostic));
+    near(diagnostic.x,334); near(diagnostic.y,250);
+    assert(QBDiagnosticPairOrigin(CGPointMake(-100,10000),pairTravel,pair,NULL,0,&diagnostic));
+    near(diagnostic.x,6); near(diagnostic.y,683);
+    CGRect controls[]={CGRectMake(330,258,44,44),CGRectMake(330,302,44,44)};
+    assert(QBDiagnosticPairOrigin(CGPointMake(334,250),pairTravel,pair,controls,2,&diagnostic));
+    near(diagnostic.x,286); near(diagnostic.y,250);
+    CGRect surrounded[]={CGRectMake(0,0,390,900)};
+    assert(!QBDiagnosticPairOrigin(CGPointMake(334,250),pairTravel,pair,surrounded,1,&diagnostic));
+    CGPoint placement=QBPositionFraction(CGPointMake(100,200),pairTravel);
+    CGSize liveSend=CGSizeMake(44,44);
+    CGRect liveTravel=QBPlacementBounds(CGRectMake(44,0,756,364),liveSend);
+    CGPoint liveIdeal=QBOriginForFraction(placement,liveTravel);
+    assert(QBDiagnosticPairOrigin(liveIdeal,liveTravel,liveSend,NULL,0,&diagnostic));
+    CGPoint after=QBPositionFraction(diagnostic,liveTravel);
+    near(after.x,placement.x); near(after.y,placement.y);
+    puts("BlockTok placement, paging, and diagnostic grouping checks passed.");
     return 0;
 }

@@ -353,6 +353,7 @@ static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArra
 @interface QBReportPreviewController : UIViewController
 @property(nonatomic,copy) NSDictionary *report;
 @property(nonatomic,strong) UIBarButtonItem *sendButton;
+@property(nonatomic,strong) UIButton *uploadIcon;
 @end
 
 @implementation QBReportPreviewController
@@ -364,6 +365,8 @@ static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArra
         target:self action:@selector(cancel)];
     self.sendButton=[[UIBarButtonItem alloc] initWithTitle:@"Send" style:UIBarButtonItemStyleDone target:self action:@selector(upload)];
     self.navigationItem.rightBarButtonItem=self.sendButton;
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(uploadMotionChanged:)
+        name:UIAccessibilityReduceMotionStatusDidChangeNotification object:nil];
     UITextView *preview=[UITextView new];
     preview.editable=NO;
     preview.font=[UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
@@ -384,6 +387,30 @@ static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArra
         [preview.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:12],
         [preview.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-12],
         [preview.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor]]];
+}
+- (void)uploadMotionChanged:(__unused NSNotification *)notice {
+    QBDiagnosticUploadMotion(self.uploadIcon,self.uploadIcon!=nil);
+}
+- (void)showUploadProgress:(BOOL)sending {
+    self.sendButton.enabled=!sending;
+    self.title=sending?@"Sending diagnostics…":@"Redacted diagnostics";
+    if(sending){
+        UIButton *icon=[UIButton buttonWithType:UIButtonTypeCustom];
+        icon.translatesAutoresizingMaskIntoConstraints=NO;
+        icon.tintColor=UIColor.labelColor;
+        [icon setImage:QBDiagnosticGlyph(@"arrow.clockwise") forState:UIControlStateNormal];
+        icon.accessibilityLabel=@"Uploading diagnostics";
+        icon.accessibilityTraits=UIAccessibilityTraitUpdatesFrequently;
+        [NSLayoutConstraint activateConstraints:@[[icon.widthAnchor constraintEqualToConstant:44],
+            [icon.heightAnchor constraintEqualToConstant:44]]];
+        self.uploadIcon=icon;
+        self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithCustomView:icon];
+        [self uploadMotionChanged:nil];
+    }else{
+        QBDiagnosticUploadMotion(self.uploadIcon,NO);
+        self.uploadIcon=nil;
+        self.navigationItem.rightBarButtonItem=self.sendButton;
+    }
 }
 - (void)cancel { [self dismissViewControllerAnimated:YES completion:nil]; }
 - (void)notice:(NSString *)title message:(NSString *)message {
@@ -415,13 +442,13 @@ static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArra
     delegate.limit=1024;
     delegate.data=[NSMutableData data];
     [delegate beginTrace:@"Diagnostic upload request"];
-    self.sendButton.enabled=NO;
-    self.title=@"Sending diagnostics…";
+    [self showUploadProgress:YES];
+    QBSetManualDiagnosticUploadActive(YES);
     __weak QBReportPreviewController *weakSelf=self;
     delegate.reply=^(NSHTTPURLResponse *response, NSData *data){
         QBReportPreviewController *controller=weakSelf;
-        controller.sendButton.enabled=YES;
-        controller.title=@"Redacted diagnostics";
+        QBSetManualDiagnosticUploadActive(NO);
+        [controller showUploadProgress:NO];
         id payload=(response.statusCode==201&&data.length)?[NSJSONSerialization JSONObjectWithData:data options:0 error:NULL]:nil;
         NSString *idText=[payload isKindOfClass:NSDictionary.class]&&[payload[@"id"] isKindOfClass:NSString.class]?payload[@"id"]:nil;
         if(idText.length==36&&[[NSUUID alloc] initWithUUIDString:idText]){
