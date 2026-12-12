@@ -1,0 +1,25 @@
+#include "../BlockTokFeedbackObservation.h"
+#include "../BlockTokOverlayStyle.h"
+#include "../BlockTokUploadIndicator.h"
+#include <assert.h>
+
+int main(void) {
+    assert(QBFeedbackCompareRoom(1,1,1)==QBFeedbackRoomSame);
+    assert(QBFeedbackCompareRoom(1,1,0)==QBFeedbackRoomChanged);
+    assert(QBFeedbackCompareRoom(1,0,1)==QBFeedbackRoomUnknown);
+    assert(QBFeedbackCompareRoom(0,1,0)==QBFeedbackRoomUnknown);
+    assert(QBClampGlyphOpacityPercent(0)==30);
+    assert(QBClampGlyphOpacityPercent(NAN)==50);
+    for(int i=30;i<=70;i+=20)assert(QBClampGlyphOpacityPercent(i)==i);
+    assert(QBClampGlyphOpacityPercent(100)==70);
+    QBUploadIndicator upload={0};
+    QBUploadBegin(&upload,10);
+    assert(QBUploadCurrentPhase(upload,11)==QBUploadSending);
+    // Reading presentation state after reappearance cannot restage the upload.
+    assert(QBUploadCurrentPhase(upload,24)==QBUploadSending);
+    assert(upload.pending==1 && upload.sendingUntil==25);
+    QBUploadFinish(&upload,24,1);
+    assert(QBUploadCurrentPhase(upload,25)==QBUploadReceived);
+    assert(QBUploadCurrentPhase(upload,32)==QBUploadIdle);
+    return 0;
+}
