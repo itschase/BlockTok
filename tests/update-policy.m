@@ -21,6 +21,12 @@ int main(void){ @autoreleasepool {
     assert(QBDiagnosticControlsVisible(YES,NO,YES,NO)==QBQuickSendControlMask);
     assert(QBDiagnosticControlsVisible(YES,YES,YES,YES)==QBQuickSendControlMask);
     assert(QBDiagnosticControlsVisible(YES,YES,NO,YES)==0);
+    assert(QBClampGlyphOpacityPercent(NAN)==50);
+    assert(QBClampGlyphOpacityPercent(0)==30);
+    assert(QBClampGlyphOpacityPercent(30)==30);
+    assert(QBClampGlyphOpacityPercent(50)==50);
+    assert(QBClampGlyphOpacityPercent(70)==70);
+    assert(QBClampGlyphOpacityPercent(100)==70);
     assert(QBClampOpacityPercent(NAN,60)==60);
     assert(QBClampOpacityPercent(INFINITY,55)==55);
     assert(QBClampOpacityPercent(0,60)==40);
