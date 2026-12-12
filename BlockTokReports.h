@@ -134,7 +134,6 @@ static BOOL QBReportKnownStage(NSString *stage) {
             @"Popup still visible",
             @"Native control handled",
             @"Native control not handled",
-            @"TikTok Shop verification redirect observed",
             @"External open accepted by iOS",
             @"External open declined by iOS",
             @"Shop anchor bound",
@@ -184,7 +183,7 @@ static NSArray<NSString *> *QBReportDetails(NSString *scope, NSString *event) {
     NSMutableOrderedSet<NSString *> *details=[NSMutableOrderedSet orderedSet];
     if([scope isEqual:@"external"]||[scope isEqual:@"interruption"]){
         NSRegularExpression *origin=[NSRegularExpression regularExpressionWithPattern:
-            @"\\A(?:URL route: (?:https?|x-safari-https?|other scheme|unverified)|Universal-link-only option: (?:yes|no|not supplied)|(?:Same playback window touch end|Touch-backed control dispatch): (?:[0-9]{1,4} ms ago|not observed within 5 s)|No observed synchronous (?:control|touch) dispatch|Open nested in (?:control dispatch \\(touch event\\)|control dispatch \\(no event supplied\\)|completed touch dispatch)|Platform frame: f(?:[1-9]|[1-3][0-9]) [A-Za-z0-9_.-]{1,80} \\+0x[0-9a-f]{1,16}(?: (?:[+-]\\[[A-Za-z0-9_.$(): +\\-]{1,300}\\]|[_A-Za-z0-9]+))?)\\z"
+            @"\\A(?:URL route: (?:https?|x-safari-https?|other scheme|unverified)|Universal-link-only option: (?:yes|no|not supplied)|No observed synchronous (?:control|touch) dispatch|Open nested in (?:control dispatch \\(touch event\\)|control dispatch \\(no event supplied\\)|completed touch dispatch)|Platform frame: f(?:[1-9]|[1-3][0-9]) [A-Za-z0-9_.-]{1,80} \\+0x[0-9a-f]{1,16}(?: (?:[+-]\\[[A-Za-z0-9_.$(): +\\-]{1,300}\\]|[_A-Za-z0-9]+))?)\\z"
             options:0 error:NULL];
         for(NSString *piece in [event componentsSeparatedByString:@" | "]){
             if(details.count>=13)break;

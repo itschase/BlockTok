@@ -4292,13 +4292,13 @@ static void QBObserveExternalOpenRequests(void) {
             QBController *playback=QBDiagPlayback(nil);
             UIWindow *playbackWindow=playback.feed.viewIfLoaded.window;
             CFTimeInterval inputNow=CACurrentMediaTime();
-            QBIncident(@"External open",[NSString stringWithFormat:
+            QBIncident(@"Local handoff",[NSString stringWithFormat:
                 @"#%lu | Type: observed | Handoff prelude: input timing only | Same playback window touch end: %@ | Touch-backed control dispatch: %@",
                 (unsigned long)observedOperation,
                 QBExternalInputAge(inputNow,QBExternalLastTouchAt,QBExternalLastTouchWindow,playbackWindow),
                 QBExternalInputAge(inputNow,QBExternalLastTouchControlAt,QBExternalLastTouchControlWindow,playbackWindow)],nil);
             if(playback.liveHostPlayback&&QBIsLiveShopVerificationRoute(url))
-                QBIncident(@"External open",[NSString stringWithFormat:
+                QBIncident(@"Local handoff",[NSString stringWithFormat:
                     @"#%lu | Type: observed | Handoff prelude: recognized route | Diag: TikTok Shop verification redirect observed",
                     (unsigned long)observedOperation],nil);
             QBTraceLiveInterruptionLink([kind isEqual:@"web"]?@"web request;":
