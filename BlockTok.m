@@ -485,6 +485,8 @@ static NSString *QBLiveDeviceModel(void) {
 }
 static CFTimeInterval QBLiveTraceEpoch,QBLivePreviousTraceTime;
 static NSMutableArray<NSArray *> *QBReportTrace,*QBReportMarks;
+// Parallel to QBLiveTrace; only acknowledged upload rows are pruned.
+static NSMutableArray *QBTraceReportSources;
 static NSMutableArray<NSArray *> *QBReportExternalOpens;
 static NSMutableArray<NSArray *> *QBReportNativeActions;
 static NSMutableOrderedSet<NSArray *> *QBReportContexts;
@@ -503,6 +505,7 @@ static void QBTraceEvent(NSString *scope, NSString *event, NSString *context) {
     }
     if(!QBLiveTrace){
         QBLiveTrace=[NSMutableArray array];
+        QBTraceReportSources=[NSMutableArray array];
         QBLiveTraceEpoch=now;
     }
     NSString *entry=[NSString stringWithFormat:@"[%@] %@%@",scope,context.length?[NSString stringWithFormat:@"[%@] ",context]:@"",event];
@@ -510,13 +513,15 @@ static void QBTraceEvent(NSString *scope, NSString *event, NSString *context) {
     QBLivePreviousTraceEvent=entry;
     QBLivePreviousTraceTime=now;
     [QBLiveTrace addObject:[NSString stringWithFormat:@"+%.1fs %@",now-QBLiveTraceEpoch,entry]];
-    if(QBLiveTrace.count>512){[QBLiveTrace removeObjectAtIndex:0];QBLiveEarlierEvents++;}
+    [QBTraceReportSources addObject:NSNull.null];
+    if(QBLiveTrace.count>512){[QBLiveTrace removeObjectAtIndex:0];[QBTraceReportSources removeObjectAtIndex:0];QBLiveEarlierEvents++;}
     if(QBDeepDiagnostics()){
         BOOL mark=[scope isEqual:@"Marked miss"];
         if(!QBReportTrace)QBReportTrace=[NSMutableArray array];
         if(!QBReportMarks)QBReportMarks=[NSMutableArray array];
         NSMutableArray *trace=mark?QBReportMarks:QBReportTrace;
         NSArray *row=@[@(now-QBLiveTraceEpoch),scope,event];
+        QBTraceReportSources[QBTraceReportSources.count-1]=row;
         [trace addObject:row];
         if(trace.count>(mark?32:420))[trace removeObjectAtIndex:0];
         if([scope isEqual:@"External open"]){
@@ -1860,7 +1865,7 @@ static __weak QBController *QBActiveSearchPlayback;
             [QBReportNativeActions removeAllObjects];
             [QBReportContexts removeAllObjects];QBReportContextUntil=0;QBResetLiveDiagBlock();
             QBLastLiveManualTapAt=0;QBLastLiveManualTapVisit=0;QBLastLiveManualTapController=nil;
-            [QBLiveTrace removeAllObjects];QBLiveEarlierEvents=0;
+            [QBLiveTrace removeAllObjects];[QBTraceReportSources removeAllObjects];QBLiveEarlierEvents=0;
             QBLivePreviousTraceEvent=nil;QBLiveTraceEpoch=CACurrentMediaTime();
         }]];
     }
@@ -2970,7 +2975,7 @@ static QBOverlayPosition *QBMakeOverlay(QBController *c, UIView *root, BOOL feed
 static void QBMaybeShowUpdateNotice(void) {
     NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
     NSString *version=QBAvailableUpdate[@"version"];
-    if(!QBUpdateNoticeEligible([defaults boolForKey:QBUpdateOptIn],version,[defaults stringForKey:QBUpdateLastNotice]))return;
+    if(!QBUpdateNoticeEligible(QBUpdateNoticesEnabled(defaults),version,[defaults stringForKey:QBUpdateLastNotice]))return;
     QBController *control=QBActiveFeed;
     UIView *root=control.feed.viewIfLoaded;
     UIWindow *window=root.window;
@@ -2978,7 +2983,7 @@ static void QBMaybeShowUpdateNotice(void) {
     if(!control||control.busy||control.feedbackActive||!QBVerifiedForYou(control.feed)||
        !QBUpdateCanPresent(window,presenter,root)||![root isDescendantOfView:presenter.viewIfLoaded]||
        !QBCenter(root,window)||[presenter isKindOfClass:UIAlertController.class])return;
-    NSString *title=[NSString stringWithFormat:@"BlockTok %@ available",version];
+    NSString *title=[NSString stringWithFormat:@"BlockTok %@ available · View update",version];
     UIButton *notice=[UIButton buttonWithType:UIButtonTypeSystem];
     [notice setTitle:title forState:UIControlStateNormal];
     [notice setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];

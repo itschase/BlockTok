@@ -56,7 +56,7 @@ BlockTok is a **dylib**, not a standalone app. It does not include TikTok. You�
 
 ### Update a preview build
 
-Numbered previews check a separate feed. With foreground checks turned on, a newer build is announced once on For You. Tap the notice, or open **BlockTok Settings > BlockTok updates > Check for updates**.
+Numbered previews check a separate feed. Foreground checks are on by default unless you turn them off. A newer build is announced once on For You. Tap the notice, or open **BlockTok Settings > BlockTok updates > Check for updates**.
 If a newer preview is offered, download and export the verified files. Stable builds stay on
 the stable release channel. A downloaded dylib cannot replace the installed one on stock iOS:
 use the same signing and install flow above, with the same bundle ID.
@@ -88,7 +88,7 @@ Before an automatic block, BlockTok checks the enabled setting, signed-in accoun
 
 ## Updates
 
-Open **BlockTok Settings → BlockTok updates → Check for updates**. You can also opt in to a foreground check at most once per day. The check compares installed BlockTok against the latest public stable version, not previews or TikTok’s app version.
+Open **BlockTok Settings → BlockTok updates → Check for updates**. Foreground notices are on by default and can be turned off. These notices never install or replace the signed app. The check compares installed BlockTok against the latest public stable version, not previews or TikTok’s app version.
 
 If a newer stable release exists, choose **Download BlockTok** and then **Export verified files**. BlockTok checks the dylib against the release’s SHA-256 file. Both files come from GitHub HTTPS; the checksum verifies download integrity, not an independent signature. A downloaded dylib cannot replace bundled code on stock iOS. Export it, then sign and install it through the same sideload setup.
 
@@ -108,7 +108,7 @@ If BlockTok missed a Shop or Short Drama post and you had to block it yourself, 
 
 1. Deep diagnostics runs locally by default unless you previously turned it off. The first time For You is ready, BlockTok asks whether to enable automatic public uploads. **Not now** keeps logs local. Hold the **gray ×** on For You for about five seconds to change either setting.
 2. Reproduce the issue. For a missed Shop or Drama post in **For You** or **opened Search playback**, tap the **orange flag** while the post is still on screen, before opening the product link or swiping. Use the flag **instead of** the red button for this test: it records what BlockTok saw first, then runs the normal manual block, respecting your confirmation setting.
-3. Once you enable automatic uploads, opening the app starts one public GitHub issue per app process. BlockTok sends handoff evidence when observed and appends new events every 30 seconds while the app is active. Returning from the background continues the same issue. You can also use **Send diagnostics** to preview and send a separate report.
+3. Once you enable automatic uploads, opening the app starts one public GitHub issue per app process. BlockTok batches new redacted events every five minutes while active, including any captured handoff evidence. Returning from the background continues the same issue. The confirmed batch is removed from the local session timeline only after receipt; failures and events recorded during the upload stay available. You can also use **Send diagnostics** to preview and send a separate report.
 4. If you’re opening a [GitHub issue](https://github.com/itschase/BlockTok/issues), include the **Report ID** shown after sending and a short note about where it happened and what you expected. Don’t paste an IPA, signing files, or verification links.
 
 ### When deeper logs help

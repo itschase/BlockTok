@@ -1,3 +1,5 @@
+#import "BlockTokSessionPolicy.h"
+
 static NSString *QBReportScope(NSString *scope) {
     if([scope isEqual:@"BlockTok network"])return @"network";
     if([scope isEqual:@"Marked miss"])return @"miss";
@@ -286,14 +288,14 @@ static NSString *QBExternalRecovery(BOOL returned, NSUInteger returnVisit, NSUIn
     if(key&&!cover&&player)return @"success";
     return expired?@"not_verified":nil;
 }
-static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArray *> *marks,
-                                      NSString *blocktok, NSString *tiktok, NSString *ios) {
+static NSDictionary *QBRedactedReportWithSources(NSArray<NSArray *> *recent, NSArray<NSArray *> *marks,
+                                      NSString *blocktok, NSString *tiktok, NSString *ios, NSArray **selectedSources) {
     NSPredicate *version=[NSPredicate predicateWithFormat:@"SELF MATCHES %@",@"[0-9]{1,3}\\.[0-9]{1,3}(\\.[0-9]{1,3})?"];
     for(id value in @[blocktok?:NSNull.null,tiktok?:NSNull.null,ios?:NSNull.null])
         if(![value isKindOfClass:NSString.class]||![version evaluateWithObject:value])return nil;
     NSArray *ordered=[[NSOrderedSet orderedSetWithArray:[recent arrayByAddingObjectsFromArray:marks]].array sortedArrayWithOptions:NSSortStable usingComparator:
         ^NSComparisonResult(NSArray *a,NSArray *b){return [a[0] compare:b[0]];}];
-    NSMutableArray *events=[NSMutableArray array];
+    NSMutableArray *events=[NSMutableArray array],*sources=[NSMutableArray array];
     for(NSArray *entry in ordered){
         NSString *scope=QBReportScope(entry[1]);
         NSString *event=entry[2];
@@ -304,8 +306,10 @@ static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArra
             if(![scanner scanLongLong:&operation]||operation<1||operation>100000)operation=0;
         }
         NSArray *details=QBReportDetails(scope,event);
-        for(NSString *code in QBReportCodes(scope,event))
+        for(NSString *code in QBReportCodes(scope,event)){
             [events addObject:@[@(llround([entry[0] doubleValue]*1000)),scope,code,@(operation),details]];
+            if(selectedSources)[sources addObject:entry];
+        }
     }
     // Bound the encoded report too: detailed UI-class traces can otherwise
     // reach the transport limit well before the number-of-events limit.
@@ -319,13 +323,31 @@ static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArra
         NSUInteger i=0;
         while(i<events.count&&(events.count>600||bytes>143360)){
             if(QBReportEventPriority(events[i])!=priority){i++;continue;}
-            bytes-=sizes[i].unsignedIntegerValue;
-            [sizes removeObjectAtIndex:i];
-            [events removeObjectAtIndex:i];
+            // A session batch is acknowledged by raw event, so its projected
+            // rows must stay together even at the redacted budget boundary.
+            if(selectedSources){
+                NSArray *source=sources[i];
+                for(NSUInteger j=sources.count;j>0;j--){
+                    NSUInteger at=j-1;
+                    if(![sources[at] isEqual:source])continue;
+                    bytes-=sizes[at].unsignedIntegerValue;
+                    [sizes removeObjectAtIndex:at];[events removeObjectAtIndex:at];[sources removeObjectAtIndex:at];
+                }
+                i=0;
+            }else{
+                bytes-=sizes[i].unsignedIntegerValue;
+                [sizes removeObjectAtIndex:i];[events removeObjectAtIndex:i];
+            }
         }
     }
     if(!events.count)return nil;
+    if(selectedSources)*selectedSources=[NSOrderedSet orderedSetWithArray:sources].array;
     return @{@"schema":@2,@"blocktok":blocktok,@"tiktok":tiktok,@"ios":ios,@"events":events};
+}
+
+static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArray *> *marks,
+                                      NSString *blocktok, NSString *tiktok, NSString *ios) {
+    return QBRedactedReportWithSources(recent,marks,blocktok,tiktok,ios,NULL);
 }
 
 @interface QBReportPreviewController : UIViewController
@@ -420,7 +442,7 @@ static CFTimeInterval QBAutoReportShareFrom;
 static BOOL QBAutoReportEnabled(void) {
     return [[NSUserDefaults.standardUserDefaults stringForKey:QBAutoReportChoiceKey] isEqualToString:@"allow"];
 }
-static NSDictionary *QBReportSnapshot(void) {
+static NSDictionary *QBReportSnapshot(NSArray **selectedSources) {
     NSArray *recent=[[(QBReportTrace?:@[]) arrayByAddingObjectsFromArray:QBReportContexts.array?:@[]]
         arrayByAddingObjectsFromArray:QBReportNativeActions?:@[]];
     NSArray *marks=[(QBReportMarks?:@[]) arrayByAddingObjectsFromArray:QBReportExternalOpens?:@[]];
@@ -431,42 +453,47 @@ static NSDictionary *QBReportSnapshot(void) {
         recent=[recent filteredArrayUsingPredicate:eligible];
         marks=[marks filteredArrayUsingPredicate:eligible];
     }
-    return QBRedactedReport(recent,marks,@BLOCKTOK_VERSION,
-        [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"],UIDevice.currentDevice.systemVersion);
+    return QBRedactedReportWithSources(recent,marks,@BLOCKTOK_VERSION,
+        [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"],UIDevice.currentDevice.systemVersion,selectedSources);
 }
 
 static NSTimer *QBSessionReportTimer;
 static NSURLSessionDataTask *QBSessionReportTask;
 static BOOL QBConsentPromptInFlight;
 static NSString *QBSessionReportToken;
-static NSSet<NSArray *> *QBSessionReportedRows;
-static BOOL QBSessionReportBusy,QBSessionReportOpened,QBSessionReportPending,QBSessionReportPendingHandoff;
-static CFTimeInterval QBSessionReportRetryAt;
+static const NSTimeInterval QBSessionReportInterval=QBSessionUploadIntervalSeconds;
+static BOOL QBSessionReportBusy,QBSessionReportOpened;
+static CFTimeInterval QBSessionReportNextAt;
+static void QBDiscardAcknowledgedRows(NSArray *sources) {
+    if(!sources.count)return;
+    NSSet *received=[NSSet setWithArray:sources];
+    [QBReportTrace removeObjectsInArray:sources];[QBReportMarks removeObjectsInArray:sources];
+    [QBReportExternalOpens removeObjectsInArray:sources];[QBReportNativeActions removeObjectsInArray:sources];
+    for(NSArray *row in sources)[QBReportContexts removeObject:row];
+    for(NSUInteger i=QBTraceReportSources.count;i>0;i--){
+        if(![received containsObject:QBTraceReportSources[i-1]])continue;
+        [QBTraceReportSources removeObjectAtIndex:i-1];[QBLiveTrace removeObjectAtIndex:i-1];
+    }
+}
 static void QBFlushSessionReport(BOOL handoff) {
     UIApplication *app=UIApplication.sharedApplication;
     if(!QBDeepDiagnostics()||!QBAutoReportEnabled()||(!handoff&&app.applicationState!=UIApplicationStateActive))return;
-    if(QBSessionReportBusy){
-        QBSessionReportPending=YES;
-        QBSessionReportPendingHandoff|=handoff;
-        return;
-    }
-    if(CACurrentMediaTime()<QBSessionReportRetryAt)return;
+    CFTimeInterval now=CACurrentMediaTime();
+    if(!QBSessionBatchDue(now,QBSessionReportNextAt,QBSessionReportBusy))return;
+    QBSessionReportNextAt=now+QBSessionReportInterval;
     if(!QBSessionReportToken){
         QBSessionReportToken=NSUUID.UUID.UUIDString;
         QBTraceEvent(@"Interruption",@"Session became active | Type: observed",nil);
     }
-    NSDictionary *snapshot=QBReportSnapshot();
-    if(!snapshot)return;
-    NSArray *rows=snapshot[@"events"];
-    NSMutableArray *newRows=[NSMutableArray array];
-    for(NSArray *row in rows)if(![QBSessionReportedRows containsObject:row])[newRows addObject:row];
-    if(!newRows.count)return;
-    NSMutableDictionary *delta=[snapshot mutableCopy];
-    delta[@"events"]=newRows;
+    NSArray *sources=nil;
+    NSDictionary *snapshot=QBReportSnapshot(&sources);
+    if(!snapshot||!sources.count)return;
+    BOOL opening=!QBSessionReportOpened;
     NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:
         [NSURL URLWithString:@"https://apps.itschase.workers.dev/api/blocktok/v1/session"]];
-    request.HTTPMethod=QBSessionReportOpened?@"PATCH":@"POST";
-    request.HTTPBody=[NSJSONSerialization dataWithJSONObject:delta options:0 error:NULL];
+    request.HTTPMethod=opening?@"POST":@"PATCH";
+    request.HTTPBody=[NSJSONSerialization dataWithJSONObject:snapshot options:0 error:NULL];
+    if(!request.HTTPBody.length)return;
     [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
     [request setValue:QBSessionReportToken forHTTPHeaderField:@"BlockTok-Session"];
     [request setValue:@"public-session-v1" forHTTPHeaderField:@"BlockTok-Report-Visibility"];
@@ -484,7 +511,7 @@ static void QBFlushSessionReport(BOOL handoff) {
             backgroundTask=UIBackgroundTaskInvalid;
         }
     }];
-    QBSessionReportBusy=YES;QBSessionReportPending=NO;QBSessionReportPendingHandoff=NO;
+    QBSessionReportBusy=YES;
     delegate.reply=^(NSHTTPURLResponse *response,NSData *data){
         task=nil;QBSessionReportTask=nil;
         if(backgroundTask!=UIBackgroundTaskInvalid){
@@ -494,15 +521,15 @@ static void QBFlushSessionReport(BOOL handoff) {
         id result=data.length?[NSJSONSerialization JSONObjectWithData:data options:0 error:NULL]:nil;
         BOOL hasIssue=[result isKindOfClass:NSDictionary.class]&&[result[@"issue"] isKindOfClass:NSNumber.class]&&[result[@"issue"] integerValue]>0;
         if(hasIssue)QBSessionReportOpened=YES;
-        if(hasIssue&&(response.statusCode==200||response.statusCode==201)){
-            NSMutableSet *reported=[QBSessionReportedRows mutableCopy]?:[NSMutableSet set];
-            [reported addObjectsFromArray:newRows];
-            QBSessionReportedRows=reported.count<=3000?[reported copy]:[NSSet setWithArray:rows];
-        }else{
-            QBSessionReportRetryAt=CACurrentMediaTime()+60;
+        // A POST 200 can mean that only an existing issue was found. Do
+        // not discard any rows until the opening body or append is confirmed.
+        if(QBSessionReceiptAcknowledges(opening,response.statusCode,hasIssue)&&QBAutoReportEnabled()){
+            QBDiscardAcknowledgedRows(sources);
+        }else if(response.statusCode==429){
+            double retry=[[response valueForHTTPHeaderField:@"Retry-After"] doubleValue];
+            if(retry>0)QBSessionReportNextAt=MAX(QBSessionReportNextAt,CACurrentMediaTime()+MIN(86400,retry));
         }
         QBSessionReportBusy=NO;
-        if(QBSessionReportPending)QBFlushSessionReport(QBSessionReportPendingHandoff);
     };
     NSURLSession *session=[NSURLSession sessionWithConfiguration:config delegate:delegate delegateQueue:NSOperationQueue.mainQueue];
     task=[session dataTaskWithRequest:request];
@@ -513,15 +540,18 @@ static void QBFlushSessionReport(BOOL handoff) {
 static void QBUpdateSessionReporting(void) {
     [QBSessionReportTimer invalidate];QBSessionReportTimer=nil;
     if(!QBDeepDiagnostics()||!QBAutoReportEnabled()){
-        QBSessionReportPending=NO;QBSessionReportPendingHandoff=NO;
+        QBSessionReportNextAt=0;
         [QBSessionReportTask cancel];
         return;
     }
     if(UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
-    QBSessionReportTimer=[NSTimer scheduledTimerWithTimeInterval:30 repeats:YES block:^(__unused NSTimer *timer){
+    CFTimeInterval now=CACurrentMediaTime();
+    if(QBSessionReportNextAt<=0)QBSessionReportNextAt=now+QBSessionReportInterval;
+    NSTimeInterval wait=MAX(QBSessionReportBusy?1.0:0.05,QBSessionReportNextAt-now);
+    QBSessionReportTimer=[NSTimer scheduledTimerWithTimeInterval:wait repeats:NO block:^(__unused NSTimer *timer){
         QBFlushSessionReport(NO);
+        QBUpdateSessionReporting();
     }];
-    QBFlushSessionReport(NO);
 }
 
 static void QBAskAutoReporting(UIWindow *window,BOOL fromSettings) {
@@ -534,7 +564,7 @@ static void QBAskAutoReporting(UIWindow *window,BOOL fromSettings) {
     if(!presenter||presenter!=window.rootViewController||
        presenter.viewIfLoaded.window!=window||presenter.isBeingDismissed||presenter.transitionCoordinator)return;
     UIAlertController *dialog=[UIAlertController alertControllerWithTitle:@"Share diagnostics automatically?"
-        message:@"Help resolve BlockTok bugs. If you enable this, BlockTok creates a public GitHub issue each time the app starts and sends new redacted diagnostics every 30 seconds while the app is active. Anyone can read those issues. You can stop future uploads in BlockTok Settings. Choosing Not now keeps automatic uploads off."
+        message:@"Help resolve BlockTok bugs. If you enable this, BlockTok creates one public GitHub issue per app session and uploads new redacted diagnostics every five minutes while the app is active. Confirmed entries are cleared locally. Anyone can read those issues. You can stop future uploads in BlockTok Settings. Choosing Not now keeps automatic uploads off."
         preferredStyle:UIAlertControllerStyleAlert];
     [dialog addAction:[UIAlertAction actionWithTitle:@"Not now" style:UIAlertActionStyleCancel handler:^(__unused UIAlertAction *action){
         [defaults setObject:@"deny" forKey:QBAutoReportChoiceKey];
@@ -543,7 +573,7 @@ static void QBAskAutoReporting(UIWindow *window,BOOL fromSettings) {
     [dialog addAction:[UIAlertAction actionWithTitle:@"Enable automatic uploads" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
         QBAutoReportShareFrom=CACurrentMediaTime();
         [defaults setObject:@"allow" forKey:QBAutoReportChoiceKey];
-        QBConsentPromptInFlight=NO;QBSessionReportRetryAt=0;
+        QBConsentPromptInFlight=NO;QBSessionReportNextAt=0;
         QBTraceEvent(@"Interruption",@"Session became active | Type: observed",nil);
         QBUpdateSessionReporting();
     }]];

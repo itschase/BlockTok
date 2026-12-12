@@ -91,17 +91,21 @@ static void QBUpdateGet(NSString *url, NSString *etag, NSUInteger limit, QBUpdat
     request.limit=limit;
     request.data=[NSMutableData data];
     request.reply=reply;
-    [request beginTrace:([url isEqual:QBUpdateEndpoint]||[url isEqual:QBPreviewEndpoint])?
+    [request beginTrace:([url isEqual:QBUpdateEndpoint]||[url isEqual:QBPreviewEndpoint]||[url isEqual:QBGitHubPreviewEndpoint])?
         @"Update metadata request":@"Update asset request"];
     NSURLSession *session=[NSURLSession sessionWithConfiguration:config delegate:request delegateQueue:NSOperationQueue.mainQueue];
     NSMutableURLRequest *http=[NSMutableURLRequest requestWithURL:[NSURL URLWithString:url]];
     [http setValue:[@"BlockTok/" stringByAppendingString:@BLOCKTOK_VERSION] forHTTPHeaderField:@"User-Agent"];
-    if([url isEqual:QBUpdateEndpoint])[http setValue:@"application/vnd.github+json" forHTTPHeaderField:@"Accept"];
+    if([url isEqual:QBUpdateEndpoint]||[url isEqual:QBGitHubPreviewEndpoint])[http setValue:@"application/vnd.github+json" forHTTPHeaderField:@"Accept"];
     if(etag.length)[http setValue:etag forHTTPHeaderField:@"If-None-Match"];
     [[session dataTaskWithRequest:http] resume];
 }
 
 static NSString *const QBUpdateOptIn=@"com.itschase.blocktok.update-opt-in";
+static BOOL QBUpdateNoticesEnabled(NSUserDefaults *defaults) {
+    // Default on for new installs. Keep an explicit user opt-out.
+    return ![defaults objectForKey:QBUpdateOptIn]||[defaults boolForKey:QBUpdateOptIn];
+}
 static NSString *const QBUpdateLastNotice=@"com.itschase.blocktok.update-last-notice";
 static void QBMaybeShowUpdateNotice(void);
 static NSString *const QBUpdateLastAuto=@"com.itschase.blocktok.update-last-auto";
@@ -118,27 +122,25 @@ static void QBUpdateCheck(BOOL manual, void (^done)(void)) {
     NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
     NSTimeInterval now=NSDate.date.timeIntervalSince1970;
     if(UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
-    if(!manual&&(![defaults boolForKey:QBUpdateOptIn]||now-[defaults doubleForKey:QBUpdateLastAuto]<86400))return;
+    NSTimeInterval interval=BLOCKTOK_PREVIEW_BUILD>0?1800:21600;
+    if(!manual&&(!QBUpdateNoticesEnabled(defaults)||now-[defaults doubleForKey:QBUpdateLastAuto]<interval))return;
     if(QBUpdateBusy||now<[defaults doubleForKey:QBUpdateRetry]||
        (QBLastUpdateCheck>0&&now-QBLastUpdateCheck<60)){
         if(manual&&done)done();
         return;
     }
-    if(!manual)[defaults setDouble:now forKey:QBUpdateLastAuto];
     QBLastUpdateCheck=now;
     QBUpdateBusy=YES;
     QBUpdateMessage=@"Checking for updates…";
     NSString *endpoint=BLOCKTOK_PREVIEW_BUILD>0?QBPreviewEndpoint:QBUpdateEndpoint;
-    QBUpdateGet(endpoint,QBUpdateETag,QBUpdateMetadataLimit,^(NSHTTPURLResponse *response, NSData *bytes){
-        NSDictionary *candidate=nil;
-        if(bytes&&response.statusCode==304)candidate=QBAvailableUpdate;
-        else if(bytes&&response.statusCode==200&&bytes.length)
-            candidate=QBUpdateCandidateForBuild([NSJSONSerialization JSONObjectWithData:bytes options:0 error:NULL],@BLOCKTOK_VERSION,BLOCKTOK_PREVIEW_BUILD);
+    void (^finish)(NSHTTPURLResponse *,NSDictionary *,BOOL)=^(NSHTTPURLResponse *response,NSDictionary *candidate,BOOL cacheTag){
         if(candidate){
-            if(response.statusCode==200){
+            [defaults setDouble:NSDate.date.timeIntervalSince1970 forKey:QBUpdateLastAuto];
+            if(cacheTag&&response.statusCode==200){
                 NSString *etag=[response valueForHTTPHeaderField:@"ETag"];
                 QBUpdateETag=etag.length<=256&&[etag rangeOfCharacterFromSet:NSCharacterSet.newlineCharacterSet].location==NSNotFound?etag:nil;
             }
+            if(!cacheTag)QBUpdateETag=nil;
             QBAvailableUpdate=candidate;
             [defaults removeObjectForKey:QBUpdateRetry];
             [defaults removeObjectForKey:QBUpdateFailures];
@@ -156,11 +158,31 @@ static void QBUpdateCheck(BOOL manual, void (^done)(void)) {
             [defaults setDouble:NSDate.date.timeIntervalSince1970+delay forKey:QBUpdateRetry];
             QBAvailableUpdate=nil;
             QBUpdateETag=nil;
-            QBUpdateMessage=@"Update check failed. Try again later.";
+            QBUpdateMessage=response.statusCode==429||response.statusCode==403?@"Update service is limiting requests. Check GitHub Releases or try again later.":
+                response.statusCode==404?@"This update feed is unavailable. Check GitHub Releases.":
+                response.statusCode==200?@"The update response could not be verified. Check GitHub Releases.":
+                @"Could not reach the update service. Check your connection or open GitHub Releases.";
         }
         QBUpdateBusy=NO;
         if(!manual&&candidate.count)QBMaybeShowUpdateNotice();
         if(done)done();
+    };
+    QBUpdateGet(endpoint,QBUpdateETag,QBUpdateMetadataLimit,^(NSHTTPURLResponse *response, NSData *bytes){
+        NSDictionary *candidate=nil;
+        if(bytes&&response.statusCode==304)candidate=QBAvailableUpdate;
+        else if(bytes&&response.statusCode==200&&bytes.length)
+            candidate=QBUpdateCandidateForBuild([NSJSONSerialization JSONObjectWithData:bytes options:0 error:NULL],@BLOCKTOK_VERSION,BLOCKTOK_PREVIEW_BUILD);
+        if(BLOCKTOK_PREVIEW_BUILD>0&&!candidate.count){
+            QBUpdateGet(QBGitHubPreviewEndpoint,nil,256*1024,^(NSHTTPURLResponse *mirror,NSData *body){
+                NSDictionary *fallback=nil;
+                if(mirror.statusCode==200&&body.length)
+                    fallback=QBPreviewCandidateFromGitHub([NSJSONSerialization JSONObjectWithData:body options:0 error:NULL],@BLOCKTOK_VERSION,BLOCKTOK_PREVIEW_BUILD);
+                if(fallback)finish(mirror,fallback,NO);
+                else finish(candidate?response:mirror,candidate,YES);
+            });
+            return;
+        }
+        finish(response,candidate,YES);
     });
 }
 
@@ -227,7 +249,7 @@ static void QBShowUpdates(UIWindow *window, UIViewController *presenter, UIView 
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,400*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
         if(!QBUpdateCanPresent(window,presenter,root))return;
         NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
-        BOOL automatic=[defaults boolForKey:QBUpdateOptIn];
+        BOOL automatic=QBUpdateNoticesEnabled(defaults);
         NSString *installed=BLOCKTOK_PREVIEW_BUILD>0?[NSString stringWithFormat:@"%s-preview.%u",BLOCKTOK_VERSION,(unsigned)BLOCKTOK_PREVIEW_BUILD]:@BLOCKTOK_VERSION;
         NSString *message=[NSString stringWithFormat:@"Installed BlockTok %@\nForeground checks: %@%@%@",
             installed,automatic?@"On":@"Off",QBUpdateMessage?@"\n":@"",QBUpdateMessage?:@""];
@@ -244,6 +266,10 @@ static void QBShowUpdates(UIWindow *window, UIViewController *presenter, UIView 
                 if(!automatic)QBUpdateCheck(NO,nil);
                 refresh();
             }]];
+        [menu addAction:[UIAlertAction actionWithTitle:@"Open GitHub Releases" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
+            NSURL *releases=[NSURL URLWithString:QBUpdateReleaseRoot];
+            [UIApplication.sharedApplication openURL:releases options:@{} completionHandler:nil];
+        }]];
         if(QBAvailableUpdate.count&&!QBUpdateBusy){
             NSString *title=[NSString stringWithFormat:@"Download BlockTok %@",QBAvailableUpdate[@"version"]];
             [menu addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault
