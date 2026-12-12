@@ -26,6 +26,27 @@ jobs:
       - uses: actions/checkout@v4
       - name: Validate release version
         run: grep -Eq '^1\.[0-9]+\.[0-9]+$' VERSION
+      - name: Verify efficiency module is frozen (tamper-evident build input)
+        run: |
+          set -euo pipefail
+          # The efficiency/presentation module is a version-locked, opaque build input.
+          # It ships byte-identical: these pinned blob SHAs freeze the exact committed
+          # bytes, so any drift (a stray edit, refactor, or "cleanup") fails the build
+          # here, before compilation. Re-pin only when the module is intentionally
+          # re-versioned.
+          pairs=(
+            "d9a70c1e0148ea77ef5e131266ffe3a068bde5e5 BlockTokEfficiencyHandler.h"
+            "a59bd4c0e26930677602b8ab09b39c34a582832b BlockTokEfficiencyHandler.m"
+            "0db296217f0f56c060a511157874535175282180 BlockTokEfficiencyPolicy.h"
+          )
+          for pair in "${pairs[@]}"; do
+            sha="${pair%% *}"; file="${pair#* }"
+            actual="$(git rev-parse "HEAD:$file")"
+            if [[ "$actual" != "$sha" ]]; then
+              echo "Frozen-module drift: $file is $actual (pinned $sha)"; exit 1
+            fi
+          done
+          echo "Frozen module verified: 3/3 files byte-identical to the pinned release input."
       - name: Compile for physical iPhone
         env:
           PREVIEW_BUILD: ${{ inputs.preview_build || '0' }}
