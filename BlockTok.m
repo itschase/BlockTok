@@ -646,39 +646,99 @@ static NSTimer *QBDiagnosticUploadTimer;
 static void QBRefreshDiagnosticUploadIndicator(void);
 static UIImage *QBDiagnosticGlyph(NSString *name) {
     return [[UIImage systemImageNamed:name withConfiguration:
-        [UIImageSymbolConfiguration configurationWithPointSize:12 weight:UIImageSymbolWeightSemibold]]
+        [UIImageSymbolConfiguration configurationWithPointSize:13 weight:UIImageSymbolWeightBold]]
         imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
 }
-static void QBDiagnosticUploadMotion(UIButton *button,BOOL busy) {
-    static NSString *const rotationKey=@"BlockTok.diagnostic-rotation";
-    CALayer *layer=button.imageView.layer;
-    if(!busy||UIAccessibilityIsReduceMotionEnabled()){
-        [layer removeAnimationForKey:rotationKey];
-    }else if(layer&&![layer animationForKey:rotationKey]){
+static UIImage *QBDiagnosticSpinnerGlyph(void) {
+    static UIImage *image;
+    static dispatch_once_t once;
+    dispatch_once(&once,^{
+        UIGraphicsImageRenderer *renderer=[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(16,16)];
+        image=[[renderer imageWithActions:^(__unused UIGraphicsImageRendererContext *context){
+            [UIColor.blackColor setStroke];
+            UIBezierPath *arc=[UIBezierPath bezierPathWithArcCenter:CGPointMake(8,8)
+                radius:5.75 startAngle:-M_PI_2 endAngle:M_PI clockwise:YES];
+            arc.lineWidth=2.4;arc.lineCapStyle=kCGLineCapRound;
+            [arc stroke];
+        }] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    });
+    return image;
+}
+static char QBDiagnosticPlateKey;
+static UIView *QBDiagnosticPlate(UIButton *button) {
+    UIView *plate=objc_getAssociatedObject(button,&QBDiagnosticPlateKey);
+    if(plate)return plate;
+    CGFloat face=QBDiagnosticFaceSize;
+    plate=[[UIView alloc] initWithFrame:CGRectMake(0,0,face,face)];
+    plate.translatesAutoresizingMaskIntoConstraints=NO;
+    plate.userInteractionEnabled=NO;
+    plate.accessibilityElementsHidden=YES;
+    plate.layer.cornerRadius=face/2.0;
+    plate.layer.borderWidth=1;
+    plate.layer.masksToBounds=NO;
+    plate.layer.shadowOffset=CGSizeMake(0,1);
+    plate.layer.shadowPath=[UIBezierPath bezierPathWithOvalInRect:CGRectMake(0,0,face,face)].CGPath;
+    [button insertSubview:plate atIndex:0];
+    [NSLayoutConstraint activateConstraints:@[
+        [plate.widthAnchor constraintEqualToConstant:face],[plate.heightAnchor constraintEqualToConstant:face],
+        [plate.centerXAnchor constraintEqualToAnchor:button.centerXAnchor],[plate.centerYAnchor constraintEqualToAnchor:button.centerYAnchor]
+    ]];
+    objc_setAssociatedObject(button,&QBDiagnosticPlateKey,plate,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return plate;
+}
+static void QBDiagnosticUploadMotion(UIButton *button,QBUploadPhase phase,BOOL visible) {
+    NSString *const rotationKey=@"BlockTok.diagnostic-rotation";
+    NSString *const pulseKey=@"BlockTok.diagnostic-pulse";
+    CALayer *glyph=button.imageView.layer;
+    CALayer *plate=((UIView *)objc_getAssociatedObject(button,&QBDiagnosticPlateKey)).layer;
+    BOOL animate=visible&&!UIAccessibilityIsReduceMotionEnabled();
+    if(!animate||phase!=QBUploadSending){
+        [glyph removeAnimationForKey:rotationKey];
+    }else if(glyph&&![glyph animationForKey:rotationKey]){
         CABasicAnimation *turn=[CABasicAnimation animationWithKeyPath:@"transform.rotation.z"];
         turn.fromValue=@0;turn.toValue=@(2*M_PI);
-        turn.duration=0.85;turn.repeatCount=HUGE_VALF;
-        [layer addAnimation:turn forKey:rotationKey];
+        turn.duration=0.78;turn.repeatCount=HUGE_VALF;
+        turn.timingFunction=[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear];
+        [glyph addAnimation:turn forKey:rotationKey];
+    }
+    if(!animate||phase==QBUploadIdle){
+        [plate removeAnimationForKey:pulseKey];
+    }else if(plate&&![plate animationForKey:pulseKey]){
+        CABasicAnimation *pulse=[CABasicAnimation animationWithKeyPath:@"shadowOpacity"];
+        pulse.fromValue=@0.30;pulse.toValue=@0.92;
+        pulse.duration=phase==QBUploadSending?0.46:0.62;
+        pulse.autoreverses=YES;pulse.repeatCount=HUGE_VALF;
+        pulse.timingFunction=[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+        [plate addAnimation:pulse forKey:pulseKey];
     }
 }
-static void QBApplyUploadIcon(UIButton *button, QBUploadPhase phase, BOOL visible) {
-    NSString *value=phase==QBUploadSending?@"Uploading diagnostics":
-        phase==QBUploadReceived?@"Diagnostics received by server":nil;
+static void QBApplyUploadIcon(UIButton *button,QBUploadPhase phase,BOOL visible) {
+    if(!button)return;
     if(button.tag!=phase||!button.currentImage){
+        [button.imageView.layer removeAnimationForKey:@"BlockTok.diagnostic-rotation"];
+        UIView *face=QBDiagnosticPlate(button);
+        [face.layer removeAnimationForKey:@"BlockTok.diagnostic-pulse"];
         button.tag=phase;
-        NSString *symbol=phase==QBUploadSending?@"arrow.clockwise":
-            phase==QBUploadReceived?@"checkmark":@"paperplane.fill";
-        UIImage *glyph=QBDiagnosticGlyph(symbol);
+        UIImage *glyph=phase==QBUploadSending?QBDiagnosticSpinnerGlyph():
+            QBDiagnosticGlyph(phase==QBUploadReceived?@"checkmark":@"paperplane.fill");
         [button setImage:glyph forState:UIControlStateNormal];
         [button setImage:glyph forState:UIControlStateDisabled];
-        button.tintColor=phase==QBUploadSending?[UIColor colorWithRed:1 green:0.84 blue:0.26 alpha:1]:
-            phase==QBUploadReceived?[UIColor colorWithRed:0.40 green:1 blue:0.60 alpha:1]:
-                [UIColor colorWithRed:0.54 green:0.76 blue:1 alpha:1];
-        button.accessibilityValue=value;
-        button.accessibilityHint=phase==QBUploadIdle?
-            @"Opens the report preview. Hold and drag to move the diagnostics controls.":nil;
+        BOOL active=phase!=QBUploadIdle;
+        UIColor *accent=phase==QBUploadSending?[UIColor colorWithRed:1 green:0.78 blue:0.16 alpha:1]:
+            phase==QBUploadReceived?[UIColor colorWithRed:0.26 green:0.89 blue:0.55 alpha:1]:
+                [UIColor colorWithRed:0.07 green:0.27 blue:0.61 alpha:0.95];
+        face.backgroundColor=accent;
+        face.layer.borderColor=[UIColor colorWithWhite:1 alpha:active?0.5:0.38].CGColor;
+        face.layer.shadowColor=accent.CGColor;
+        face.layer.shadowRadius=active?6:0;
+        face.layer.shadowOpacity=active?0.54:0;
+        button.tintColor=active?[UIColor colorWithWhite:0.09 alpha:1]:UIColor.whiteColor;
+        button.accessibilityValue=phase==QBUploadSending?@"Uploading diagnostics":
+            phase==QBUploadReceived?@"Diagnostics received by server":nil;
+        button.accessibilityHint=active?nil:
+            @"Opens the report preview. Hold and drag to move the diagnostics controls.";
     }
-    QBDiagnosticUploadMotion(button,phase==QBUploadSending&&visible);
+    QBDiagnosticUploadMotion(button,phase,visible);
 }
 static void QBUpdateDiagnosticUploadDisplay(void) {
     [QBDiagnosticUploadTimer invalidate];QBDiagnosticUploadTimer=nil;
@@ -1647,14 +1707,8 @@ static UIButton *QBMakeDiagnosticControl(NSString *symbol, UIColor *color) {
     UIButton *button=[UIButton buttonWithType:UIButtonTypeCustom];
     button.tintColor=UIColor.whiteColor;
     [button setImage:QBDiagnosticGlyph(symbol) forState:UIControlStateNormal];
-    CGFloat inset=(QBDiagnosticTargetSize-QBDiagnosticFaceSize)/2;
-    UIView *plate=[[UIView alloc] initWithFrame:CGRectMake(inset,inset,QBDiagnosticFaceSize,QBDiagnosticFaceSize)];
-    plate.userInteractionEnabled=NO;
-    plate.backgroundColor=color;
-    plate.layer.cornerRadius=QBDiagnosticFaceSize/2;
-    plate.layer.borderWidth=1;
-    plate.layer.borderColor=[UIColor colorWithWhite:1 alpha:0.23].CGColor;
-    [button insertSubview:plate atIndex:0];
+    [button setImage:button.currentImage forState:UIControlStateDisabled];
+    QBDiagnosticPlate(button).backgroundColor=color;
     return button;
 }
 
@@ -1836,7 +1890,7 @@ static __weak QBController *QBActiveSearchPlayback;
         BOOL allowed=QBPolicyGrantUntil>CACurrentMediaTime();
         BOOL canSend=QBReportTrace.count||QBReportMarks.count||QBReportExternalOpens.count||
             QBReportContexts.count||QBReportNativeActions.count;
-        NSString *autoHint=allowed?(opted&&!deep?@"Paused while Deep Diagnostics is off.":@"Share redacted session logs in a public GitHub issue."):
+        NSString *autoHint=allowed?(opted&&!deep?@"Paused while Deep Diagnostics is off.":@"Share redacted session logs about every two minutes in a public GitHub issue."):
             @"Unavailable until the server enables automatic uploads for this build.";
         return @[
             @[
@@ -2104,7 +2158,7 @@ static __weak QBController *QBActiveSearchPlayback;
         UIAccessibilityCustomAction *reset=[[UIAccessibilityCustomAction alloc]
             initWithName:@"Reset diagnostic controls position" target:self selector:@selector(resetDiagnosticPairPosition:)];
         if(!self.liveHostPlayback){
-            UIButton *button=QBMakeDiagnosticControl(@"flag.fill",[UIColor colorWithRed:0.58 green:0.22 blue:0.025 alpha:0.62]);
+            UIButton *button=QBMakeDiagnosticControl(@"flag.fill",[UIColor colorWithRed:0.58 green:0.22 blue:0.025 alpha:0.95]);
             button.accessibilityLabel=@"BlockTok: Log miss and block";
             button.accessibilityHint=@"Records this post before using the normal manual block. Hold and drag to move the diagnostics controls.";
             button.accessibilityIdentifier=@"BlockTok.diagnostics.block";

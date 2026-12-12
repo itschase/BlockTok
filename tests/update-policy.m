@@ -20,7 +20,7 @@ int main(void){ @autoreleasepool {
     assert(QBDiagnosticControlsVisible(YES,NO,YES,NO)==QBQuickSendControlMask);
     assert(QBDiagnosticControlsVisible(YES,YES,YES,YES)==QBQuickSendControlMask);
     assert(QBDiagnosticControlsVisible(YES,YES,NO,YES)==0);
-    assert(QBSessionUploadIntervalSeconds==300);
+    assert(QBSessionUploadIntervalSeconds==120);
     assert(QBSessionFirstUploadSeconds==15);
     assert(!QBSessionUploadDue(29,300,false,true,1));
     assert(QBSessionUploadDue(31,300,false,true,1));
@@ -28,7 +28,7 @@ int main(void){ @autoreleasepool {
     assert(!QBSessionUploadDue(31,300,false,false,1));
     assert(QBSessionUploadDue(15,15,false,false,0));
     assert(QBSessionUploadDue(1,15,false,true,0));
-    assert(!QBSessionBatchDue(300,301,false)); assert(QBSessionBatchDue(301,301,false));
+    assert(!QBSessionBatchDue(119,120,false)); assert(QBSessionBatchDue(120,120,false));
     assert(!QBSessionBatchDue(301,301,true)); assert(!QBSessionBatchDue(301,0,false));
     assert(QBSessionReceiptAcknowledges(true,201,true)); assert(QBSessionReceiptAcknowledges(false,200,true));
     assert(!QBSessionReceiptAcknowledges(true,200,true)); assert(!QBSessionReceiptAcknowledges(false,503,true));
@@ -43,6 +43,7 @@ int main(void){ @autoreleasepool {
     assert(QBPreviewCandidateFromGitHub(@{},@"1.2.5",1)==nil);
     assert(QBUpdateCandidate(item(@"v1.2.4",NO,@"github.com",YES),@"1.2.3").count>0);
     assert(QBUpdateCandidate(item(@"v1.2.4",NO,@"github.com",YES),@"1.2.4").count==0);
+    assert([QBUpdateCandidate(item(@"v1.2.71",NO,@"github.com",YES),@"1.2.7")[@"version"] isEqual:@"1.2.71"]);
     NSDictionary *policy=@{@"schema":@1,@"version":@"1.2.51",@"preview":@2,@"collectLogs":@YES,@"update":NSNull.null};
     assert(QBPolicyAllowsCollection(policy,@"1.2.51",2));
     assert(!QBPolicyAllowsCollection(policy,@"1.2.51",1));
