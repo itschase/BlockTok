@@ -106,9 +106,9 @@ If BlockTok missed a Shop or Short Drama post and you had to block it yourself, 
 
 ### Capture and send a report
 
-1. On **For You**, hold the **gray ×** for about five seconds to open **BlockTok Settings**. Select **Turn on Deep diagnostics**. It’s off by default.
+1. Deep diagnostics and automatic public reporting are on by default unless you previously turned diagnostics off. To disable both, hold the **gray ×** on For You for about five seconds, then select **Stop diagnostics and public reporting** in BlockTok Settings.
 2. Reproduce the issue. For a missed Shop or Drama post in **For You** or **opened Search playback**, tap the **orange flag** while the post is still on screen, before opening the product link or swiping. Use the flag **instead of** the red button for this test: it records what BlockTok saw first, then runs the normal manual block, respecting your confirmation setting.
-3. Before restarting TikTok, return to For You and reopen BlockTok Settings. Choose **Send diagnostics**, review the redacted preview, and tap **Send**. Sending is optional and never automatic.
+3. While diagnostics is on, opening the app or turning diagnostics on starts a public GitHub issue for that app session. BlockTok sends handoff evidence as soon as it observes it and appends new events every 30 seconds while the app is active. Returning from the background continues the same issue. Launching a new app process starts another. You can also use **Send diagnostics** to preview and send a separate report.
 4. If you’re opening a [GitHub issue](https://github.com/itschase/BlockTok/issues), include the **Report ID** shown after sending and a short note about where it happened and what you expected. Don’t paste an IPA, signing files, or verification links.
 
 ### When deeper logs help
@@ -121,7 +121,7 @@ If BlockTok missed a Shop or Short Drama post and you had to block it yourself, 
 
 ### Copy versus send
 
-**Send diagnostics** shares a redacted report with the maintainer. It includes versions, event timing, detector decisions, and recognized technical details, but excludes creator handles and IDs, device identifiers, URLs, and typed text. Sent reports expire after seven days.
+**Public diagnostic issues** can be read by anyone. They include versions, event timing, detector decisions, playback state, native classes and selectors, handoff route categories, and technical call frames when available. Uploads exclude personal account data, device identifiers, raw URLs, typed text, credentials, and network or verification contents. Turning reporting off stops new automatic uploads. It does not remove issues or comments that are already public.
 
 **Copy diagnostics** puts the fuller timeline on your clipboard without sending it. The copy can contain public handles and numeric creator/post IDs from marked misses, so review it before sharing. You can turn Deep diagnostics off after testing or use **Clear session diagnostics** to clear the in-app history.
 

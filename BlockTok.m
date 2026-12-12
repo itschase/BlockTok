@@ -23,7 +23,8 @@ static BOOL QBConfirmBlock(void) {
 }
 static NSString *const QBDeepDiagnosticsKey = @"com.itschase.blocktok.deep-diagnostics.v1";
 static BOOL QBDeepDiagnostics(void) {
-    return [NSUserDefaults.standardUserDefaults boolForKey:QBDeepDiagnosticsKey];
+    NSNumber *setting=[NSUserDefaults.standardUserDefaults objectForKey:QBDeepDiagnosticsKey];
+    return setting?[setting boolValue]:YES;
 }
 static const CGFloat QBDiagnosticButtonSize=44;
 static const NSTimeInterval QBDragHoldDelay = 0.30;
