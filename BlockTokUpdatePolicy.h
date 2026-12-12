@@ -1,5 +1,6 @@
 #import <Foundation/Foundation.h>
 #import <CommonCrypto/CommonDigest.h>
+#import "BlockTokSessionPolicy.h"
 
 static NSString *const QBUpdateEndpoint=@"https://api.github.com/repos/itschase/BlockTok/releases/latest";
 static NSString *const QBGitHubPreviewEndpoint=@"https://api.github.com/repos/itschase/BlockTok/releases?per_page=10";
@@ -128,14 +129,20 @@ static inline BOOL QBPolicyMatchesBuild(id json, NSString *version, NSUInteger p
         CFGetTypeID((__bridge CFTypeRef)build)!=CFBooleanGetTypeID()&&[build doubleValue]==(double)preview;
 }
 
-static inline BOOL QBPolicyAllowsCollection(id json, NSString *version, NSUInteger preview) {
-    if(!QBPolicyMatchesBuild(json,version,preview))return NO;
+static inline QBSessionGrantResult QBPolicyCollectionResult(id json, NSString *version, NSUInteger preview) {
+    if(!QBPolicyMatchesBuild(json,version,preview))return QBSessionGrantUnavailable;
     id enabled=json[@"collectLogs"];
-    return [enabled isKindOfClass:NSNumber.class]&&CFGetTypeID((__bridge CFTypeRef)enabled)==CFBooleanGetTypeID()&&[enabled boolValue];
+    if(![enabled isKindOfClass:NSNumber.class]||CFGetTypeID((__bridge CFTypeRef)enabled)!=CFBooleanGetTypeID())
+        return QBSessionGrantUnavailable;
+    return [enabled boolValue]?QBSessionGrantConfirmed:QBSessionGrantDenied;
+}
+
+static inline BOOL QBPolicyAllowsCollection(id json, NSString *version, NSUInteger preview) {
+    return QBPolicyCollectionResult(json,version,preview)==QBSessionGrantConfirmed;
 }
 
 static inline BOOL QBAutomaticDiagnosticsAllowed(BOOL deep,BOOL optedIn,double grantUntil,double now) {
-    return deep&&optedIn&&grantUntil>now;
+    return QBSessionGrantAllows(deep,optedIn,grantUntil,now);
 }
 
 static inline BOOL QBUpdateNoticeEligible(BOOL optedIn, NSString *candidate, NSString *lastShown) {

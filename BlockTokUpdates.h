@@ -211,6 +211,7 @@ static void QBPolicyTryUpdateFallback(void) {
 }
 
 static double QBPolicyGrantUntil;
+static NSUInteger QBPolicyGrantGeneration;
 static NSTimer *QBPolicyTimer;
 static void QBPolicyDidChange(void);
 static void QBRefreshLaunchPolicy(void);
@@ -223,9 +224,17 @@ static void QBScheduleLaunchPolicy(double interval) {
     [NSRunLoop.mainRunLoop addTimer:QBPolicyTimer forMode:NSRunLoopCommonModes];
 }
 
+static void QBInvalidateUploadGrant(void) {
+    QBPolicyGrantGeneration++;
+    QBPolicyGrantUntil=0;
+    QBPolicyDidChange();
+    QBScheduleLaunchPolicy(30);
+}
+
 static void QBRefreshLaunchPolicy(void) {
     if(QBPolicyBusy||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
     QBPolicyBusy=YES;
+    const NSUInteger generation=QBPolicyGrantGeneration;
     NSString *url=[NSString stringWithFormat:
         @"https://apps.itschase.workers.dev/api/blocktok/v1/policy?version=%@&preview=%lu",
         @BLOCKTOK_VERSION,(unsigned long)BLOCKTOK_PREVIEW_BUILD];
@@ -234,8 +243,12 @@ static void QBRefreshLaunchPolicy(void) {
         id json=response.statusCode==200&&bytes.length?[NSJSONSerialization JSONObjectWithData:bytes options:0 error:NULL]:nil;
         BOOL matches=QBPolicyMatchesBuild(json,@BLOCKTOK_VERSION,BLOCKTOK_PREVIEW_BUILD);
         double now=CACurrentMediaTime();
-        QBPolicyGrantUntil=QBPolicyAllowsCollection(json,@BLOCKTOK_VERSION,BLOCKTOK_PREVIEW_BUILD)?now+180:0;
-        QBPolicyDidChange();
+        const QBSessionGrantResult grant=QBPolicyCollectionResult(json,@BLOCKTOK_VERSION,BLOCKTOK_PREVIEW_BUILD);
+        const BOOL current=generation==QBPolicyGrantGeneration;
+        if(current){
+            QBPolicyGrantUntil=QBSessionGrantDeadline(QBPolicyGrantUntil,now,grant);
+            QBPolicyDidChange();
+        }
         id release=matches?json[@"update"]:nil;
         NSDictionary *candidate=nil;
         if(release==NSNull.null)candidate=@{};
@@ -249,7 +262,7 @@ static void QBRefreshLaunchPolicy(void) {
         }else{
             QBPolicyTryUpdateFallback();
         }
-        QBScheduleLaunchPolicy(matches?120:30);
+        QBScheduleLaunchPolicy(current&&grant!=QBSessionGrantUnavailable?120:30);
     });
 }
 

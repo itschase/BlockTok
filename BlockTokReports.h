@@ -664,6 +664,12 @@ static void QBResetDiagnosticBuffers(void) {
     [QBSessionReportTask cancel];
 }
 
+static BOOL QBSessionUploadDenied(NSHTTPURLResponse *response, NSData *data) {
+    if(response.statusCode!=403||!data.length)return NO;
+    id result=[NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+    return [result isKindOfClass:NSDictionary.class]&&[@"automatic_logging_disabled" isEqual:result[@"error"]];
+}
+
 static void QBSendSessionBatch(NSDictionary *batch, NSUInteger revision) {
     UIApplication *app=UIApplication.sharedApplication;
     QBSessionReportLastAttemptAt=CACurrentMediaTime();
@@ -699,7 +705,9 @@ static void QBSendSessionBatch(NSDictionary *batch, NSUInteger revision) {
         }
         QBSessionReportBusy=NO;
         QBFinishDiagnosticUpload(received);
-        QBUpdateSessionReporting();
+        if(revision==QBReportRevision&&QBSessionPendingBatch==batch&&QBSessionUploadDenied(response,data))
+            QBInvalidateUploadGrant();
+        else QBUpdateSessionReporting();
     });
     QBSessionReportTask=task;
     [task resume];
