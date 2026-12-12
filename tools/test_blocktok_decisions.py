@@ -167,6 +167,18 @@ int main(void) {
         check([QBReportCodes(@"interruption",@"Scene became active").firstObject isEqual:@"foreground"]&&
               [QBReportCodes(@"interruption",@"Scene will deactivate").firstObject isEqual:@"background"],
               "scene transitions remain identifiable without new arbitrary label values");
+        NSDictionary *searchTrace=QBRedactedReport(@[
+            @[@1,@"Search",@"#41 Search | Type: requested | Diag: Search next item requested"],
+            @[@2,@"Search",@"#41 Search | Type: observed | Diag: Search expected index centered on different post | Diag: Search playback start unverified | Diag: private@example.invalid"],
+            @[@3,@"Search",@"Search | Diag: Search diagnostic owner or playback unsettled | Diag: Search Flag enabled | Diag: Search Quick Send enabled"]
+        ],@[],@"1.2.73",@"48.1.0",@"27.2.1");
+        NSArray *searchRows=searchTrace[@"events"];
+        check(searchRows.count==3&&[searchRows[0][3] isEqual:@41]&&[searchRows[1][3] isEqual:@41],
+              "Search request and settlement share the block operation without exposing post identity");
+        check([searchRows[1][4] containsObject:@"Search playback start unverified"]&&
+              ![searchRows[1][4] containsObject:@"private@example.invalid"]&&
+              [searchRows[2][4] containsObject:@"Search Flag enabled"],
+              "Search export allows fixed diagnostics, not arbitrary detail values");
         NSArray *safeStages=QBReportDetails(@"network",@"#12 | Diag: DNS phase observed | Diag: account@example.invalid | Diag: HTTP 2xx response");
         check(safeStages.count==2&&[safeStages containsObject:@"DNS phase observed"]&&[safeStages containsObject:@"HTTP 2xx response"],
               "network details preserve only exact allowlisted stages");
