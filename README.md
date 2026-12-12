@@ -29,7 +29,7 @@ Hold **×** on For You for about five seconds to open **BlockTok Settings**. Dra
 
 ### Diagnostic upload status
 
-The blue paper airplane turns into a yellow upload icon for at least 10 seconds. A green checkmark lasts seven seconds only after the server confirms receipt. The timing is visual: uploads start immediately, and unconfirmed uploads do not show success.
+The blue paper airplane turns into a yellow, softly pulsing upload button with a centered spinner for at least 15 seconds. A green checkmark lasts seven seconds only after the server confirms receipt. The timing is visual: uploads start immediately, and unconfirmed uploads do not show success.
 
 **From 1.2.7:** Automatic diagnostics need both your opt-in and a fresh allowance for your exact build from the BlockTok server. If the server disables the build or cannot confirm the policy, automatic reporting stops; manually previewed reports remain available. Newer releases for your channel can show a green update notice for 15 seconds once the For You screen is ready. The notice does not install anything.
 
@@ -126,7 +126,7 @@ The gray **×** uses the recommendation-feedback path, not the account-block pat
 
 Automatic uploads are **opt-in** and create **one public GitHub issue per app session**. Choose **Not now** to keep logs local, or change **Automatic uploads** in BlockTok Settings. Accepting automatic uploads turns on Deep Diagnostics, but does not show either floating diagnostic button. Returning from the background continues the same issue; a separate manual send is not an append to the automatic issue.
 
-In **1.2.6**, the first automatic upload is attempted after about **15 seconds** while active. Routine batches run every **five minutes**. A recorded interruption or app backgrounding can request an earlier checkpoint, with incident attempts spaced by at least **30 seconds**. These are timing targets, not delivery guarantees: iOS may suspend the app and the server can ask it to retry later. A force-quit isn’t guaranteed to flush the buffer.
+In **1.2.71**, the first automatic upload is attempted after about **15 seconds** while active. Routine batches run about every **two minutes**. A recorded interruption or app backgrounding can request an earlier checkpoint, with incident attempts spaced by at least **30 seconds**. These are timing targets, not delivery guarantees: iOS may suspend the app and the server can ask it to retry later. A force-quit isn’t guaranteed to flush the buffer.
 
 <details>
 <summary>How batches, acknowledgments, and redaction work</summary>

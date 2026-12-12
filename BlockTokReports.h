@@ -393,7 +393,7 @@ static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArra
         [preview.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor]]];
 }
 - (void)uploadMotionChanged:(__unused NSNotification *)notice {
-    QBDiagnosticUploadMotion(self.uploadIcon,self.uploadIcon!=nil&&self.uploadIcon.tag==QBUploadSending);
+    if(self.uploadIcon)QBDiagnosticUploadMotion(self.uploadIcon,(QBUploadPhase)self.uploadIcon.tag,self.viewIfLoaded.window!=nil);
 }
 - (void)refreshUploadStatus {
     [self.uploadStatusTimer invalidate];self.uploadStatusTimer=nil;
@@ -410,7 +410,7 @@ static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArra
     self.title=phase==QBUploadSending?@"Uploading diagnostics":
         phase==QBUploadReceived?@"Diagnostics received":@"Redacted diagnostics";
     if(phase==QBUploadIdle){
-        QBDiagnosticUploadMotion(self.uploadIcon,NO);
+        QBDiagnosticUploadMotion(self.uploadIcon,QBUploadIdle,NO);
         self.uploadIcon=nil;
         self.navigationItem.rightBarButtonItem=self.sendButton;
         NSString *error=self.uploadError;self.uploadError=nil;

@@ -7,11 +7,11 @@ int main(void) {
     QBUploadBegin(&status, 100);
     assert(QBUploadNextChange(status, 100) == 0);
     QBUploadFinish(&status, 101, 1);
-    assert(QBUploadCurrentPhase(status, 109.999) == QBUploadSending);
-    assert(QBUploadNextChange(status, 101) == 110);
-    assert(QBUploadCurrentPhase(status, 110) == QBUploadReceived);
-    assert(QBUploadNextChange(status, 110) == 117);
-    assert(QBUploadCurrentPhase(status, 117) == QBUploadIdle);
+    assert(QBUploadCurrentPhase(status, 114.999) == QBUploadSending);
+    assert(QBUploadNextChange(status, 101) == 115);
+    assert(QBUploadCurrentPhase(status, 115) == QBUploadReceived);
+    assert(QBUploadNextChange(status, 115) == 122);
+    assert(QBUploadCurrentPhase(status, 122) == QBUploadIdle);
 
     QBUploadBegin(&status, 150);
     assert(QBUploadCurrentPhase(status, 170) == QBUploadSending);
@@ -21,17 +21,17 @@ int main(void) {
 
     QBUploadBegin(&status, 180);
     QBUploadFinish(&status, 181, 0);
-    assert(QBUploadCurrentPhase(status, 189) == QBUploadSending);
-    assert(QBUploadCurrentPhase(status, 190) == QBUploadIdle);
-    assert(QBUploadNextChange(status, 190) == 0);
+    assert(QBUploadCurrentPhase(status, 194) == QBUploadSending);
+    assert(QBUploadCurrentPhase(status, 195) == QBUploadIdle);
+    assert(QBUploadNextChange(status, 195) == 0);
 
     QBUploadBegin(&status, 200);
     QBUploadBegin(&status, 204);
     QBUploadFinish(&status, 205, 0);
     assert(QBUploadCurrentPhase(status, 213) == QBUploadSending);
     QBUploadFinish(&status, 213, 1);
-    assert(QBUploadCurrentPhase(status, 214) == QBUploadReceived);
-    assert(QBUploadCurrentPhase(status, 221) == QBUploadIdle);
+    assert(QBUploadCurrentPhase(status, 219) == QBUploadReceived);
+    assert(QBUploadCurrentPhase(status, 226) == QBUploadIdle);
 
     QBUploadBegin(&status, 230);
     QBUploadFinish(&status, 250, 0);
