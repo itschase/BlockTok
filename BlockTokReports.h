@@ -134,7 +134,7 @@ static BOOL QBReportKnownStage(NSString *stage) {
             @"Popup still visible",
             @"Native control handled",
             @"Native control not handled",
-            @"Shop verification route; automatic LIVE actions paused",
+            @"TikTok Shop verification redirect observed",
             @"External open accepted by iOS",
             @"External open declined by iOS",
             @"Shop anchor bound",
