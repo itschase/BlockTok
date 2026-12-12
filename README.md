@@ -31,6 +31,8 @@ Hold **×** on For You for about five seconds to open **BlockTok Settings**. Dra
 
 The blue paper airplane turns into a yellow upload icon for at least 10 seconds. A green checkmark lasts seven seconds only after the server confirms receipt. The timing is visual: uploads start immediately, and unconfirmed uploads do not show success.
 
+**From 1.2.51 Preview 2:** Automatic diagnostics need both your opt-in and a fresh allowance for your exact build from the BlockTok server. If the server disables the build or cannot confirm the policy, automatic reporting stops; manually previewed reports remain available. Newer releases for your channel can show a green update notice for 15 seconds once the For You screen is ready. The notice does not install anything.
+
 ### In the 1.2.6 release
 
 The first automatic diagnostic batch starts sooner, and the timeline distinguishes an upload attempt from an acknowledged batch. Incident checkpoints can capture the lead-up to a playback interruption without waiting for the next routine batch. See the [1.2.6 release notes](https://github.com/itschase/BlockTok/releases/tag/v1.2.6) for build validation and remaining on-device checks.

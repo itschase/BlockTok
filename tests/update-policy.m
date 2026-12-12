@@ -36,5 +36,18 @@ int main(void){ @autoreleasepool {
     assert(QBPreviewCandidateFromGitHub(@{},@"1.2.5",1)==nil);
     assert(QBUpdateCandidate(item(@"v1.2.4",NO,@"github.com",YES),@"1.2.3").count>0);
     assert(QBUpdateCandidate(item(@"v1.2.4",NO,@"github.com",YES),@"1.2.4").count==0);
+    NSDictionary *policy=@{@"schema":@1,@"version":@"1.2.51",@"preview":@2,@"collectLogs":@YES,@"update":NSNull.null};
+    assert(QBPolicyAllowsCollection(policy,@"1.2.51",2));
+    assert(!QBPolicyAllowsCollection(policy,@"1.2.51",1));
+    assert(!QBPolicyAllowsCollection(policy,@"1.2.6",2));
+    assert(!QBPolicyAllowsCollection(@{},@"1.2.51",2));
+    assert(!QBPolicyAllowsCollection(@{@"schema":@1,@"version":@"1.2.51",@"preview":@2,@"collectLogs":@1},@"1.2.51",2));
+    assert(!QBPolicyAllowsCollection(@{@"schema":@1,@"version":@"1.2.51",@"preview":@2,@"collectLogs":@NO},@"1.2.51",2));
+    assert(!QBPolicyMatchesBuild(@{@"schema":@YES,@"version":@"1.2.51",@"preview":@2},@"1.2.51",2));
+    assert(!QBPolicyMatchesBuild(@{@"schema":@1,@"version":@"1.2.51",@"preview":@2.25},@"1.2.51",2));
+    assert(QBAutomaticDiagnosticsAllowed(YES,YES,180,179));
+    assert(!QBAutomaticDiagnosticsAllowed(YES,YES,180,180));
+    assert(!QBAutomaticDiagnosticsAllowed(YES,NO,180,179));
+    assert(!QBAutomaticDiagnosticsAllowed(NO,YES,180,179));
     assert(QBUpdateNoticeEligible(YES,@"1.2.5",@"1.2.4"));assert(!QBUpdateNoticeEligible(YES,@"1.2.5",@"1.2.5"));
 } return 0; }

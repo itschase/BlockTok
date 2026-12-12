@@ -118,6 +118,26 @@ static inline NSDictionary *QBUpdateCandidate(id json, NSString *installed) {
     return QBUpdateCandidateForBuild(json,installed,0);
 }
 
+// Accept only an exact response for this version/build. Missing, numeric or
+// string-valued consent is not permission, and update metadata is independent.
+static inline BOOL QBPolicyMatchesBuild(id json, NSString *version, NSUInteger preview) {
+    if(![json isKindOfClass:NSDictionary.class])return NO;
+    id schema=json[@"schema"], build=json[@"preview"];
+    return [schema isKindOfClass:NSNumber.class]&&CFGetTypeID((__bridge CFTypeRef)schema)!=CFBooleanGetTypeID()&&
+        [schema doubleValue]==1&&[json[@"version"] isEqual:version]&&[build isKindOfClass:NSNumber.class]&&
+        CFGetTypeID((__bridge CFTypeRef)build)!=CFBooleanGetTypeID()&&[build doubleValue]==(double)preview;
+}
+
+static inline BOOL QBPolicyAllowsCollection(id json, NSString *version, NSUInteger preview) {
+    if(!QBPolicyMatchesBuild(json,version,preview))return NO;
+    id enabled=json[@"collectLogs"];
+    return [enabled isKindOfClass:NSNumber.class]&&CFGetTypeID((__bridge CFTypeRef)enabled)==CFBooleanGetTypeID()&&[enabled boolValue];
+}
+
+static inline BOOL QBAutomaticDiagnosticsAllowed(BOOL deep,BOOL optedIn,double grantUntil,double now) {
+    return deep&&optedIn&&grantUntil>now;
+}
+
 static inline BOOL QBUpdateNoticeEligible(BOOL optedIn, NSString *candidate, NSString *lastShown) {
     return optedIn&&candidate.length>0&&![candidate isEqualToString:lastShown];
 }

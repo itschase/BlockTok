@@ -488,8 +488,12 @@ static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArra
 
 static NSString *const QBAutoReportChoiceKey=@"com.itschase.blocktok.automatic-public-reporting.v1";
 static CFTimeInterval QBAutoReportShareFrom;
+static CFTimeInterval QBAutoReportLastGrantUntil;
 static BOOL QBAutoReportEnabled(void) {
     return [[NSUserDefaults.standardUserDefaults stringForKey:QBAutoReportChoiceKey] isEqualToString:@"allow"];
+}
+static BOOL QBMayAutoReport(void) {
+    return QBAutomaticDiagnosticsAllowed(QBDeepDiagnostics(),QBAutoReportEnabled(),QBPolicyGrantUntil,CACurrentMediaTime());
 }
 static NSDictionary *QBReportSnapshot(NSArray **selectedSources) {
     NSArray *recent=[[(QBReportTrace?:@[]) arrayByAddingObjectsFromArray:QBReportContexts.array?:@[]]
@@ -508,7 +512,7 @@ static NSDictionary *QBReportSnapshot(NSArray **selectedSources) {
 
 static NSTimer *QBSessionReportTimer;
 static NSURLSessionDataTask *QBSessionReportTask;
-static BOOL QBConsentPromptInFlight;
+static BOOL QBConsentPromptInFlight,QBConsentAskedThisLaunch;
 static NSString *QBSessionReportToken;
 static const NSTimeInterval QBSessionReportInterval=QBSessionUploadIntervalSeconds;
 static BOOL QBSessionReportBusy,QBSessionReportOpened;
@@ -529,7 +533,7 @@ static void QBDiscardAcknowledgedRows(NSArray *sources) {
 }
 static void QBFlushSessionReport(BOOL handoff) {
     UIApplication *app=UIApplication.sharedApplication;
-    if(!QBDeepDiagnostics()||!QBAutoReportEnabled()||(!handoff&&app.applicationState!=UIApplicationStateActive))return;
+    if(!QBMayAutoReport()||(!handoff&&app.applicationState!=UIApplicationStateActive))return;
     CFTimeInterval now=CACurrentMediaTime();
     if(now<QBSessionReportRetryAfterAt)return;
     if(!QBSessionUploadDue(now,QBSessionReportNextAt,QBSessionReportBusy,handoff,QBSessionReportLastAttemptAt))return;
@@ -549,6 +553,8 @@ static void QBFlushSessionReport(BOOL handoff) {
     if(!request.HTTPBody.length)return;
     [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
     [request setValue:QBSessionReportToken forHTTPHeaderField:@"BlockTok-Session"];
+    [request setValue:[NSString stringWithFormat:@"%lu",(unsigned long)BLOCKTOK_PREVIEW_BUILD]
+        forHTTPHeaderField:@"BlockTok-Preview"];
     [request setValue:@"public-session-v1" forHTTPHeaderField:@"BlockTok-Report-Visibility"];
     NSURLSessionConfiguration *config=NSURLSessionConfiguration.ephemeralSessionConfiguration;
     config.HTTPShouldSetCookies=NO;config.HTTPCookieStorage=nil;config.URLCredentialStorage=nil;config.URLCache=nil;
@@ -602,18 +608,25 @@ static void QBFlushSessionReport(BOOL handoff) {
 
 static void QBUpdateSessionReporting(void) {
     [QBSessionReportTimer invalidate];QBSessionReportTimer=nil;
-    if(!QBDeepDiagnostics()||!QBAutoReportEnabled()){
+    if(!QBMayAutoReport()){
+        QBAutoReportShareFrom=0;QBAutoReportLastGrantUntil=0;
         QBSessionReportNextAt=0;
         [QBSessionReportTask cancel];
         return;
     }
+    CFTimeInterval now=CACurrentMediaTime();
+    if(QBAutoReportLastGrantUntil<=now||QBAutoReportShareFrom<=0){
+        QBAutoReportShareFrom=now;
+        QBSessionReportNextAt=0;
+    }
+    QBAutoReportLastGrantUntil=QBPolicyGrantUntil;
     if(UIApplication.sharedApplication.applicationState!=UIApplicationStateActive){
         QBFlushSessionReport(YES);
         return;
     }
-    CFTimeInterval now=CACurrentMediaTime();
     if(QBSessionReportNextAt<=0)QBSessionReportNextAt=now+QBSessionFirstUploadSeconds;
     NSTimeInterval wait=MAX(QBSessionReportBusy?1.0:0.05,MAX(QBSessionReportNextAt,QBSessionReportRetryAfterAt)-now);
+    wait=MAX(0.01,MIN(wait,QBPolicyGrantUntil-now));
     QBSessionReportTimer=[NSTimer timerWithTimeInterval:wait repeats:NO block:^(__unused NSTimer *timer){
         QBFlushSessionReport(NO);
         QBUpdateSessionReporting();
@@ -621,30 +634,43 @@ static void QBUpdateSessionReporting(void) {
     [NSRunLoop.mainRunLoop addTimer:QBSessionReportTimer forMode:NSRunLoopCommonModes];
 }
 
+static void QBAskAutoReporting(UIWindow *window,BOOL fromSettings);
+static void QBMaybeAskLaunchReporting(void);
+static void QBPolicyDidChange(void) {
+    QBUpdateSessionReporting();
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,800*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+        QBMaybeAskLaunchReporting();
+    });
+}
 static void QBAskAutoReporting(UIWindow *window,BOOL fromSettings) {
     NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
-    if(QBConsentPromptInFlight||!QBDeepDiagnostics()||QBAutoReportEnabled()||
-       (!fromSettings&&[defaults objectForKey:QBAutoReportChoiceKey])||
+    if(QBConsentPromptInFlight||(QBDeepDiagnostics()&&QBAutoReportEnabled())||
+       QBPolicyGrantUntil<=CACurrentMediaTime()||(!fromSettings&&QBConsentAskedThisLaunch)||
        UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||
        !window.isKeyWindow||window.windowScene.activationState!=UISceneActivationStateForegroundActive)return;
     UIViewController *presenter=QBPresenter(window);
     if(!presenter||presenter!=window.rootViewController||
        presenter.viewIfLoaded.window!=window||presenter.isBeingDismissed||presenter.transitionCoordinator)return;
-    UIAlertController *dialog=[UIAlertController alertControllerWithTitle:@"Share diagnostics automatically?"
-        message:@"Help resolve BlockTok bugs. If you enable this, BlockTok creates one public GitHub issue per app session and uploads new redacted diagnostics every five minutes while the app is active. Confirmed entries are cleared locally. Anyone can read those issues. You can stop future uploads in BlockTok Settings. Choosing Not now keeps automatic uploads off."
-        preferredStyle:UIAlertControllerStyleAlert];
+    NSString *version=BLOCKTOK_PREVIEW_BUILD>0?[NSString stringWithFormat:@"%@ Preview %lu",
+        @BLOCKTOK_VERSION,(unsigned long)BLOCKTOK_PREVIEW_BUILD]:@BLOCKTOK_VERSION;
+    NSString *message=[NSString stringWithFormat:@"BlockTok %@ is accepting diagnostics. Turning them on helps us investigate missed detections and fix bugs. BlockTok redacts personal information before uploading reports to a public GitHub issue, where anyone can read them. You can turn automatic uploads off in BlockTok Settings.",version];
+    UIAlertController *dialog=[UIAlertController alertControllerWithTitle:@"Enable automatic diagnostics?"
+        message:message preferredStyle:UIAlertControllerStyleAlert];
     [dialog addAction:[UIAlertAction actionWithTitle:@"Not now" style:UIAlertActionStyleCancel handler:^(__unused UIAlertAction *action){
-        [defaults setObject:@"deny" forKey:QBAutoReportChoiceKey];
         QBConsentPromptInFlight=NO;
+        QBUpdateSessionReporting();
     }]];
-    [dialog addAction:[UIAlertAction actionWithTitle:@"Enable automatic uploads" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
+    [dialog addAction:[UIAlertAction actionWithTitle:@"Enable automatic diagnostics" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
+        if(QBPolicyGrantUntil<=CACurrentMediaTime()){QBConsentPromptInFlight=NO;return;}
         QBAutoReportShareFrom=CACurrentMediaTime();
+        [defaults setBool:YES forKey:QBDeepDiagnosticsKey];
         [defaults setObject:@"allow" forKey:QBAutoReportChoiceKey];
+        QBUpdateInterruptionMonitor();
         QBConsentPromptInFlight=NO;QBSessionReportNextAt=0;
         QBTraceEvent(@"Interruption",@"Session became active | Type: observed",nil);
         QBUpdateSessionReporting();
     }]];
-    QBConsentPromptInFlight=YES;
+    QBConsentPromptInFlight=YES;QBConsentAskedThisLaunch=YES;
     objc_setAssociatedObject(dialog,&QBOwnedPresentationKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [presenter presentViewController:dialog animated:YES completion:nil];
 }

@@ -91,10 +91,12 @@ static void QBUpdateGet(NSString *url, NSString *etag, NSUInteger limit, QBUpdat
     request.limit=limit;
     request.data=[NSMutableData data];
     request.reply=reply;
-    [request beginTrace:([url isEqual:QBUpdateEndpoint]||[url isEqual:QBPreviewEndpoint]||[url isEqual:QBGitHubPreviewEndpoint])?
+    [request beginTrace:([url isEqual:QBUpdateEndpoint]||[url isEqual:QBPreviewEndpoint]||[url isEqual:QBGitHubPreviewEndpoint]||
+        [url hasPrefix:@"https://apps.itschase.workers.dev/api/blocktok/v1/policy?"])?
         @"Update metadata request":@"Update asset request"];
     NSURLSession *session=[NSURLSession sessionWithConfiguration:config delegate:request delegateQueue:NSOperationQueue.mainQueue];
     NSMutableURLRequest *http=[NSMutableURLRequest requestWithURL:[NSURL URLWithString:url]];
+    http.cachePolicy=NSURLRequestReloadIgnoringLocalCacheData;
     [http setValue:[@"BlockTok/" stringByAppendingString:@BLOCKTOK_VERSION] forHTTPHeaderField:@"User-Agent"];
     if([url isEqual:QBUpdateEndpoint]||[url isEqual:QBGitHubPreviewEndpoint])[http setValue:@"application/vnd.github+json" forHTTPHeaderField:@"Accept"];
     if(etag.length)[http setValue:etag forHTTPHeaderField:@"If-None-Match"];
@@ -106,7 +108,7 @@ static BOOL QBUpdateNoticesEnabled(NSUserDefaults *defaults) {
     // Default on for new installs. Keep an explicit user opt-out.
     return ![defaults objectForKey:QBUpdateOptIn]||[defaults boolForKey:QBUpdateOptIn];
 }
-static NSString *const QBUpdateLastNotice=@"com.itschase.blocktok.update-last-notice";
+static NSString *QBUpdateLastNotice; // Each cold launch may show the newest confirmed release once.
 static void QBMaybeShowUpdateNotice(void);
 static NSString *const QBUpdateLastAuto=@"com.itschase.blocktok.update-last-auto";
 static NSString *const QBUpdateRetry=@"com.itschase.blocktok.update-retry";
@@ -192,10 +194,52 @@ static void QBOpenUpdatePage(NSString *expectedPage) {
     [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
 }
 
+static BOOL QBPolicyBusy;
+static double QBPolicyGrantUntil;
+static NSTimer *QBPolicyTimer;
+static void QBPolicyDidChange(void);
+static void QBRefreshLaunchPolicy(void);
+
+static void QBScheduleLaunchPolicy(double interval) {
+    [QBPolicyTimer invalidate];
+    QBPolicyTimer=[NSTimer timerWithTimeInterval:interval repeats:NO block:^(__unused NSTimer *timer){
+        QBRefreshLaunchPolicy();
+    }];
+    [NSRunLoop.mainRunLoop addTimer:QBPolicyTimer forMode:NSRunLoopCommonModes];
+}
+
+static void QBRefreshLaunchPolicy(void) {
+    if(QBPolicyBusy||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
+    QBPolicyBusy=YES;
+    NSString *url=[NSString stringWithFormat:
+        @"https://apps.itschase.workers.dev/api/blocktok/v1/policy?version=%@&preview=%lu",
+        @BLOCKTOK_VERSION,(unsigned long)BLOCKTOK_PREVIEW_BUILD];
+    QBUpdateGet(url,nil,QBUpdateMetadataLimit,^(NSHTTPURLResponse *response,NSData *bytes){
+        QBPolicyBusy=NO;
+        id json=response.statusCode==200&&bytes.length?[NSJSONSerialization JSONObjectWithData:bytes options:0 error:NULL]:nil;
+        BOOL matches=QBPolicyMatchesBuild(json,@BLOCKTOK_VERSION,BLOCKTOK_PREVIEW_BUILD);
+        double now=CACurrentMediaTime();
+        QBPolicyGrantUntil=QBPolicyAllowsCollection(json,@BLOCKTOK_VERSION,BLOCKTOK_PREVIEW_BUILD)?now+180:0;
+        QBPolicyDidChange();
+        id release=matches?json[@"update"]:nil;
+        NSDictionary *candidate=nil;
+        if(release==NSNull.null)candidate=@{};
+        else if([release isKindOfClass:NSDictionary.class]){
+            id metadata=BLOCKTOK_PREVIEW_BUILD>0?@{@"preview":release}:release;
+            candidate=QBUpdateCandidateForBuild(metadata,@BLOCKTOK_VERSION,BLOCKTOK_PREVIEW_BUILD);
+        }
+        if(candidate){
+            QBAvailableUpdate=candidate.count?candidate:nil;
+            if(candidate.count)QBMaybeShowUpdateNotice();
+        }
+        QBScheduleLaunchPolicy(matches?120:30);
+    });
+}
+
 static void QBInstallUpdateObserver(void) {
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification
-        object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note){QBUpdateCheck(NO,nil);}];
-    QBUpdateCheck(NO,nil);
+        object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note){QBRefreshLaunchPolicy();}];
+    dispatch_async(dispatch_get_main_queue(),^{ QBRefreshLaunchPolicy(); });
 }
 
 static BOOL QBUpdateCanPresent(UIWindow *window, UIViewController *presenter, UIView *root) {

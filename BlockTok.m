@@ -697,8 +697,8 @@ static void QBFinishDiagnosticUpload(BOOL received) {
     QBUploadFinish(&QBDiagnosticUploadState,CACurrentMediaTime(),received);
     QBUpdateDiagnosticUploadDisplay();
 }
-#import "BlockTokReports.h"
 static void QBUpdateInterruptionMonitor(void);
+#import "BlockTokReports.h"
 static NSString *QBDecimalID(NSString *value) {
     if(![value isKindOfClass:NSString.class]||!value.length||value.length>24)return nil;
     return [value rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:@"0123456789"] invertedSet]].location==NSNotFound?value:nil;
@@ -3084,11 +3084,12 @@ static QBOverlayPosition *QBMakeOverlay(QBController *c, UIView *root, BOOL feed
     [c restorePosition:position];
     return position;
 }
+static CFTimeInterval QBUpdateNoticeUntil;
 // Passive banner on the verified For You surface only; never presents a modal by itself.
 static void QBMaybeShowUpdateNotice(void) {
     NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
     NSString *version=QBAvailableUpdate[@"version"];
-    if(!QBUpdateNoticeEligible(QBUpdateNoticesEnabled(defaults),version,[defaults stringForKey:QBUpdateLastNotice]))return;
+    if(!QBUpdateNoticeEligible(QBUpdateNoticesEnabled(defaults),version,QBUpdateLastNotice))return;
     QBController *control=QBActiveFeed;
     UIView *root=control.feed.viewIfLoaded;
     UIWindow *window=root.window;
@@ -3103,7 +3104,7 @@ static void QBMaybeShowUpdateNotice(void) {
     notice.titleLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
     notice.titleLabel.adjustsFontForContentSizeCategory=YES;
     notice.titleLabel.adjustsFontSizeToFitWidth=YES;
-    notice.backgroundColor=[UIColor colorWithWhite:0.13 alpha:0.95];
+    notice.backgroundColor=[UIColor colorWithRed:0.04 green:0.34 blue:0.20 alpha:0.98];
     notice.layer.cornerRadius=10;
     notice.accessibilityHint=@"Opens the official GitHub release page";
     NSString *releasePage=QBAvailableUpdate[@"page"];
@@ -3128,11 +3129,24 @@ static void QBMaybeShowUpdateNotice(void) {
         [notice.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-18],
         [notice.heightAnchor constraintGreaterThanOrEqualToConstant:44]
     ]];
-    [defaults setObject:version forKey:QBUpdateLastNotice];
+    QBUpdateLastNotice=[version copy];
     UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,title);
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,6500*NSEC_PER_MSEC),dispatch_get_main_queue(),^{[weakNotice removeFromSuperview];});
+    QBUpdateNoticeUntil=CACurrentMediaTime()+15;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,15*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+        [weakNotice removeFromSuperview];
+        QBUpdateNoticeUntil=0;
+        QBMaybeAskLaunchReporting();
+    });
 }
 
+static void QBMaybeAskLaunchReporting(void) {
+    QBController *control=QBActiveFeed;
+    if(!control||control.busy||control.feedbackActive||!QBVerifiedForYou(control.feed))return;
+    // Let the release toast finish first, so the consent alert does not hide it.
+    if(QBUpdateNoticesEnabled(NSUserDefaults.standardUserDefaults)&&QBAvailableUpdate.count&&
+       CACurrentMediaTime()<QBUpdateNoticeUntil)return;
+    QBAskAutoReporting(control.feed.viewIfLoaded.window,NO);
+}
 static void QBInstall(UIViewController *vc, BOOL searchPlayback){
     if(!vc.isViewLoaded||!vc.view.window)return;
     QBController *existing=objc_getAssociatedObject(vc,&QBKey);
@@ -3145,16 +3159,15 @@ static void QBInstall(UIViewController *vc, BOOL searchPlayback){
             [existing restorePosition:existing.feedbackPosition];
         }
         [existing updatePlacement];
-        if(!searchPlayback)QBMaybeShowUpdateNotice();
+        if(!searchPlayback){QBMaybeShowUpdateNotice();QBMaybeAskLaunchReporting();}
         return;
     }
     QBController *c=[QBController new];c.feed=vc;c.window=vc.view.window;c.searchPlayback=searchPlayback;
     c.blockPosition=QBMakeOverlay(c,vc.view,NO);c.button=c.blockPosition.button;
     QBTraceAction(searchPlayback?@"Search":@"For You",@"Playback controls installed.",nil);
     if(!searchPlayback){
-        __weak UIWindow *promptWindow=vc.viewIfLoaded.window;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,800*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-            QBAskAutoReporting(promptWindow,NO);
+            QBMaybeAskLaunchReporting();
         });
     }
     if(searchPlayback)c.button.accessibilityIdentifier=@"BlockTok.search.block";
