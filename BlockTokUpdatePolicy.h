@@ -82,7 +82,7 @@ static NSDictionary *QBUpdateCandidateForBuild(id json, NSString *installed, NSU
     return result[QBUpdateBinary]&&result[QBUpdateChecksum]?[result copy]:nil;
 }
 
-static NSDictionary *QBPreviewCandidateFromGitHub(id json, NSString *installed, NSUInteger installedBuild) {
+static inline NSDictionary *QBPreviewCandidateFromGitHub(id json, NSString *installed, NSUInteger installedBuild) {
     if(![json isKindOfClass:NSArray.class]||[json count]>10||!installedBuild)return nil;
     NSDictionary *best=@{};
     NSString *bestVersion=nil;
