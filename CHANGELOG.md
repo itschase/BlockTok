@@ -11,8 +11,8 @@ BlockTok went from independent Shop and Short Drama detectors to a build with pe
 
 ### 1.2.72 · 2026-12-12 — Adjustable, borderless controls
 
-- **Block, Not interested, Flag, and Quick Send** have translucent, borderless backgrounds and solid center symbols. Background opacity no longer dims the glyph.
-- **Settings → Button opacity** adds four independently saved sliders from **40% to 90%**, with live samples. Quick Send uses the saved opacity for its blue idle, yellow upload, and green confirmation states.
+- **Block, Not interested, Flag, and Quick Send** have translucent, borderless backgrounds and independently adjustable center symbols. Background opacity and glyph opacity are independent.
+- **Settings → Button opacity** adds four independently saved sliders from **40% to 90%**, with live samples. The revised 1.2.72 download adds a shared **Icon opacity** slider from **30% to 70%**, with a **50%** default. Quick Send uses both settings in the blue idle, yellow upload, and green confirmation states.
 - The update does not change targeting, reporting consent, or upload timing. Opacity bounds, iPhone ARM64 compilation, and packaging passed automated checks; the final appearance requires an on-device check. [PR #57](https://github.com/itschase/BlockTok/pull/57)
 
 ### 1.2.71 · 2026-12-12 — Faster diagnostic batches and clearer receipts

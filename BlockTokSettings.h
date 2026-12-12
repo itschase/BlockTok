@@ -3,6 +3,7 @@
 @property(nonatomic,copy) NSArray<NSArray<NSDictionary *> *> *(^loadRows)(void);
 @property(nonatomic,copy) void (^runAction)(NSString *, BOOL);
 @property(nonatomic,copy) void (^changeOpacity)(QBOpacityKind, int);
+@property(nonatomic,copy) void (^changeGlyphOpacity)(int);
 @end
 
 @implementation QBSettingsSheet
@@ -34,7 +35,7 @@
     return self.loadRows?self.loadRows()[indexPath.section][indexPath.row]:nil;
 }
 - (NSString *)tableView:(__unused UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    return section==2?@"40% is more transparent and 90% is more opaque. The symbols stay solid.":nil;
+    return section==2?@"Icon opacity is shared across all four controls. Background opacity is set separately for each button.":nil;
 }
 - (UITableViewCell *)opacityCellForRow:(NSDictionary *)row {
     UITableViewCell *cell=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
@@ -52,22 +53,26 @@
     sample.layer.cornerRadius=14;sample.isAccessibilityElement=NO;
     UIImageView *symbol=[[UIImageView alloc] initWithImage:QBReadableGlyph(row[@"glyph"],UIColor.whiteColor)];
     symbol.contentMode=UIViewContentModeCenter;symbol.translatesAutoresizingMaskIntoConstraints=NO;
+    symbol.tag=8721;symbol.alpha=QBGlyphOpacity();
     [sample addSubview:symbol];
     [NSLayoutConstraint activateConstraints:@[
         [sample.widthAnchor constraintEqualToConstant:28],[sample.heightAnchor constraintEqualToConstant:28],
         [symbol.centerXAnchor constraintEqualToAnchor:sample.centerXAnchor],[symbol.centerYAnchor constraintEqualToAnchor:sample.centerYAnchor]
     ]];
     UISlider *slider=[UISlider new];
-    slider.minimumValue=QBOpacityMinPercent;slider.maximumValue=QBOpacityMaxPercent;
+    BOOL center=[row[@"center"] boolValue];
+    slider.minimumValue=center?QBGlyphOpacityMin:QBOpacityMinPercent;
+    slider.maximumValue=center?QBGlyphOpacityMax:QBOpacityMaxPercent;
     slider.value=[row[@"opacity"] intValue];slider.continuous=YES;
-    slider.accessibilityLabel=[row[@"title"] stringByAppendingString:@" opacity"];
-    slider.accessibilityHint=@"Adjusts the background only.";
+    slider.accessibilityLabel=center?row[@"title"]:[row[@"title"] stringByAppendingString:@" background opacity"];
+    slider.accessibilityHint=center?@"Adjusts the symbols on all four BlockTok controls.":@"Adjusts this button’s background only.";
     QBOpacityKind kind=(QBOpacityKind)[row[@"kind"] intValue];
-    slider.accessibilityIdentifier=[NSString stringWithFormat:@"BlockTok.settings.opacity.%d",kind];
+    slider.accessibilityIdentifier=center?@"BlockTok.settings.opacity.icons":[NSString stringWithFormat:@"BlockTok.settings.opacity.%d",kind];
     UIColor *fill=row[@"fill"];
     void (^showPercent)(int)=^(int percent){
         percentage.text=[NSNumberFormatter localizedStringFromNumber:@(percent/100.0) numberStyle:NSNumberFormatterPercentStyle];
-        sample.backgroundColor=[fill colorWithAlphaComponent:percent/100.0];
+        sample.backgroundColor=[fill colorWithAlphaComponent:(center?QBStoredOpacity(QBOpacityQuickSend):percent)/100.0];
+        if(center)symbol.alpha=percent/100.0;
     };
     showPercent((int)slider.value);
     slider.accessibilityValue=percentage.text;
@@ -76,11 +81,16 @@
     [slider addAction:[UIAction actionWithHandler:^(__unused UIAction *action){
         UISlider *control=weakSlider;
         if(!control)return;
-        int percent=QBClampOpacityPercent(control.value,[row[@"opacity"] intValue]);
+        int percent=center?QBClampGlyphOpacityPercent(control.value):QBClampOpacityPercent(control.value,[row[@"opacity"] intValue]);
         showPercent(percent);
         control.accessibilityValue=percentage.text;
         QBSettingsSheet *sheet=weakSelf;
-        if(sheet.changeOpacity)sheet.changeOpacity(kind,percent);
+        if(center){
+            if(sheet.changeGlyphOpacity)sheet.changeGlyphOpacity(percent);
+            for(UITableViewCell *visible in sheet.tableView.visibleCells){
+                [visible.contentView viewWithTag:8721].alpha=percent/100.0;
+            }
+        }else if(sheet.changeOpacity)sheet.changeOpacity(kind,percent);
     }] forControlEvents:UIControlEventValueChanged];
     UIStackView *top=[[UIStackView alloc] initWithArrangedSubviews:@[sample,name,percentage]];
     top.axis=UILayoutConstraintAxisHorizontal;top.alignment=UIStackViewAlignmentCenter;top.spacing=10;
@@ -166,4 +176,8 @@ static NSDictionary *QBSettingRow(NSString *key,NSString *title,NSString *hint,N
 
 static NSDictionary *QBOpacitySliderRow(QBOpacityKind kind,NSString *title,int percent,UIColor *fill,UIImage *glyph) {
     return @{@"kind":@(kind),@"title":title,@"opacity":@(percent),@"fill":fill,@"glyph":glyph};
+}
+
+static NSDictionary *QBGlyphOpacitySliderRow(int percent,UIColor *fill,UIImage *glyph) {
+    return @{@"kind":@(QBOpacityQuickSend),@"title":@"Icon opacity",@"opacity":@(percent),@"fill":fill,@"glyph":glyph,@"center":@YES};
 }

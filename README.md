@@ -27,7 +27,7 @@
 
 Hold **×** on For You for about five seconds to open **BlockTok Settings**. Drag the red and gray buttons independently; Flag and Quick Send are hidden by default and have their own switches under **Diagnostics and errors**. If both are visible, drag them as a pair without moving either quick-action button. VoiceOver provides settings and placement-reset actions. The upload indicator stays still when Reduce Motion is on.
 
-**Button opacity:** In BlockTok Settings, use the 40–90% sliders to adjust the borderless Block, Not interested, Flag, and Quick Send backgrounds independently. The center symbols keep their contrast; Quick Send uses its selected opacity for the yellow and green upload states too.
+**Button opacity:** In BlockTok Settings, use the 40–90% sliders to adjust the borderless Block, Not interested, Flag, and Quick Send backgrounds independently. The separate **Icon opacity** slider controls all four center symbols together, from 30% to 70% (50% by default). Quick Send respects both settings when it turns yellow or green.
 
 ### Diagnostic upload status
 

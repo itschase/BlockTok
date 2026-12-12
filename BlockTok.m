@@ -45,6 +45,13 @@ static int QBStoredOpacity(QBOpacityKind kind) {
     return [saved isKindOfClass:NSNumber.class]&&CFGetTypeID((__bridge CFTypeRef)saved)!=CFBooleanGetTypeID()?
         QBClampOpacityPercent([saved doubleValue],initial[kind]):initial[kind];
 }
+static NSString *const QBGlyphOpacityKey=@"BlockTok.opacity.glyphs.v1";
+static int QBStoredGlyphOpacity(void) {
+    id saved=[NSUserDefaults.standardUserDefaults objectForKey:QBGlyphOpacityKey];
+    return [saved isKindOfClass:NSNumber.class]&&CFGetTypeID((__bridge CFTypeRef)saved)!=CFBooleanGetTypeID()?
+        QBClampGlyphOpacityPercent([saved doubleValue]):QBGlyphOpacityDefault;
+}
+static CGFloat QBGlyphOpacity(void) {return QBStoredGlyphOpacity()/100.0;}
 static UIColor *QBOpacityColor(UIColor *color,QBOpacityKind kind) {
     return [color colorWithAlphaComponent:QBStoredOpacity(kind)/100.0];
 }
@@ -740,6 +747,7 @@ static void QBStyleCenterGlyph(UIButton *button,BOOL dark) {
     button.adjustsImageWhenDisabled=NO;
     button.adjustsImageWhenHighlighted=NO;
     button.imageView.layer.zPosition=1;
+    button.imageView.layer.opacity=QBGlyphOpacity();
     button.imageView.layer.masksToBounds=NO;
     button.imageView.layer.shadowColor=(dark?UIColor.whiteColor:UIColor.blackColor).CGColor;
     button.imageView.layer.shadowOffset=CGSizeMake(0,0.5);
@@ -774,6 +782,7 @@ static void QBApplyUploadIcon(UIButton *button,QBUploadPhase phase,BOOL visible)
         button.accessibilityHint=active?nil:
             @"Opens the report preview. Hold and drag to move the diagnostics controls.";
     }
+    button.imageView.layer.opacity=QBGlyphOpacity();
     QBDiagnosticUploadMotion(button,phase,visible);
 }
 static void QBUpdateDiagnosticUploadDisplay(void) {
@@ -1839,6 +1848,7 @@ static __weak QBController *QBActiveSearchPlayback;
 - (void)finish:(NSString *)message{
     self.generation++;self.busy=NO;self.button.enabled=YES;self.confirmedHandle=nil;
     [self.button setImage:QBBlockGlyph() forState:UIControlStateNormal];
+    QBStyleCenterGlyph(self.button,NO);
     self.button.accessibilityLabel=self.liveHostPlayback?@"BlockTok: Block LIVE host":@"BlockTok: Block account";
     if(message)[self status:message];
 }
@@ -1950,6 +1960,7 @@ static __weak QBController *QBActiveSearchPlayback;
                 QBSettingRow(@"clear",@"Clear session diagnostics",@"Remove local logs and marked misses, not reports already sent.",nil,canSend||QBLiveTrace.count||QBPinnedMisses.count||QBIncidentTrace.count)
             ],
             @[
+                QBGlyphOpacitySliderRow(QBStoredGlyphOpacity(),QBButtonFill(QBOpacityQuickSend),QBDiagnosticGlyph(@"paperplane.fill")),
                 QBOpacitySliderRow(QBOpacityBlock,@"Block",QBStoredOpacity(QBOpacityBlock),QBButtonFill(QBOpacityBlock),QBBlockGlyph()),
                 QBOpacitySliderRow(QBOpacityFeedback,@"Not interested",QBStoredOpacity(QBOpacityFeedback),QBButtonFill(QBOpacityFeedback),QBDiagnosticGlyph(@"xmark")),
                 QBOpacitySliderRow(QBOpacityFlag,@"Flag",QBStoredOpacity(QBOpacityFlag),QBButtonFill(QBOpacityFlag),QBDiagnosticGlyph(@"flag.fill")),
@@ -1957,6 +1968,12 @@ static __weak QBController *QBActiveSearchPlayback;
             ],
             @[QBSettingRow(@"updates",@"BlockTok updates",@"Check your version and open the official release page.",nil,YES)]
         ];
+    };
+    sheet.changeGlyphOpacity=^(int percent) {
+        [NSUserDefaults.standardUserDefaults setInteger:QBClampGlyphOpacityPercent(percent) forKey:QBGlyphOpacityKey];
+        [QBActiveFeed refreshOverlayOpacity];
+        [QBActiveSearchPlayback refreshOverlayOpacity];
+        [QBActiveLiveHost refreshOverlayOpacity];
     };
     sheet.changeOpacity=^(QBOpacityKind kind,int percent) {
         if(kind<0||kind>=QBOpacityKindCount)return;
@@ -2188,6 +2205,9 @@ static __weak QBController *QBActiveSearchPlayback;
     if(self.button)QBOverlayPlate(self.button,QBButtonFaceSize).backgroundColor=QBOpacityColor(QBButtonFill(QBOpacityBlock),QBOpacityBlock);
     UIButton *feedback=self.feedbackPosition.button;
     if(feedback)QBOverlayPlate(feedback,QBButtonFaceSize).backgroundColor=QBOpacityColor(QBButtonFill(QBOpacityFeedback),QBOpacityFeedback);
+    self.button.imageView.layer.opacity=QBGlyphOpacity();
+    feedback.imageView.layer.opacity=QBGlyphOpacity();
+    self.diagnosticButton.imageView.layer.opacity=QBGlyphOpacity();
     [self updateDiagnosticPair];
 }
 - (void)updateDiagnosticPair {
@@ -2944,6 +2964,7 @@ static __weak QBController *QBActiveSearchPlayback;
             }
         }
         [sender setImage:[UIImage systemImageNamed:@"hourglass"] forState:UIControlStateNormal];
+        QBStyleCenterGlyph(sender,NO);
         sender.accessibilityLabel=@"BlockTok: Blocking account";
         QBTraceAction(traceScope,@"Sending native block request.",target);
         BOOL deep=QBDeepDiagnostics();
