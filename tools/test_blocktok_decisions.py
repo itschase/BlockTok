@@ -81,6 +81,104 @@ int main(void) {
         check(QBFeedbackPostMatches(@"1",@"1"), "native feedback remains on the original post");
         check(!QBFeedbackPostMatches(@"1",@"2"), "scrolling cancels feedback");
         check(!QBFeedbackPostMatches(@"",@"")&&!QBFeedbackPostMatches(@"1",nil), "missing post IDs cannot send feedback");
+        NSDictionary *rendererProof=@{@"renderer":@YES,@"post":@"1",@"target":QBDirectTarget(a),@"products":@[@"123"]};
+        check(QBKeepShopRendererBinding(rendererProof,@"1",QBDirectTarget(a)), "weaker callback cannot discard exact renderer proof");
+        check(!QBKeepShopRendererBinding(rendererProof,@"2",QBDirectTarget(a)), "different post cannot reuse renderer proof");
+        check(!QBKeepShopRendererBinding(rendererProof,@"1",QBDirectTarget(different)), "different creator cannot reuse renderer proof");
+        check(QBMayNavigateInFlight(YES,YES,YES,NO,YES), "active verified automatic request permits early paging");
+        check(!QBMayNavigateInFlight(NO,YES,YES,NO,YES), "unstarted native request never pages early");
+        check(!QBMayNavigateInFlight(YES,YES,YES,YES,YES), "external handoff never pages early");
+        check(!QBMayNavigateInFlight(YES,YES,NO,NO,YES), "background playback never pages early");
+        check(!QBMayNavigateInFlight(YES,NO,YES,NO,YES), "manual transaction still waits for confirmation");
+        check(!QBMayNavigateInFlight(YES,YES,YES,NO,NO), "replaced controller transaction cannot page early");
+        NSMutableDictionary *bounded=[NSMutableDictionary dictionary];
+        QBKeepBoundEvidence(bounded,@"old",@{@"proof":@1},2,1);
+        QBKeepBoundEvidence(bounded,@"newer",@{@"proof":@2},2,2);
+        QBKeepBoundEvidence(bounded,@"newest",@{@"proof":@3},2,3);
+        check(!bounded[@"old"]&&bounded[@"newer"]&&bounded[@"newest"], "one cached proof expires instead of flushing all");
+        QBKeepBoundEvidence(bounded,@"newer",@{@"proof":@4},2,4);
+        check([bounded[@"newer"][@"proof"] isEqual:@4]&&bounded[@"newest"], "refresh existing proof without evicting another post");
+        check([QBReportScope(@"BlockTok network") isEqual:@"network"], "own transport has an independent redacted scope");
+        check([QBExternalRecovery(YES,5,6,YES,YES,NO,NO) isEqual:@"changed"], "later room cover must not inherit the handoff");
+        check(!QBExternalRecovery(YES,27,27,NO,NO,YES,NO), "cover clear with another key window is not recovery");
+        check([QBExternalRecovery(YES,27,27,YES,NO,YES,NO) isEqual:@"success"], "key LIVE window plus visible player permits recovery");
+        NSDictionary *splitEvidence=QBRedactedReport(@[
+            @[@113.7821,@"External open",@"#3 | Type: success"],
+            @[@113.7822,@"Block timing",@"#32 | Type: success"]],
+            @[@[@113.584,@"External open",@"#3 | Type: observed | Handoff prelude | LIVE labels: v26 r26 h26 prior25 b32"],
+              @[@113.5841,@"External open",@"#3 | Type: requested"]],
+            @"1.2.3",@"48.1.0",@"27.2.1");
+        NSArray *sequence=splitEvidence[@"events"];
+        check([sequence[0][4] containsObject:@"LIVE labels: v26 r26 h26 prior25 b32"], "compact prelude survives without earlier trace");
+        check([sequence[2][0] isEqual:sequence[3][0]]&&[sequence[2][3] isEqual:@3]&&[sequence[3][3] isEqual:@32],
+            "millisecond tie retains both operations without a manufactured timestamp");
+        check([QBReportCodes(@"external",@"#2 | Type: requested | GBLStreamMediaCoverView").firstObject isEqual:@"requested"], "cover does not relabel open");
+        NSString *manualPrelude=@"#1 | Type: observed | LIVE labels: v31 r31 h31 prior30 b30 | Handoff prelude | Last BlockTok LIVE Block tap 538 ms ago, visit 30 (timing only) | Native selector: tap:";
+        NSArray *manualDetails=QBReportDetails(@"external",manualPrelude);
+        check([manualDetails containsObject:@"Native selector: tap:"]&&
+            [manualDetails containsObject:@"LIVE labels: v31 r31 h31 prior30 b30"]&&
+            [QBReportCodes(@"external",manualPrelude).firstObject isEqual:@"observed"],
+            "prior room tap survives export as context on an observed row");
+        check(![QBReportDetails(@"external",@"#1 | Type: observed | Handoff prelude | no nearby block send observed") containsObject:@"Native selector: tap:"],
+            "pre-block open does not acquire a manual tap");
+        check([QBReportDetails(@"external",@"#2 | Type: requested | App image UUID: 11111111-1111-1111-1111-111111111111 | App call site: f2 +0x1234 | App call site: https://example.invalid") count]==2,
+              "upload preserves valid image UUID and return offset but rejects URL-shaped data");
+        NSArray *images=@[@"App image UUID: 11111111-1111-1111-1111-111111111111",
+            @"App call site: f2 +0x1234",@"App image UUID: 22222222-2222-2222-2222-222222222222",
+            @"App call site: f5 +0x5678"];
+        NSString *open=[@"#2 | Type: requested | " stringByAppendingString:[images componentsJoinedByString:@" | "]];
+        check([QBReportDetails(@"external",open) isEqual:images],"multi-image upload preserves frame order and UUID association");
+        NSArray *deeperStack=[images arrayByAddingObjectsFromArray:@[
+            @"App call site: f6 +0x1234",@"App call site: f7 +0x5678",
+            @"App call site: f8 +0x1234",@"App call site: f9 +0x5678",
+            @"App call site: f10 +0x1234",@"App call site: f23 +0x5678"]];
+        NSString *deepOpen=[NSString stringWithFormat:@"#2 | Type: requested | %@ | Frame images: f2 MusicallyCore | LIVE labels: v14 r14 h14 prior13 b0",
+            [deeperStack componentsJoinedByString:@" | "]];
+        NSArray *deepDetails=QBReportDetails(@"external",deepOpen);
+        check(deepDetails.count==11&&[[deepDetails subarrayWithRange:NSMakeRange(0,10)] isEqual:deeperStack]&&
+            [deepDetails.lastObject isEqual:@"LIVE labels: v14 r14 h14 prior13 b0"],
+            "extended call sites retain frame order and leave room for anonymous LIVE context");
+        check([QBExternalURLRoute([NSURL URLWithString:@"x-safari-https://example.invalid/path?token=synthetic"]) isEqual:@"x-safari-https"]&&
+            [QBExternalURLRoute([NSURL URLWithString:@"https://example.invalid/private"]) isEqual:@"https"]&&
+            [QBExternalURLRoute([NSURL URLWithString:@"private-client://account"]) isEqual:@"other scheme"]&&
+            [QBExternalURLRoute(nil) isEqual:@"unverified"],"URL observation uses fixed route names only");
+        NSDictionary *origin=QBRedactedReport(@[
+            @[@47.182,@"External open",@"#1 | Type: observed | Handoff prelude: open origin | URL route: other scheme | Native selector: openURL:options:completionHandler: | No observed synchronous control dispatch | No observed synchronous touch dispatch"],
+            @[@75.513,@"External open",@"#4 | Type: observed | Handoff prelude: open origin | URL route: https | Native selector: openURL:options:completionHandler: | Native selector: sendEvent: | UI class: GBLSystemMessageCollectionViewCell | Platform frame: f4 UIKitCore +0x1234 -[UIWindow sendEvent:] | Platform frame: https://example.invalid/?token=synthetic"]
+        ],@[],@"1.2.3",@"48.1.0",@"27.2.1");
+        NSArray *origins=origin[@"events"];
+        check([origins[0][3] isEqual:@1]&&[origins[0][4] isEqual:@[@"URL route: other scheme",@"No observed synchronous control dispatch",@"No observed synchronous touch dispatch",@"Native selector: openURL:options:completionHandler:"]]&&
+            [origins[1][3] isEqual:@4]&&[origins[1][4] containsObject:@"Native selector: sendEvent:"]&&
+            [origins[1][4] containsObject:@"UI class: GBLSystemMessageCollectionViewCell"]&&
+            [origins[1][4] containsObject:@"Platform frame: f4 UIKitCore +0x1234 -[UIWindow sendEvent:]"]&&[origins[1][4] count]==5,
+            "only synchronous, allowlisted source details attach to each open; URL-shaped details stay out");
+        check([QBReportCodes(@"block",@"#2 | Type: observed | pager accepted | Native reply confirmed").firstObject isEqual:@"observed"], "pager state does not relabel correlation");
+        check([QBReportCodes(@"interruption",@"#3 | Type: window_key | GBLStreamMediaCoverView").firstObject isEqual:@"window_key"], "window without open");
+        check([QBReportCodes(@"interruption",@"Scene became active").firstObject isEqual:@"foreground"]&&
+              [QBReportCodes(@"interruption",@"Scene will deactivate").firstObject isEqual:@"background"],
+              "scene transitions remain identifiable without new arbitrary label values");
+        NSArray *safeStages=QBReportDetails(@"network",@"#12 | Diag: DNS phase observed | Diag: account@example.invalid | Diag: HTTP 2xx response");
+        check(safeStages.count==2&&[safeStages containsObject:@"DNS phase observed"]&&[safeStages containsObject:@"HTTP 2xx response"],
+              "network details preserve only exact allowlisted stages");
+        NSDictionary *link=QBRedactedReport(@[@[@1,@"LIVE Block context",
+            @"#42 LIVE | Manual block requested | other scheme request; #7, 230 ms after send; pager accepted; post or room changed | Diag: Native reply confirmed"]],
+            @[],@"1.2.3",@"48.1.0",@"27.2.1");
+        NSArray *linked=link[@"events"][0];
+        NSArray *linkedDetails=linked[4];
+        check([linked[1] isEqual:@"block"]&&[linked[3] isEqual:@42]&&
+              [linkedDetails containsObject:@"Other open requested"]&&[linkedDetails containsObject:@"Native reply confirmed"]&&
+              [linkedDetails containsObject:@"Observed item changed"]&&QBReportEventPriority(linked)==3,
+              "LIVE handoff context keeps the local block sequence and only Worker-approved labels");
+        NSMutableArray *longTrace=[NSMutableArray array];
+        NSMutableString *classList=[NSMutableString string];
+        for(NSUInteger j=0;j<20;j++)[classList appendFormat:@" | UI class: DiagnosticTest%02lu_%0120lu",(unsigned long)j,(unsigned long)j];
+        for(NSUInteger j=1;j<=650;j++)[longTrace addObject:@[@(j),@"Playback touch",classList]];
+        NSDictionary *trimmed=QBRedactedReport(longTrace,@[@[@0,@"External open",@"#4 | Diag: External open accepted by iOS"]],
+                                             @"1.2.3",@"48.1.0",@"27.2.1");
+        check(trimmed&&[NSJSONSerialization dataWithJSONObject:trimmed options:0 error:NULL].length<144*1024,
+              "heavy class traces stay within Worker byte budget");
+        check([trimmed[@"events"] count]<600&&[trimmed[@"events"][0][1] isEqual:@"external"],
+              "byte trimming retains early handoffs instead of only latest touches");
         check(QBIsShortDramaCategory(@"Short Drama",YES), "exact trusted profile category matches independently of a card");
         check(QBIsShortDramaCategory(@" short drama ",YES), "category ignores only case and surrounding whitespace");
         check(!QBIsShortDramaCategory(@"Short Drama",NO), "category not populated by native author does not qualify");

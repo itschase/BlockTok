@@ -4,6 +4,7 @@
 #define BLOCKTOK_PREVIEW_BUILD 0
 #endif
 
+static NSUInteger QBNetworkTraceSequence;
 typedef void (^QBUpdateReply)(NSHTTPURLResponse *response, NSData *data);
 
 @interface QBUpdateRequest : NSObject <NSURLSessionDataDelegate>
@@ -11,27 +12,68 @@ typedef void (^QBUpdateReply)(NSHTTPURLResponse *response, NSData *data);
 @property(nonatomic) NSUInteger redirects;
 @property(nonatomic,strong) NSMutableData *data;
 @property(nonatomic,copy) QBUpdateReply reply;
+@property(nonatomic) NSUInteger traceOperation;
+@property(nonatomic) CFTimeInterval traceStarted;
+@property(nonatomic,copy) NSString *traceLane;
+- (void)beginTrace:(NSString *)lane;
 @end
 
 @implementation QBUpdateRequest
+- (void)beginTrace:(NSString *)lane {
+    if(!QBDeepDiagnostics()||!NSThread.isMainThread)return;
+    self.traceLane=lane;
+    self.traceStarted=CACurrentMediaTime();
+    self.traceOperation=++QBNetworkTraceSequence;
+    QBTraceEvent(@"BlockTok network",[NSString stringWithFormat:@"#%lu request started | Diag: %@",
+        (unsigned long)self.traceOperation,lane],nil);
+}
+- (void)tracePhase:(NSString *)stage {
+    if(!self.traceOperation||!QBDeepDiagnostics())return;
+    QBTraceEvent(@"BlockTok network",[NSString stringWithFormat:@"#%lu | Diag: %@ | Diag: %@",
+        (unsigned long)self.traceOperation,self.traceLane,stage],nil);
+}
 - (void)URLSession:(__unused NSURLSession *)session task:(__unused NSURLSessionTask *)task
     willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request
     completionHandler:(void (^)(NSURLRequest *))completion {
     BOOL allowed=QBUpdateRedirectAllowed(response.URL,request.URL,self.redirects);
     if(allowed)self.redirects++;
+    [self tracePhase:allowed?@"HTTPS redirect followed":@"HTTPS redirect blocked"];
     completion(allowed?request:nil);
 }
 - (void)URLSession:(__unused NSURLSession *)session dataTask:(__unused NSURLSessionDataTask *)task
     didReceiveResponse:(NSURLResponse *)response completionHandler:(void (^)(NSURLSessionResponseDisposition))completion {
     long long length=response.expectedContentLength;
-    completion(length<0||length<=(long long)self.limit?NSURLSessionResponseAllow:NSURLSessionResponseCancel);
+    BOOL allow=length<0||length<=(long long)self.limit;
+    if(!allow)[self tracePhase:@"Network response body capped"];
+    completion(allow?NSURLSessionResponseAllow:NSURLSessionResponseCancel);
 }
 - (void)URLSession:(__unused NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveData:(NSData *)data {
-    if(data.length>self.limit-self.data.length){[task cancel];return;}
+    if(data.length>self.limit-self.data.length){[self tracePhase:@"Network response body capped"];[task cancel];return;}
     [self.data appendData:data];
+}
+- (void)URLSession:(__unused NSURLSession *)session task:(__unused NSURLSessionTask *)task
+    didFinishCollectingMetrics:(NSURLSessionTaskMetrics *)metrics {
+    if(!self.traceOperation||!QBDeepDiagnostics())return;
+    BOOL dns=NO,tls=NO;
+    for(NSURLSessionTaskTransactionMetrics *entry in metrics.transactionMetrics){
+        dns|=entry.domainLookupStartDate!=nil&&entry.domainLookupEndDate!=nil;
+        tls|=entry.secureConnectionStartDate!=nil&&entry.secureConnectionEndDate!=nil;
+    }
+    if(dns)[self tracePhase:@"DNS phase observed"];
+    if(tls)[self tracePhase:@"TLS phase observed"];
 }
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
     NSHTTPURLResponse *response=[task.response isKindOfClass:NSHTTPURLResponse.class]?(id)task.response:nil;
+    if(self.traceOperation&&QBDeepDiagnostics()){
+        NSInteger status=response.statusCode;
+        NSString *category=status>=500&&status<600?@"HTTP 5xx response":
+            (status>=400?@"HTTP 4xx response":(status>=300?@"HTTP 3xx response":
+            (status>=200?@"HTTP 2xx response":@"No HTTP response")));
+        NSString *outcome=error?@"transport error":(status>=400?@"HTTP failure response":@"HTTP response completed");
+        QBTraceEvent(@"BlockTok network",[NSString stringWithFormat:@"#%lu %@ after %.0f ms; status=%ld; bytes=%lu | Diag: %@ | Diag: %@",
+            (unsigned long)self.traceOperation,outcome,
+            1000*(CACurrentMediaTime()-self.traceStarted),(long)status,(unsigned long)self.data.length,self.traceLane,category],nil);
+    }
     self.reply(response,error?nil:[self.data copy]);
     [session finishTasksAndInvalidate];
 }
@@ -49,6 +91,8 @@ static void QBUpdateGet(NSString *url, NSString *etag, NSUInteger limit, QBUpdat
     request.limit=limit;
     request.data=[NSMutableData data];
     request.reply=reply;
+    [request beginTrace:([url isEqual:QBUpdateEndpoint]||[url isEqual:QBPreviewEndpoint])?
+        @"Update metadata request":@"Update asset request"];
     NSURLSession *session=[NSURLSession sessionWithConfiguration:config delegate:request delegateQueue:NSOperationQueue.mainQueue];
     NSMutableURLRequest *http=[NSMutableURLRequest requestWithURL:[NSURL URLWithString:url]];
     [http setValue:[@"BlockTok/" stringByAppendingString:@BLOCKTOK_VERSION] forHTTPHeaderField:@"User-Agent"];

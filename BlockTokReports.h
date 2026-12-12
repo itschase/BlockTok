@@ -1,4 +1,5 @@
 static NSString *QBReportScope(NSString *scope) {
+    if([scope isEqual:@"BlockTok network"])return @"network";
     if([scope isEqual:@"Marked miss"])return @"miss";
     if([scope isEqual:@"Interruption"])return @"interruption";
     if([scope isEqual:@"External open"])return @"external";
@@ -17,6 +18,26 @@ static NSString *QBReportScope(NSString *scope) {
 
 // Event codes are fixed. Runtime symbol details are validated separately.
 static NSArray<NSString *> *QBReportCodes(NSString *scope, NSString *event) {
+    NSArray *fields=[event componentsSeparatedByString:@" | "];
+    if(fields.count>1&&[fields[1] hasPrefix:@"Type: "]){
+        NSString *code=[fields[1] substringFromIndex:6];
+        if([@[@"requested",@"success",@"failed",@"background",@"foreground",@"stream_cover",@"visible",
+              @"observed",@"changed",@"window_key",@"window_resigned",@"shown",@"not_verified"] containsObject:code])return @[code];
+    }
+    if([scope isEqual:@"external"]){
+        NSString *head=fields.firstObject;
+        if([head containsString:@"Entered background after open request"])return @[@"background"];
+        if([head containsString:@"Became active after open request"])return @[@"foreground"];
+        if([head containsString:@"Native LIVE stream cover appeared"])return @[@"stream_cover"];
+        if([head containsString:@"Native LIVE stream cover cleared"])return @[@"visible"];
+        return @[@"observed"];
+    }
+    if([scope isEqual:@"interruption"]||[scope isEqual:@"presentation"])event=fields.firstObject;
+    if([scope isEqual:@"network"]){
+        if([event containsString:@"request started"])return @[@"sent"];
+        if([event containsString:@"transport error"]||[event containsString:@"HTTP failure response"])return @[@"failed"];
+        if([event containsString:@"HTTP response completed"])return @[@"success"];
+    }
     if([scope isEqual:@"external"]){
         if([event containsString:@"Entered background after open request"])return @[@"background"];
         if([event containsString:@"Became active after open request"])return @[@"foreground"];
@@ -41,6 +62,8 @@ static NSArray<NSString *> *QBReportCodes(NSString *scope, NSString *event) {
     if([scope isEqual:@"interruption"]){
         if([event containsString:@"eventWindow=OECTuringPresentView"]||
            [event containsString:@"keyWindow=OECTuringPresentView"])return @[@"verification_window"];
+        if([event hasPrefix:@"Scene became active"])return @[@"foreground"];
+        if([event hasPrefix:@"Scene will deactivate"])return @[@"background"];
         if([event hasPrefix:@"Entered background"])return @[@"background"];
         if([event hasPrefix:@"Became active"])return [event containsString:@"GBLStreamMediaCoverView"]?
             @[@"foreground",@"stream_cover"]:@[@"foreground"];
@@ -63,7 +86,9 @@ static NSArray<NSString *> *QBReportCodes(NSString *scope, NSString *event) {
         @[@"callback",@"observed"],@[@"sending native",@"sent"],@[@"Sending native",@"sent"],@[@" sent on ",@"sent"],
         @[@"post or room changed",@"changed"],@[@"changed before send",@"identity_changed"],
         @[@"manual feed block already confirmed",@"attempted"],@[@"Manual block",@"manual"],
-        @[@"blocked by playback",@"state"],@[@"touch ended",@"observed"],
+        @[@"blocked by playback",@"state"],@[@"waiting for block cooldown",@"pending"],
+        @[@"renderer displayed, but its model did not bind",@"not_verified"],@[@"without verified first-party product data",@"not_verified"],
+        @[@"touch ended",@"observed"],
         @[@"evidence detected",@"matched"],@[@"Shop signal verified",@"matched"],
         @[@"native renderer visible but not bound",@"not_verified"],@[@"post not verified as organic video",@"not_verified"],
         @[@"no native",@"signal_absent"],@[@"No native",@"signal_absent"],@[@"No qualifying",@"signal_absent"]
@@ -71,8 +96,99 @@ static NSArray<NSString *> *QBReportCodes(NSString *scope, NSString *event) {
     return @[@"observed"];
 }
 
+// Only fixed labels from production instrumentation are accepted for upload.
+static BOOL QBReportKnownStage(NSString *stage) {
+    static NSSet<NSString *> *values;
+    static dispatch_once_t once;
+    dispatch_once(&once,^{
+        values=[NSSet setWithArray:@[@"Playback not visible",
+            @"Playback window not key",
+            @"Playback not centered",
+            @"Playback moving",
+            @"Popup visible",
+            @"Auto-block disabled",
+            @"Unsupported TikTok build",
+            @"Another native action pending",
+            @"Block cooldown",
+            @"Target no longer matches",
+            @"Target already attempted",
+            @"Native evidence missing",
+            @"Follow status unavailable",
+            @"Creator protected",
+            @"Block send accepted by bridge",
+            @"Block bridge unavailable",
+            @"Block bridge threw or changed",
+            @"Native reply missing status",
+            @"Native reply refused",
+            @"Native reply transport error",
+            @"Native reply arrived late",
+            @"Native reply confirmed",
+            @"Reply timed out",
+            @"Pager advanced before reply",
+            @"Pager stayed on original item",
+            @"Pager reached next item",
+            @"Popup dismissal requested",
+            @"Popup no longer visible",
+            @"Popup still visible",
+            @"Native control handled",
+            @"Native control not handled",
+            @"External open accepted by iOS",
+            @"External open declined by iOS",
+            @"Shop anchor bound",
+            @"Shop anchor owner mismatch",
+            @"Shop proof not first-party",
+            @"Shop paid or unknown ad status",
+            @"Short Drama session limit",
+            @"Update metadata request",
+            @"Update asset request",
+            @"Diagnostic upload request",
+            @"HTTPS redirect followed",
+            @"HTTPS redirect blocked",
+            @"Network response body capped",
+            @"DNS phase observed",
+            @"TLS phase observed",
+            @"HTTP 2xx response",
+            @"HTTP 3xx response",
+            @"HTTP 4xx response",
+            @"HTTP 5xx response",
+            @"No HTTP response"]];
+    });
+    return [values containsObject:stage];
+}
+// Leave room for the open type, playback labels, and other incident evidence.
+static const NSUInteger QBExternalCallSiteBudget=10;
+
+// A fixed vocabulary keeps arbitrary schemes, hosts and URL contents out of both exports.
+static NSString *QBExternalURLRoute(NSURL *url) {
+    NSString *scheme=[url isKindOfClass:NSURL.class]?url.scheme.lowercaseString:nil;
+    if([scheme isEqual:@"http"]||[scheme isEqual:@"https"]||
+       [scheme isEqual:@"x-safari-http"]||[scheme isEqual:@"x-safari-https"])return scheme;
+    return scheme.length?@"other scheme":@"unverified";
+}
+
 static NSArray<NSString *> *QBReportDetails(NSString *scope, NSString *event) {
+    NSMutableArray<NSString *> *callSites=[NSMutableArray array];
+    if([scope isEqual:@"external"]&&[event containsString:@" | Type: requested | "]){
+        NSRegularExpression *format=[NSRegularExpression regularExpressionWithPattern:
+            @"\\A(?:App image UUID: (?:[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}|unknown)|App call site: (?:f(?:[1-9]|1[0-9]|2[0-3]) \\+0x[0-9a-f]{1,16}|unobserved))\\z"
+            options:0 error:NULL];
+        for(NSString *piece in [event componentsSeparatedByString:@" | "]){
+            if(callSites.count>=QBExternalCallSiteBudget)break;
+            if([format numberOfMatchesInString:piece options:0 range:NSMakeRange(0,piece.length)]==1)
+                [callSites addObject:piece];
+        }
+    }
     NSMutableOrderedSet<NSString *> *details=[NSMutableOrderedSet orderedSet];
+    if([scope isEqual:@"external"]||[scope isEqual:@"interruption"]){
+        NSRegularExpression *origin=[NSRegularExpression regularExpressionWithPattern:
+            @"\\A(?:URL route: (?:https?|x-safari-https?|other scheme|unverified)|Universal-link-only option: (?:yes|no|not supplied)|No observed synchronous (?:control|touch) dispatch|Open nested in (?:control dispatch \\(touch event\\)|control dispatch \\(no event supplied\\)|completed touch dispatch)|Platform frame: f(?:[1-9]|[1-3][0-9]) [A-Za-z0-9_.-]{1,80} \\+0x[0-9a-f]{1,16}(?: (?:[+-]\\[[A-Za-z0-9_.$(): +\\-]{1,300}\\]|[_A-Za-z0-9]+))?)\\z"
+            options:0 error:NULL];
+        for(NSString *piece in [event componentsSeparatedByString:@" | "]){
+            if(details.count>=13)break;
+            if([origin numberOfMatchesInString:piece options:0 range:NSMakeRange(0,piece.length)]==1)
+                [details addObject:piece];
+        }
+    }
     for(NSArray<NSString *> *pair in @[
         @[@"drama=matched",@"Drama matched"],@[@"shop=matched",@"Shop matched"],
         @[@"Drama=signal absent",@"Drama signal absent"],@[@"Shop=signal absent",@"Shop signal absent"],
@@ -126,6 +242,17 @@ static NSArray<NSString *> *QBReportDetails(NSString *scope, NSString *event) {
         if([event containsString:value])[details addObject:value];
     }
     if([scope isEqual:@"live"]&&![details containsObject:@"LIVE"])[details addObject:@"LIVE"];
+    for(NSString *piece in [event componentsSeparatedByString:@" | "]){
+        if(details.count>=20)break;
+        if([piece hasPrefix:@"LIVE labels: "]){
+            NSRegularExpression *re=[NSRegularExpression regularExpressionWithPattern:@"\\ALIVE labels: v[0-9]{1,4} r[0-9]{1,4} h[0-9]{1,4} prior[0-9]{1,4} b[0-9]{1,8}\\z" options:0 error:NULL];
+            if([re numberOfMatchesInString:piece options:0 range:NSMakeRange(0,piece.length)]) [details addObject:piece];
+        }
+        if([piece hasPrefix:@"Diag: "]){
+            NSString *stage=[piece substringFromIndex:6];
+            if(QBReportKnownStage(stage))[details addObject:stage];
+        }
+    }
     if([event containsString:@"UI class: "]||[event containsString:@"Native selector: "]){
         NSRegularExpression *syntax=[NSRegularExpression regularExpressionWithPattern:
             @"\\A(?:UI class: [A-Za-z_$][A-Za-z0-9_.$]{0,159}|Native selector: [A-Za-z_][A-Za-z0-9_:]{0,119})\\z"
@@ -135,16 +262,36 @@ static NSArray<NSString *> *QBReportDetails(NSString *scope, NSString *event) {
             if([syntax numberOfMatchesInString:piece options:0 range:NSMakeRange(0,piece.length)]==1)[details addObject:piece];
         }
     }
+    [details insertObjects:callSites atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0,callSites.count)]];
     NSArray *values=details.array;
     return values.count>20?[values subarrayWithRange:NSMakeRange(0,20)]:values;
 }
 
+static NSUInteger QBReportEventPriority(NSArray *row) {
+    NSString *scope=row[1],*code=row[2];
+    NSArray *details=row[4];
+    BOOL linkedHandoff=[scope isEqual:@"block"]&&
+        ([details containsObject:@"Web open requested"]||[details containsObject:@"Other open requested"]);
+    if(linkedHandoff||[scope isEqual:@"miss"]||[scope isEqual:@"external"]||[scope isEqual:@"network"]||
+       [code isEqual:@"verification_window"]||[code isEqual:@"timeout"])return 3;
+    if([scope isEqual:@"interruption"]||[scope isEqual:@"presentation"]||[scope isEqual:@"feedback"]||
+       [code isEqual:@"failed"]||[code isEqual:@"success"]||[code isEqual:@"sent"]||
+       [code isEqual:@"pager_request"]||[code isEqual:@"identity_changed"])return 2;
+    return details.count||![code isEqual:@"observed"]?1:0;
+}
+static NSString *QBExternalRecovery(BOOL returned, NSUInteger returnVisit, NSUInteger visit,
+                                     BOOL key, BOOL cover, BOOL player, BOOL expired) {
+    if(!returned)return nil;
+    if(returnVisit&&visit&&returnVisit!=visit)return @"changed";
+    if(key&&!cover&&player)return @"success";
+    return expired?@"not_verified":nil;
+}
 static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArray *> *marks,
                                       NSString *blocktok, NSString *tiktok, NSString *ios) {
     NSPredicate *version=[NSPredicate predicateWithFormat:@"SELF MATCHES %@",@"[0-9]{1,3}\\.[0-9]{1,3}(\\.[0-9]{1,3})?"];
     for(id value in @[blocktok?:NSNull.null,tiktok?:NSNull.null,ios?:NSNull.null])
         if(![value isKindOfClass:NSString.class]||![version evaluateWithObject:value])return nil;
-    NSArray *ordered=[[NSOrderedSet orderedSetWithArray:[recent arrayByAddingObjectsFromArray:marks]].array sortedArrayUsingComparator:
+    NSArray *ordered=[[NSOrderedSet orderedSetWithArray:[recent arrayByAddingObjectsFromArray:marks]].array sortedArrayWithOptions:NSSortStable usingComparator:
         ^NSComparisonResult(NSArray *a,NSArray *b){return [a[0] compare:b[0]];}];
     NSMutableArray *events=[NSMutableArray array];
     for(NSArray *entry in ordered){
@@ -160,11 +307,22 @@ static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArra
         for(NSString *code in QBReportCodes(scope,event))
             [events addObject:@[@(llround([entry[0] doubleValue]*1000)),scope,code,@(operation),details]];
     }
-    while(events.count>600){
-        NSUInteger index=[events indexOfObjectPassingTest:^BOOL(NSArray *row,__unused NSUInteger idx,__unused BOOL *stop){
-            return ![row[1] isEqual:@"miss"]&&![row[1] isEqual:@"external"]&&![row[1] isEqual:@"feedback"];
-        }];
-        [events removeObjectAtIndex:index==NSNotFound?0:index];
+    // Bound the encoded report too: detailed UI-class traces can otherwise
+    // reach the transport limit well before the number-of-events limit.
+    NSMutableArray<NSNumber *> *sizes=[NSMutableArray arrayWithCapacity:events.count];
+    NSUInteger bytes=512;
+    for(NSArray *row in events){
+        NSUInteger size=[NSJSONSerialization dataWithJSONObject:row options:0 error:NULL].length+1;
+        [sizes addObject:@(size)];bytes+=size;
+    }
+    for(NSUInteger priority=0;priority<=3;priority++){
+        NSUInteger i=0;
+        while(i<events.count&&(events.count>600||bytes>143360)){
+            if(QBReportEventPriority(events[i])!=priority){i++;continue;}
+            bytes-=sizes[i].unsignedIntegerValue;
+            [sizes removeObjectAtIndex:i];
+            [events removeObjectAtIndex:i];
+        }
     }
     if(!events.count)return nil;
     return @{@"schema":@2,@"blocktok":blocktok,@"tiktok":tiktok,@"ios":ios,@"events":events};
@@ -190,7 +348,7 @@ static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArra
     preview.adjustsFontForContentSizeCategory=YES;
     preview.translatesAutoresizingMaskIntoConstraints=NO;
     NSMutableString *content=[NSMutableString stringWithFormat:
-        @"Only the versions and events below will be sent. Reports are private and expire after 7 days. Times are milliseconds since logging began.\n\nBlockTok %@ · TikTok %@ · iOS %@\n\n",
+        @"All diagnostic logs redact personal information, and are uploaded as an issue in github.com/itschase/blocktok\n\nBlockTok %@ · TikTok %@ · iOS %@\n\n",
         self.report[@"blocktok"],self.report[@"tiktok"],self.report[@"ios"]];
     for(NSArray *entry in self.report[@"events"])
         [content appendFormat:@"%@ · %@ · %@%@%@\n",entry[0],entry[1],entry[2],
@@ -222,6 +380,7 @@ static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArra
     request.HTTPMethod=@"POST";
     request.HTTPBody=body;
     [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+    [request setValue:@"public-github-v1" forHTTPHeaderField:@"BlockTok-Report-Visibility"];
     NSURLSessionConfiguration *config=NSURLSessionConfiguration.ephemeralSessionConfiguration;
     config.HTTPShouldSetCookies=NO;
     config.HTTPCookieStorage=nil;
@@ -233,6 +392,7 @@ static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArra
     QBUpdateRequest *delegate=[QBUpdateRequest new];
     delegate.limit=1024;
     delegate.data=[NSMutableData data];
+    [delegate beginTrace:@"Diagnostic upload request"];
     self.sendButton.enabled=NO;
     self.title=@"Sending diagnostics…";
     __weak QBReportPreviewController *weakSelf=self;
@@ -254,6 +414,143 @@ static NSDictionary *QBRedactedReport(NSArray<NSArray *> *recent, NSArray<NSArra
     [[session dataTaskWithRequest:request] resume];
 }
 @end
+
+static NSString *const QBAutoReportChoiceKey=@"com.itschase.blocktok.automatic-public-reporting.v1";
+static CFTimeInterval QBAutoReportShareFrom;
+static BOOL QBAutoReportEnabled(void) {
+    return [[NSUserDefaults.standardUserDefaults stringForKey:QBAutoReportChoiceKey] isEqualToString:@"allow"];
+}
+static NSDictionary *QBReportSnapshot(void) {
+    NSArray *recent=[[(QBReportTrace?:@[]) arrayByAddingObjectsFromArray:QBReportContexts.array?:@[]]
+        arrayByAddingObjectsFromArray:QBReportNativeActions?:@[]];
+    NSArray *marks=[(QBReportMarks?:@[]) arrayByAddingObjectsFromArray:QBReportExternalOpens?:@[]];
+    if(QBAutoReportShareFrom>0){
+        NSPredicate *eligible=[NSPredicate predicateWithBlock:^BOOL(NSArray *row,__unused NSDictionary *bindings){
+            return QBLiveTraceEpoch+[row[0] doubleValue]>=QBAutoReportShareFrom;
+        }];
+        recent=[recent filteredArrayUsingPredicate:eligible];
+        marks=[marks filteredArrayUsingPredicate:eligible];
+    }
+    return QBRedactedReport(recent,marks,@BLOCKTOK_VERSION,
+        [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"],UIDevice.currentDevice.systemVersion);
+}
+
+static NSTimer *QBSessionReportTimer;
+static NSURLSessionDataTask *QBSessionReportTask;
+static BOOL QBConsentPromptInFlight;
+static NSString *QBSessionReportToken;
+static NSSet<NSArray *> *QBSessionReportedRows;
+static BOOL QBSessionReportBusy,QBSessionReportOpened,QBSessionReportPending,QBSessionReportPendingHandoff;
+static CFTimeInterval QBSessionReportRetryAt;
+static void QBFlushSessionReport(BOOL handoff) {
+    UIApplication *app=UIApplication.sharedApplication;
+    if(!QBDeepDiagnostics()||!QBAutoReportEnabled()||(!handoff&&app.applicationState!=UIApplicationStateActive))return;
+    if(QBSessionReportBusy){
+        QBSessionReportPending=YES;
+        QBSessionReportPendingHandoff|=handoff;
+        return;
+    }
+    if(CACurrentMediaTime()<QBSessionReportRetryAt)return;
+    if(!QBSessionReportToken){
+        QBSessionReportToken=NSUUID.UUID.UUIDString;
+        QBTraceEvent(@"Interruption",@"Session became active | Type: observed",nil);
+    }
+    NSDictionary *snapshot=QBReportSnapshot();
+    if(!snapshot)return;
+    NSArray *rows=snapshot[@"events"];
+    NSMutableArray *newRows=[NSMutableArray array];
+    for(NSArray *row in rows)if(![QBSessionReportedRows containsObject:row])[newRows addObject:row];
+    if(!newRows.count)return;
+    NSMutableDictionary *delta=[snapshot mutableCopy];
+    delta[@"events"]=newRows;
+    NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:
+        [NSURL URLWithString:@"https://apps.itschase.workers.dev/api/blocktok/v1/session"]];
+    request.HTTPMethod=QBSessionReportOpened?@"PATCH":@"POST";
+    request.HTTPBody=[NSJSONSerialization dataWithJSONObject:delta options:0 error:NULL];
+    [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+    [request setValue:QBSessionReportToken forHTTPHeaderField:@"BlockTok-Session"];
+    [request setValue:@"public-session-v1" forHTTPHeaderField:@"BlockTok-Report-Visibility"];
+    NSURLSessionConfiguration *config=NSURLSessionConfiguration.ephemeralSessionConfiguration;
+    config.HTTPShouldSetCookies=NO;config.HTTPCookieStorage=nil;config.URLCredentialStorage=nil;config.URLCache=nil;
+    config.timeoutIntervalForRequest=15;config.timeoutIntervalForResource=45;
+    QBUpdateRequest *delegate=[QBUpdateRequest new];
+    delegate.limit=1024;delegate.data=[NSMutableData data];
+    __block NSURLSessionDataTask *task=nil;
+    __block UIBackgroundTaskIdentifier backgroundTask=UIBackgroundTaskInvalid;
+    backgroundTask=[app beginBackgroundTaskWithName:@"BlockTok diagnostic upload" expirationHandler:^{
+        [task cancel];
+        if(backgroundTask!=UIBackgroundTaskInvalid){
+            [app endBackgroundTask:backgroundTask];
+            backgroundTask=UIBackgroundTaskInvalid;
+        }
+    }];
+    QBSessionReportBusy=YES;QBSessionReportPending=NO;QBSessionReportPendingHandoff=NO;
+    delegate.reply=^(NSHTTPURLResponse *response,NSData *data){
+        task=nil;QBSessionReportTask=nil;
+        if(backgroundTask!=UIBackgroundTaskInvalid){
+            [app endBackgroundTask:backgroundTask];
+            backgroundTask=UIBackgroundTaskInvalid;
+        }
+        id result=data.length?[NSJSONSerialization JSONObjectWithData:data options:0 error:NULL]:nil;
+        BOOL hasIssue=[result isKindOfClass:NSDictionary.class]&&[result[@"issue"] isKindOfClass:NSNumber.class]&&[result[@"issue"] integerValue]>0;
+        if(hasIssue)QBSessionReportOpened=YES;
+        if(hasIssue&&(response.statusCode==200||response.statusCode==201)){
+            NSMutableSet *reported=[QBSessionReportedRows mutableCopy]?:[NSMutableSet set];
+            [reported addObjectsFromArray:newRows];
+            QBSessionReportedRows=reported.count<=3000?[reported copy]:[NSSet setWithArray:rows];
+        }else{
+            QBSessionReportRetryAt=CACurrentMediaTime()+60;
+        }
+        QBSessionReportBusy=NO;
+        if(QBSessionReportPending)QBFlushSessionReport(QBSessionReportPendingHandoff);
+    };
+    NSURLSession *session=[NSURLSession sessionWithConfiguration:config delegate:delegate delegateQueue:NSOperationQueue.mainQueue];
+    task=[session dataTaskWithRequest:request];
+    QBSessionReportTask=task;
+    [task resume];
+}
+
+static void QBUpdateSessionReporting(void) {
+    [QBSessionReportTimer invalidate];QBSessionReportTimer=nil;
+    if(!QBDeepDiagnostics()||!QBAutoReportEnabled()){
+        QBSessionReportPending=NO;QBSessionReportPendingHandoff=NO;
+        [QBSessionReportTask cancel];
+        return;
+    }
+    if(UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
+    QBSessionReportTimer=[NSTimer scheduledTimerWithTimeInterval:30 repeats:YES block:^(__unused NSTimer *timer){
+        QBFlushSessionReport(NO);
+    }];
+    QBFlushSessionReport(NO);
+}
+
+static void QBAskAutoReporting(UIWindow *window,BOOL fromSettings) {
+    NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
+    if(QBConsentPromptInFlight||!QBDeepDiagnostics()||QBAutoReportEnabled()||
+       (!fromSettings&&[defaults objectForKey:QBAutoReportChoiceKey])||
+       UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||
+       !window.isKeyWindow||window.windowScene.activationState!=UISceneActivationStateForegroundActive)return;
+    UIViewController *presenter=QBPresenter(window);
+    if(!presenter||presenter!=window.rootViewController||
+       presenter.viewIfLoaded.window!=window||presenter.isBeingDismissed||presenter.transitionCoordinator)return;
+    UIAlertController *dialog=[UIAlertController alertControllerWithTitle:@"Share diagnostics automatically?"
+        message:@"Help resolve BlockTok bugs. If you enable this, BlockTok creates a public GitHub issue each time the app starts and sends new redacted diagnostics every 30 seconds while the app is active. Anyone can read those issues. You can stop future uploads in BlockTok Settings. Choosing Not now keeps automatic uploads off."
+        preferredStyle:UIAlertControllerStyleAlert];
+    [dialog addAction:[UIAlertAction actionWithTitle:@"Not now" style:UIAlertActionStyleCancel handler:^(__unused UIAlertAction *action){
+        [defaults setObject:@"deny" forKey:QBAutoReportChoiceKey];
+        QBConsentPromptInFlight=NO;
+    }]];
+    [dialog addAction:[UIAlertAction actionWithTitle:@"Enable automatic uploads" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
+        QBAutoReportShareFrom=CACurrentMediaTime();
+        [defaults setObject:@"allow" forKey:QBAutoReportChoiceKey];
+        QBConsentPromptInFlight=NO;QBSessionReportRetryAt=0;
+        QBTraceEvent(@"Interruption",@"Session became active | Type: observed",nil);
+        QBUpdateSessionReporting();
+    }]];
+    QBConsentPromptInFlight=YES;
+    objc_setAssociatedObject(dialog,&QBOwnedPresentationKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [presenter presentViewController:dialog animated:YES completion:nil];
+}
 
 static void QBPreviewReport(UIWindow *window,UIViewController *presenter,UIView *root) {
     NSArray *recent=[[(QBReportTrace?:@[]) arrayByAddingObjectsFromArray:QBReportContexts.array?:@[]]
