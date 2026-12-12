@@ -40,6 +40,10 @@ jobs:
           (cd dist && shasum -a 256 BlockTok.dylib > SHA256.txt)
       - name: Verify account targeting and response checks offline
         run: python3 -B tools/test_blocktok_decisions.py
+      - name: Verify unsolicited handoff policy
+        run: |
+          clang -Wall -Wextra -Werror tests/handoff-policy.c -o /tmp/blocktok-handoff
+          /tmp/blocktok-handoff
       - name: Check drag position and safe-area geometry
         run: |
           xcrun --sdk macosx clang -Wall -Wextra -Werror tests/placement.c -framework CoreGraphics -o /tmp/blocktok-placement
