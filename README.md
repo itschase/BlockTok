@@ -2,7 +2,11 @@
 
 **Block a creator or mark a post Not interested without opening their profile.** BlockTok adds shortcuts to TikTok on iPhone and can automatically block creators posting TikTok Shop content or native Short Drama.
 
-[**Download for iPhone**](https://github.com/itschase/BlockTok/releases/latest) · [Install](#install-with-sideloadly) · [How detection works](#how-detection-works) · [Report a missed block](#report-a-missed-block)
+[![Latest stable release](https://img.shields.io/github/v/release/itschase/BlockTok?style=flat&label=Release&logo=github&logoColor=white&color=007ec6)](https://github.com/itschase/BlockTok/releases/latest)
+[![Tested with TikTok Plus 48.1.0](https://img.shields.io/badge/Tested%20with-TikTok%20Plus%2048.1.0-282828?style=flat&logo=tiktok&logoColor=white)](#compatibility-and-troubleshooting)
+[![Report an issue](https://img.shields.io/badge/GitHub-Report%20an%20issue-6f42c1?style=flat&logo=github&logoColor=white)](https://github.com/itschase/BlockTok/issues/new)
+
+[**Download for iPhone**](https://github.com/itschase/BlockTok/releases/latest) · [Install](#install-with-sideloadly) · [Update](#how-to-update) · [Diagnostics and privacy](#diagnostics-and-privacy) · [Report a missed block](#report-a-missed-block)
 
 <img src="docs/blocktok-banner.png" width="100%" alt="BlockTok’s Block and Not interested shortcuts over TikTok’s For You feed" />
 
@@ -10,7 +14,7 @@
 
 | Feature | Where it works | What triggers it |
 | --- | --- | --- |
-| **For You TikTok Shop Content** | For You videos and photo posts | A native TikTok Shop product signal tied to the post on screen. You don’t need to tap the orange cart. |
+| **For You TikTok Shop Content** | For You videos and photo posts, and supported opened Search videos | A native TikTok Shop product signal tied to the post on screen. You don’t need to tap the orange cart. |
 | **TikTok Shop Livestreams** | Inside an opened LIVE | Native commerce evidence tied to that room and host. BlockTok can ask TikTok to advance to the next room. |
 | **Short Drama TV & Movie Clips** | For You, opened Search playback, and supported creator profiles you open | TikTok’s Short Drama creator category or native episode evidence. This includes some recycled clips and AI-generated mini-dramas, often called *AI slop*. It is not a general AI-content detector. |
 
@@ -22,35 +26,27 @@
 | --- | --- |
 | **Red Block** | Blocks the visible creator on For You or in opened Search playback, or the host inside an opened LIVE. Confirmation is on by default. |
 | **Gray × Not interested** | Sends TikTok’s native recommendation feedback on For You without opening Share or blocking the creator. It requests the next post only after matching native feedback confirmation. |
-| **Orange Flag** | Records why an on-screen post may have been missed, then uses the normal manual Block action. Turn on **Show Flag button** under Diagnostics and errors. Available with Deep Diagnostics in For You and opened Search playback. |
-| **Quick Send (paper plane)** | During an eligible, opted-in session, appends a redacted batch without opening a dialog. Otherwise opens the manual preview. |
+| **Orange Flag** | Marks the current item as a missed detection and records what BlockTok saw before attempting any eligible manual block. Get the [setup and reporting steps](#report-a-missed-block). |
+| **Quick Send (paper plane)** | Requests a redacted batch during an eligible, opted-in session. Otherwise it opens a [report preview](#optional-flag-and-quick-send-buttons); it does not upload on tap. |
 
 Hold **×** on For You for about five seconds to open **BlockTok Settings**. Drag the red and gray buttons independently; Flag and Quick Send are hidden by default and have their own switches under **Diagnostics and errors**. If both are visible, drag them as a pair without moving either quick-action button. VoiceOver provides settings and placement-reset actions. The upload indicator stays still when Reduce Motion is on.
 
 **Button opacity:** In BlockTok Settings, use the 40–90% sliders to adjust the borderless Block, Not interested, Flag, and Quick Send backgrounds independently. The separate **Icon opacity** slider controls all four center symbols together, from 30% to 70% (50% by default). Quick Send respects both settings when it turns yellow or green.
 
-### Diagnostic upload status
-
-The blue paper airplane turns into a yellow, softly pulsing upload button with a centered spinner for at least 15 seconds. A green checkmark lasts seven seconds only after BlockTok receives a matching GitHub publication receipt. The timing is visual: uploads start immediately, and unconfirmed uploads do not show success.
-
-**From 1.2.7:** Automatic diagnostics need both your opt-in and a fresh allowance for your exact build from the BlockTok server. If the server disables the build or cannot confirm the policy, automatic reporting stops; manually previewed reports remain available. Newer releases for your channel can show a green update notice for 15 seconds once the For You screen is ready. The notice does not install anything.
-
-### Release history
-
-See the [changelog](CHANGELOG.md) for the complete 1.2 release history, historical timing, technical changes, and validation notes.
+See the [changelog](CHANGELOG.md) for release history and validation notes.
 
 ## Install with Sideloadly
 
-BlockTok is a **dylib**, not an app or a TikTok download. You need [Sideloadly](https://sideloadly.io/), an iPhone, an Apple Account, and a compatible TikTok IPA you’re authorized to modify. The current automatic detectors target **TikTok 48.1.0 on iPhone**.
+BlockTok is a **dylib**, not an app or a TikTok download. You need [Sideloadly](https://sideloadly.io/), an iPhone, an Apple Account, and a compatible TikTok IPA you’re authorized to modify. BlockTok was tested on iPhone with **TikTok Plus 48.1.0**, a pre-modified TikTok IPA. BlockTok does not distribute the IPA.
 
 1. Download **BlockTok.dylib** and **SHA256.txt** from the [latest stable release](https://github.com/itschase/BlockTok/releases/latest). Connect and unlock your iPhone, then load your IPA in Sideloadly.
 2. In **Advanced Options**, enable **Inject dylibs/frameworks**, add the file using **+dylib/deb**, and use **Apple ID Sideload** with **Cydia Substrate** enabled. Include only one BlockTok dylib.
 3. Select **Start**. Open the sideloaded TikTok, go to For You, and hold **×** to review the automatic modes.
 
 <details>
-<summary>Side-by-side installs, updates, and setup screenshot</summary>
+<summary>Keep the original TikTok installed (setup screenshot)</summary>
 
-To keep the App Store copy, turn off **Use automatic bundle ID** and append **.blocktok** to the bundle ID shown for your IPA. When replacing an existing BlockTok install, keep its bundle ID and signing account and replace the old dylib entry.
+To keep the App Store copy, turn off **Use automatic bundle ID** in Sideloadly and append **.blocktok** to your IPA’s bundle ID (for example, `com.zhiliaoapp.musically.blocktok`). Choose that same custom ID each time you [update](#how-to-update) the modified copy.
 
 <img src="docs/sideload-preview.webp" width="602" alt="Sideloadly with a TikTok IPA and BlockTok.dylib selected" />
 
@@ -58,21 +54,24 @@ On Windows, run `Get-FileHash .\BlockTok.dylib -Algorithm SHA256` from the downl
 
 </details>
 
-## Update notifications
+<a id="update-notifications"></a>
 
-When you open or return to TikTok, BlockTok can check for a newer release once the **For You** feed is ready. If it finds an update for your release channel, it shows a **green notice for 15 seconds**. Tap it to open that version's GitHub release page. Foreground notices are on by default; you can turn them off without disabling manual checks.
+## How to update
 
-| If you want to… | What to do |
-| --- | --- |
-| **Check manually** | On For You, press and hold the gray **×**. Open **BlockTok updates** and tap **Check for updates**. This works with foreground notices turned off. |
-| **Find the stable download** | Open [Latest stable release](https://github.com/itschase/BlockTok/releases/latest). Stable builds don't advertise numbered previews. |
-| **Install the update** | On your computer, download **BlockTok.dylib** and **SHA256.txt** and verify the checksum. In Sideloadly, replace the old dylib entry, keep the same bundle ID and signing account, and sideload again. Include only one BlockTok dylib. |
+When you open or return to TikTok, BlockTok can check for a newer release. Once **For You** is ready, a **green update banner** appears for 15 seconds if there is a newer release for your channel. Tap it to open that version’s GitHub release page. If you miss it or have turned off update banners, hold **×** for five seconds and choose **BlockTok updates → Check for updates**.
 
-The notice does not download or install anything on your iPhone. If you missed it, use **Check for updates** or visit GitHub on your computer.
+BlockTok can’t install an update inside a sideloaded app. Sorry for the extra step: you’ll need to replace the dylib in Sideloadly and sideload the TikTok IPA again.
+
+1. Download **BlockTok.dylib** and **SHA256.txt** from the [latest stable release](https://github.com/itschase/BlockTok/releases/latest). Verify the downloaded file against the checksum.
+2. Open your compatible TikTok IPA in Sideloadly. Replace the old dylib entry under **Advanced Options**. Include only one BlockTok dylib.
+3. Use the **same bundle ID and signing account** as the existing BlockTok install. If you set up side-by-side TikTok copies, keep **Use automatic bundle ID** off and reuse the exact ID ending in **.blocktok**. Don’t append the suffix twice or switch back to the original TikTok bundle ID.
+4. Sideload over your existing BlockTok copy without deleting it first. Your saved settings should carry over with the same app identity; deleting the app or installing under a different bundle ID can reset them.
+
+BlockTok separately checks whether I’m requesting diagnostics for **your installed build**. An update notice does not enable uploads. If the request for an older build is turned off, that build stops sending automatic reports once it no longer has a valid allowance. A newer eligible build can ask you to opt in if automatic diagnostics aren’t already enabled.
 
 ## Compatibility and troubleshooting
 
-Older TikTok builds may still show manual controls without supporting automation. Region, account eligibility, TikTok experiments, and other injected tweaks can change what is visible or supported. A build passing CI doesn’t prove it works on your particular phone.
+**Tested on iPhone with TikTok Plus 48.1.0**, a pre-modified TikTok IPA. That is not a promise of compatibility with every IPA, future TikTok release, or iOS version. Older app versions may show manual controls without supporting automation. Region, account eligibility, TikTok experiments, and other tweaks can also change what works. CI verifies the build and offline tests, not playback on your phone.
 
 - **Missing buttons?** Open the sideloaded copy and confirm you injected only one BlockTok dylib. For LIVE, open a room; a feed tile isn’t an active LIVE.
 - **Not sure who was blocked?** Open TikTok’s **Settings and privacy → Privacy → Blocked accounts**. Verify the account there before retrying. You can undo a block from that list.
@@ -104,7 +103,7 @@ A new host normally gets a **10-second** load window. After four consecutive con
 
 Before sending an automatic request, BlockTok rechecks the signed-in account, enabled mode, visible post or room, exact target, and follow state. In supported flows it can request the next item after the block request starts, without waiting for the reply, as long as it is still on the original item. If not already advanced, it can try after confirmation while the original item is still eligible. A pager accepting an advance, an item disappearing, and a successful block are **three separate outcomes**. An uncertain request is not counted as success and doesn’t automatically replay against the same LIVE host.
 
-The gray **×** uses the recommendation-feedback path, not the account-block path. If a matching reply can’t be verified, the shortcut doesn’t claim success or advance on that basis. BlockTok doesn’t submit LIVE Not interested feedback.
+The gray **×** uses the recommendation-feedback path, not the account-block path. If a matching reply can’t be verified, the shortcut doesn’t claim success or advance on that basis. The gray **×** is not a universal shortcut for opened LIVEs. Where TikTok offers its own **Not interested** menu, use that menu; diagnostics can distinguish a choice from a confirmed result.
 
 <details>
 <summary>Source map and what the tests cover</summary>
@@ -121,39 +120,59 @@ The gray **×** uses the recommendation-feedback path, not the account-block pat
 
 </details>
 
+## Diagnostics and privacy
+
+> [!IMPORTANT]
+> Uploading a diagnostic report publishes it to the **public GitHub Issues tab**. Anyone can read it. You can use BlockTok without sharing reports, and turning uploads off does not remove issues already published.
+
+### When BlockTok asks for logs
+
+I only request automatic session diagnostics for specific builds when I’m investigating bugs. When TikTok opens and **For You** is ready, BlockTok checks whether your exact installed build is accepting reports. If it is and automatic diagnostics aren’t enabled, you’ll see **Enable automatic diagnostics?**
+
+- **Enable automatic diagnostics** turns on **Deep diagnostics** and allows redacted session uploads while your build has an active request.
+- **Not now** leaves automatic sharing off. If Deep diagnostics is on, you can still collect a local timeline and choose what to send manually.
+- To stop sending, hold **×** on For You for **five seconds** and go to **BlockTok Settings → Diagnostics and errors → Automatic uploads**. With no current request, or if BlockTok can’t confirm it, automatic sharing stays off even if your opt-in is saved.
+
+### What gets shared
+
+The version fields in an automatic report are **BlockTok, TikTok, and iOS**. The rest is a redacted record of what BlockTok did, using relative timing and technical observations rather than the contents of your feed:
+
+| What the report records | What it helps explain |
+| --- | --- |
+| Screen type, UI component types, playback state, and whether an overlay or control was visible | Whether a button disappeared in Search, or whether a normal video was mistaken for a LIVE. |
+| Evidence detected, target verification, and reasons an action was skipped | Whether Shop evidence was missing, the creator couldn’t be verified, or BlockTok was waiting for a cooldown. |
+| Action requests, replies, and next-item playback | Whether TikTok confirmed a block, whether the pager advanced, or whether playback got stuck. |
+| Flagged moments, interruptions, and technical upload outcomes | What changed around the issue, whether a report was accepted, and whether any rows had to be trimmed. |
+
+Automatic uploads don’t include screenshots, video or audio, raw screen text, your username, or raw account and post IDs. Temporary submission reference numbers help attach later batches to the same issue without identifying your account. The local diagnostic timeline and a manually reviewed Flag report are different: a Flag report may show verified **public** creator or post details such as a handle, caption, or product label. Check the preview before posting. **Copy diagnostics** is a separate local action; don’t paste raw logs or personal details into a public issue.
+
+### Optional Flag and Quick Send buttons
+
+Both are hidden by default. Hold the gray **×** on For You for **five seconds**, then open **BlockTok Settings → Diagnostics and errors**. Turn on **Deep diagnostics**, then enable **Show Flag button**, **Show Quick Send button**, or both.
+
+- **Orange Flag** marks what’s on screen as a missed detection. It saves relevant evidence in the diagnostic timeline and then follows your normal manual Block confirmation setting if it can verify the target. It records the miss even when it can’t safely send a block.
+- **Quick Send** requests a batch of current, unsent events when your build is accepting reports and you’ve opted in. It may wait for a pending upload or retry delay. Otherwise, it opens the **Public diagnostics** preview sheet, where you can review and choose to send. It does not post just because you opened the sheet.
+
+| Quick Send icon | Meaning |
+| --- | --- |
+| **Blue paper plane** | Idle and ready. Tap to request a batch if automatic uploads are active, or to open the manual preview if not. Blue does not mean a report was sent. |
+| **Yellow spinner** | Sending or waiting for confirmation. A successful send shows this state for at least five seconds. |
+| **Green checkmark** | The matching batch was acknowledged as published on GitHub. The check stays visible for about seven seconds. |
+| **Red ×** | The upload failed or could not be confirmed. It’s visible for about five seconds. Check the status in Settings before retrying. |
+
+### When automatic batches go out
+
+The first eligible batch is normally attempted after about **15 seconds**. Routine batches are attempted about **every two minutes** while active, when there is new evidence. A Flag or an interruption can request an earlier checkpoint, and backgrounding can attempt to send work already buffered. Early attempts are spaced by at least **30 seconds** and may be delayed by network or server retry limits. Active use gives BlockTok more events to share; it doesn’t upload on every swipe. Force-quitting isn’t guaranteed to send what’s pending.
+
+The first acknowledged batch creates a public [diagnostic issue](https://github.com/itschase/BlockTok/issues); later batches for that session append to it. If automatic uploads aren’t active, you can still use **Send diagnostics** in Settings to review a report and send it yourself.
+
 ## Report a missed block
 
-1. On For You, hold **×** for about five seconds and check that **Deep diagnostics** is on. Local diagnostics are on by default unless you turned them off.
-2. Turn on **Show Flag button** under **Diagnostics and errors**. On a missed Shop or Short Drama post, tap the **orange flag** while the post is still visible, before opening the product link or swiping. The flag records the pre-block state, then follows your normal manual confirmation setting.
-3. Choose **Send diagnostics** in Settings, review the public preview, and send. The preview lists any verified public creator handle, display name, category, caption, or product label captured for the Flag. Fields that could not be verified or passed through the privacy filter are shown as unavailable or withheld. For a LIVE interruption, return to For You and send from the **same app session** so the lead-up is still in the timeline. Include the screen and what you expected if you add context to the issue.
+1. Turn on **Deep diagnostics** and **Show Flag button** as [described above](#optional-flag-and-quick-send-buttons).
+2. Tap **Flag** while the affected video or LIVE is still visible, before swiping or opening the profile. For a playback interruption, keep the same app session open so the lead-up is retained.
+3. To share manually, choose **Send diagnostics**, review the public preview, and send. For additional feedback, [open your own GitHub issue](https://github.com/itschase/BlockTok/issues/new). Include your BlockTok, TikTok, and iOS versions, where it happened, what you did, and what you expected. Do not include private screenshots, usernames, links with tokens, verification codes, or other personal information.
 
-| Symptom | Useful evidence |
-| --- | --- |
-| A Shop or Short Drama post slipped through | Flag the post. This distinguishes no native signal, a matched candidate waiting to send, a protected creator, and an unconfirmed request. |
-| LIVE didn't advance, Safari opened, or a gray cover appeared | Record whether it happened entering a room, swiping, or after an action; note whether playback came back when you returned. Don’t paste the address from Safari. |
-| Not interested didn’t work | Say whether you used the gray **×** or TikTok’s menu. A tap or swipe alone doesn’t confirm that TikTok accepted the feedback. |
-| A diagnostic didn't upload | Note whether it was a manual send or an automatic session, the build, and any displayed error. Copy the timeline before reinstalling if you need to keep it. |
-
-### Automatic session uploads
-
-Automatic uploads are **opt-in** and create one public GitHub issue for the active diagnostic session. Choose **Not now** to keep logs local, or change **Automatic uploads** in BlockTok Settings. Accepting automatic uploads turns on Deep Diagnostics. Use the separate controls if you also want Flag or Quick Send on screen.
-
-During an eligible automatic session, **Quick Send** requests an append to the session issue without opening a dialog. It waits for any pending batch and the applicable retry time. Automatic batches share the redacted timeline. Use **Settings → Send diagnostics** to preview and publish the public fields captured by an explicit Flag.
-
-In **1.2.71**, the first automatic upload is attempted after about **15 seconds** while active. Routine batches run about every **two minutes**. A recorded interruption or app backgrounding can request an earlier checkpoint, with incident attempts spaced by at least **30 seconds**. These are timing targets, not delivery guarantees: iOS may suspend the app and the server can ask it to retry later. A force-quit isn’t guaranteed to flush the buffer.
-
-<details>
-<summary>How batches, acknowledgments, and redaction work</summary>
-
-The client turns eligible local events into a bounded, versioned report before sending them. Schema 3 records relative time, category, outcome, local visit and operation numbers, and structured details. Rows can link a detector decision, request, native reply, pager request, and later playback observation. The structural summary reports changes to visible classes and controls within a capture budget. The counts show where rows were skipped, trimmed, or coalesced.
-
-The first acknowledged batch opens an issue. Later batches append to it. The receiver splits long reports across the issue body and comments in order. The green check appears after GitHub publication is confirmed for the matching batch. Retries reuse the same batch, and events recorded during a send stay available for the next one.
-
-The redacted timeline contains versions, UI structure, focus and playback observations, decision labels, route categories, and technical timing. Public post fields appear only in a reviewed manual Flag report. The client filters unsupported or sensitive text before display and the receiver checks each field again. **Stop automatic uploads** prevents future automatic batches. Previously published issues remain on GitHub.
-
-**Copy diagnostics** is a separate local troubleshooting action. To confirm publication, use Send or Quick Send and verify the resulting issue or session comment.
-
-</details>
+If you’re comfortable sharing, please enable automatic session diagnostics when BlockTok asks. Seeing what happened just before and after a miss helps me fix bugs I can’t reproduce on my own phone. I’ve kept automatic uploads opt-in and redacted because those issues are public. Thanks for using BlockTok and for helping make it better.
 
 ## Why I built it
 
