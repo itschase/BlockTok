@@ -114,6 +114,9 @@ static BOOL QBReportKnownStage(NSString *stage) {
             @"Feedback starting LIVE room observed",
             @"Feedback starting LIVE room unverified",
             @"Feedback choice unverified",
+            @"LIVE choice: this stream",
+            @"LIVE choice: this creator",
+            @"LIVE choice: all streams",
             @"Feedback same LIVE room",
             @"Feedback different LIVE room",
             @"Feedback LIVE room unobserved",
@@ -458,6 +461,50 @@ static NSNumber *QBPublicationReceipt(NSDictionary *batch, NSHTTPURLResponse *re
         [result[@"digest"] isEqual:batch[@"digest"]]?issue:nil;
 }
 
+// Only a definitive schema rejection permits changing bytes for the same
+// submission and sequence. A timeout, 409, or GitHub 5xx may already have
+// published the original body, so those must keep the original digest.
+static NSDictionary *QBInvalidPublication(NSHTTPURLResponse *response, NSData *data) {
+    if(response.statusCode!=400||!data.length)return nil;
+    id result=[NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+    return [result isKindOfClass:NSDictionary.class]&&[@"invalid_report" isEqual:result[@"error"]]?result:nil;
+}
+
+static NSDictionary *QBRepairPublication(NSDictionary *batch,NSDictionary *rejection) {
+    if(!rejection||[batch[@"repaired"] boolValue])return nil;
+    NSDictionary *original=batch[@"report"];
+    NSArray *events=original[@"events"];
+    NSArray *bad=[rejection[@"invalidRows"] isKindOfClass:NSArray.class]?rejection[@"invalidRows"]:nil;
+    NSMutableIndexSet *invalid=[NSMutableIndexSet indexSet];
+    for(id n in bad){
+        if(![n isKindOfClass:NSNumber.class]||CFGetTypeID((__bridge CFTypeRef)n)==CFBooleanGetTypeID()||
+           [n doubleValue]!=(double)[n unsignedIntegerValue]||[n unsignedIntegerValue]>=events.count)return nil;
+        [invalid addIndex:[n unsignedIntegerValue]];
+    }
+    NSMutableArray *rows=[NSMutableArray arrayWithCapacity:events.count];
+    for(NSUInteger i=0;i<events.count;i++){
+        if([invalid containsIndex:i])continue;
+        NSArray *row=events[i];
+        if(invalid.count)[rows addObject:row];
+        else if(row.count==7&&![row[1] isEqual:@"structure"]){
+            // Older receivers don't identify the bad row. Keep the core
+            // decision timeline; don't guess which optional detail was rejected.
+            [rows addObject:@[row[0],row[1],row[2],row[3],@[],row[5],NSNull.null]];
+        }
+    }
+    if(!rows.count)
+        [rows addObject:@[@0,@"interruption",@"observed",@0,@[],@0,NSNull.null]];
+    NSMutableDictionary *report=[original mutableCopy];
+    report[@"events"]=rows;
+    NSMutableDictionary *counts=[original[@"counts"] mutableCopy];
+    counts[@"skipped"]=@(MIN(1000000,[counts[@"skipped"] unsignedIntegerValue]+(events.count>rows.count?events.count-rows.count:0)));
+    report[@"counts"]=counts;
+    NSMutableDictionary *repair=[QBMakePublicationBatch(report,batch[@"sources"],batch[@"submission"],
+        [batch[@"sequence"] unsignedIntegerValue]) mutableCopy];
+    repair[@"repaired"]=@YES;
+    return repair;
+}
+
 static NSTimeInterval QBPublicationRetry(NSHTTPURLResponse *response) {
     double retry=[[response valueForHTTPHeaderField:@"Retry-After"] doubleValue];
     if(response.statusCode==429)retry=MAX(30,retry);
@@ -652,11 +699,13 @@ static NSDictionary *QBSessionPendingBatch;
 static BOOL QBSessionReportBusy,QBQuickAppendRequested;
 static BOOL QBSessionStartMarkerPending;
 static NSString *QBSessionLastUploadStatus;
+static NSData *QBSessionLastRejectedReport;
 static CFTimeInterval QBSessionReportNextAt,QBSessionReportLastAttemptAt,QBSessionReportRetryAfterAt;
 static void QBUpdateSessionReporting(void);
 
 static void QBResetDiagnosticBuffers(void) {
     QBReportRevision++;
+    QBSessionLastRejectedReport=nil;
     [QBFlagRows removeAllObjects];
     [QBFlagEvidence removeAllObjects];
     [QBImportantReportRows removeAllObjects];
@@ -701,10 +750,17 @@ static void QBSendSessionBatch(NSDictionary *batch, NSUInteger revision) {
         }
         NSNumber *issue=QBPublicationReceipt(batch,response,data);
         BOOL received=issue&&(!QBSessionIssue||[issue isEqual:QBSessionIssue])&&revision==QBReportRevision;
+        NSDictionary *rejection=(!received&&QBMayAutoReport()&&QBSessionPendingBatch==batch&&revision==QBReportRevision)?
+            QBInvalidPublication(response,data):nil;
+        NSDictionary *repair=QBRepairPublication(batch,rejection);
+        if(rejection&&![batch[@"repaired"] boolValue])QBSessionLastRejectedReport=batch[@"body"];
         CFTimeInterval now=CACurrentMediaTime();
         if(QBMayAutoReport()&&QBSessionPendingBatch==batch&&revision==QBReportRevision){
             NSInteger status=response.statusCode;
-            if(received)QBSessionLastUploadStatus=[NSString stringWithFormat:@"Last automatic upload confirmed in GitHub issue #%ld.",(long)issue.integerValue];
+            if(received)QBSessionLastUploadStatus=[NSString stringWithFormat:
+                [batch[@"repaired"] boolValue]?@"Recovered upload confirmed in GitHub issue #%ld. The original redacted batch is available to copy locally.":
+                                                @"Last automatic upload confirmed in GitHub issue #%ld.",(long)issue.integerValue];
+            else if(repair)QBSessionLastUploadStatus=@"Receiver rejected part of this batch. Retrying the compatible events; the original stays on this phone.";
             else if(!status)QBSessionLastUploadStatus=@"No response to the last automatic upload. Waiting to retry.";
             else QBSessionLastUploadStatus=[NSString stringWithFormat:@"Last automatic upload was not confirmed (HTTP %ld). Waiting to retry.",(long)status];
             [NSNotificationCenter.defaultCenter postNotificationName:@"BlockTok.SettingsPolicyChanged" object:nil];
@@ -715,6 +771,18 @@ static void QBSendSessionBatch(NSDictionary *batch, NSUInteger revision) {
             QBSessionReportSequence++;
             QBSessionReportRetryAfterAt=0;
             QBDiscardAcknowledgedRows(batch[@"sources"]);
+        }else if(repair&&QBSessionPendingBatch==batch){
+            // Receiver rejected before publication: the same ordinal is safe.
+            QBSessionPendingBatch=repair;
+            QBSessionReportRetryAfterAt=now+QBUploadFailureSeconds;
+            QBSessionReportNextAt=QBSessionReportRetryAfterAt;
+        }else if(rejection&&QBSessionPendingBatch==batch){
+            // Two definitively rejected representations must not wedge the
+            // queue. The original batch remains available on this device.
+            QBSessionPendingBatch=nil;
+            QBDiscardAcknowledgedRows(batch[@"sources"]);
+            QBSessionReportRetryAfterAt=now+QBSessionIncidentUploadSeconds;
+            QBSessionReportNextAt=QBSessionReportRetryAfterAt;
         }else if(QBSessionPendingBatch==batch){
             QBSessionReportRetryAfterAt=now+MAX(QBSessionIncidentUploadSeconds,QBPublicationRetry(response));
             QBSessionReportNextAt=QBSessionReportRetryAfterAt;
@@ -775,6 +843,7 @@ static void QBUpdateSessionReporting(void) {
         if(!QBAutoReportEnabled()||!QBDeepDiagnostics()){
             QBSessionPendingBatch=nil;QBSessionReportToken=nil;QBSessionIssue=nil;QBSessionReportSequence=0;
             QBSessionLastUploadStatus=nil;
+            QBSessionLastRejectedReport=nil;
         }
         [QBSessionReportTask cancel];
         return;

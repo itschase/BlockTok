@@ -21,6 +21,7 @@ def between(start, stop, source=SOURCE):
 # Deliberately exclude UIKit, method hooks and the request itself.
 FUNCTIONS = (
     between("static id QBGet(", "static NSString *QBNorm(")
+    + between("static NSString *QBNorm(", "static BOOL QBVisible(")
     + between("static NSString *QBPostID(", "static char QBCellModelKey;")
     + between("static BOOL QBModelsMatch(", "static BOOL QBCenter(")
     + between("static NSString *QBConsistentID(", "static const char *QBType(")
@@ -159,6 +160,24 @@ static void checkPublicationReceipts(void) {
         check(!QBPublicationReceipt(batch,fixtureResponse(200,nil),fixtureJSON(forged)),
               "false, partial or mismatched receipts never acknowledge rows");
     }
+    NSDictionary *secondReport=QBRedactedReport(@[
+        @[@1,@"Search", @"#7 | Type: observed",@4],
+        @[@2,@"For You", @"#8 | Type: observed",@5]
+    ],@[],@"1.3.0",@"48.1.0",@"27.2.1");
+    NSDictionary *original=QBMakePublicationBatch(secondReport,@[],@"12345678-1234-4234-a234-123456789012",4);
+    NSDictionary *reject=@{@"error":@"invalid_report",@"invalidRows":@[@1]};
+    NSDictionary *repaired=QBRepairPublication(original,QBInvalidPublication(fixtureResponse(400,nil),fixtureJSON(reject)));
+    check([repaired[@"sequence"] isEqual:@4]&&[repaired[@"submission"] isEqual:original[@"submission"]]&&
+          ![repaired[@"digest"] isEqual:original[@"digest"]]&&[repaired[@"rows"] isEqual:@1]&&
+          [repaired[@"report"][@"events"][0] isEqual:secondReport[@"events"][0]],
+          "an explicit schema rejection retries the same ordinal with every non-rejected event intact");
+    check(!QBRepairPublication(repaired,reject)&&
+          !QBInvalidPublication(fixtureResponse(409,nil),fixtureJSON(reject))&&
+          !QBInvalidPublication(fixtureResponse(503,nil),fixtureJSON(reject)),
+          "retry mutates the body only once and never for an ambiguous publication response");
+    NSDictionary *fallback=QBRepairPublication(original,@{@"error":@"invalid_report"});
+    check([fallback[@"rows"] isEqual:@2]&&[fallback[@"report"][@"events"][0][4] count]==0,
+          "older receivers get the safe core of all non-structural timeline rows");
     check(QBPublicationRetry(fixtureResponse(429,nil))==30&&
           QBPublicationRetry(fixtureResponse(429,@{@"Retry-After":@"60"}))==60&&
           QBPublicationRetry(fixtureResponse(503,@{@"Retry-After":@"999999"}))==86400,
@@ -169,6 +188,13 @@ int main(void) {
     @autoreleasepool {
         checkPublicFlagProjection();
         checkPublicationReceipts();
+        check([QBLiveChoiceForExactLabel(@"Not interested in this LIVE") isEqual:@"LIVE choice: this stream"]&&
+              [QBLiveChoiceForExactLabel(@"Not interested in this LIVE creator") isEqual:@"LIVE choice: this creator"]&&
+              [QBLiveChoiceForExactLabel(@"Not interested in any LIVE streams") isEqual:@"LIVE choice: all streams"]&&
+              !QBLiveChoiceForExactLabel(@"Not interested")&&
+              !QBLiveChoiceForExactLabel(@"Not interested in this LIVE - other text"),
+              "native options are distinguished without guessing from generic buttons or copying UI text");
+
         NSArray *layoutFlags=@[QBStructureAttachmentFlag(YES),QBStructureAttachmentFlag(NO)];
         NSArray *wireFlags=[NSJSONSerialization JSONObjectWithData:fixtureJSON(layoutFlags) options:0 error:NULL];
         check(wireFlags.count==2&&CFGetTypeID((__bridge CFTypeRef)wireFlags[0])==CFBooleanGetTypeID()&&

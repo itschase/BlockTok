@@ -101,6 +101,14 @@ static NSString *QBHandle(id user) {
     return nil;
 }
 static NSString *QBNorm(NSString *s){return [[(s?:@"") stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] lowercaseString];}
+static NSString *QBLiveChoiceForExactLabel(NSString *label) {
+    NSString *name=QBNorm(label);
+    if([name isEqual:@"not interested in this live"])return @"LIVE choice: this stream";
+    if([name isEqual:@"not interested in this live creator"])return @"LIVE choice: this creator";
+    if([name isEqual:@"not interested in any live streams"])return @"LIVE choice: all streams";
+    return nil;
+}
+
 static BOOL QBVisible(UIView *v){
     if(!v || !v.window || CGRectIsEmpty(v.bounds))return NO;
     for(UIView *p=v;p;p=p.superview)if(p.hidden || p.alpha<0.05)return NO;
@@ -801,7 +809,8 @@ static UIImage *QBReadableGlyph(UIImage *glyph,UIColor *color) {
 }
 static UIColor *QBUploadFill(QBUploadPhase phase) {
     return phase==QBUploadSending?[UIColor colorWithRed:1 green:0.78 blue:0.16 alpha:1]:
-        phase==QBUploadReceived?[UIColor colorWithRed:0.26 green:0.89 blue:0.55 alpha:1]:QBButtonFill(QBOpacityQuickSend);
+        phase==QBUploadReceived?[UIColor colorWithRed:0.26 green:0.89 blue:0.55 alpha:1]:
+        phase==QBUploadFailed?[UIColor colorWithRed:1 green:0.20 blue:0.26 alpha:1]:QBButtonFill(QBOpacityQuickSend);
 }
 static void QBApplyUploadIcon(UIButton *button,QBUploadPhase phase,BOOL visible) {
     if(!button)return;
@@ -813,15 +822,16 @@ static void QBApplyUploadIcon(UIButton *button,QBUploadPhase phase,BOOL visible)
         [face.layer removeAnimationForKey:@"BlockTok.diagnostic-pulse"];
         button.tag=phase;
         UIImage *glyph=phase==QBUploadSending?QBDiagnosticSpinnerGlyph():
-            QBDiagnosticGlyph(phase==QBUploadReceived?@"checkmark":@"paperplane.fill");
+            QBDiagnosticGlyph(phase==QBUploadReceived?@"checkmark":(phase==QBUploadFailed?@"xmark":@"paperplane.fill"));
         BOOL active=phase!=QBUploadIdle;
-        UIImage *center=QBReadableGlyph(glyph,active?[UIColor colorWithWhite:0.09 alpha:1]:UIColor.whiteColor);
+        UIImage *center=QBReadableGlyph(glyph,active&&phase!=QBUploadFailed?[UIColor colorWithWhite:0.09 alpha:1]:UIColor.whiteColor);
         QBSetCenterGlyph(button,center,active);
         face.layer.shadowColor=accent.CGColor;
         face.layer.shadowRadius=active?6:0;
         face.layer.shadowOpacity=active?0.54:0;
         button.accessibilityValue=phase==QBUploadSending?@"Uploading diagnostics":
-            phase==QBUploadReceived?@"Diagnostics received by server":nil;
+            phase==QBUploadReceived?@"Diagnostics published to GitHub":
+            phase==QBUploadFailed?@"Diagnostics upload failed":nil;
         button.accessibilityHint=active?nil:
             @"Opens the report preview. Hold and drag to move the diagnostics controls.";
     }
@@ -2106,6 +2116,7 @@ static __weak QBController *QBActiveSearchPlayback;
                 QBSettingRow(@"auto",@"Automatic uploads",autoHint,@(opted),allowed||opted),
                 QBSettingRow(@"send",@"Send diagnostics",canSend?@"Preview a redacted report before submitting.":@"No detailed events to send yet.",nil,canSend),
                 QBSettingRow(@"copy",@"Copy diagnostics",@"Copy the local session log to your clipboard.",nil,YES),
+                QBSettingRow(@"copyRejected",@"Copy last rejected upload",@"Copy the original redacted batch from this phone, without uploading it.",nil,QBSessionLastRejectedReport.length>0),
                 QBSettingRow(@"clear",@"Clear session diagnostics",@"Remove local logs and marked misses, not reports already sent.",nil,canSend||QBLiveTrace.count||QBPinnedMisses.count||QBIncidentTrace.count)
             ],
             @[
@@ -2188,6 +2199,13 @@ static __weak QBController *QBActiveSearchPlayback;
             [QBLiveTrace removeAllObjects];[QBTraceReportSources removeAllObjects];QBLiveEarlierEvents=0;
             QBLivePreviousTraceEvent=nil;QBLiveTraceEpoch=CACurrentMediaTime();
             }];
+        }else if([key isEqual:@"copyRejected"]){
+            NSString *batch=[[NSString alloc] initWithData:QBSessionLastRejectedReport encoding:NSUTF8StringEncoding];
+            if(batch.length){
+                [UIPasteboard.generalPasteboard setItems:@[@{@"public.utf8-plain-text":batch}]
+                    options:@{UIPasteboardOptionLocalOnly:@YES}];
+                [settings dismissViewControllerAnimated:YES completion:^{[control feedbackNotice:@"Rejected redacted batch copied. Nothing was uploaded."];}];
+            }
         }else if([key isEqual:@"copy"]){
         NSString *shopStatus=!QBVerifiedDramaBuild()?@"Unsupported":
             (QBLiveShoppingConfigured(QBCurrentDramaAccount())?@"On":@"Off");
@@ -2628,7 +2646,8 @@ static __weak QBController *QBActiveSearchPlayback;
     NSUInteger visit=QBTrackPlayback(self.feed,@"foryou",postID,@"For You").number;
     QBFlowAt(@"Not interested",owner||regular?@"evaluated":@"skipped",path,visit,operation,CACurrentMediaTime());
     if(!owner&&!regular){
-        [self feedbackNotice:@"TikTok did not expose a verified Not interested action for this item."];
+        [self feedbackNotice:liveMarked?@"For this LIVE, long-press and choose Not interested in this LIVE.":
+            @"TikTok did not expose a verified Not interested action for this item."];
         return;
     }
     if(!QBFeedbackPostMatches(postID,QBPostID(QBCurrentPost(self.feed,NO))))return;
@@ -5078,6 +5097,34 @@ static void QBObserveExternalOpenRequests(void) {
     });
     class_replaceMethod(UIApplication.class,selector,observe,types);
 }
+static void QBObserveNativeLiveMenuTouch(UIView *view, UIWindow *window) {
+    UIViewController *menu=QBPresenter(window);
+    if(!menu.isViewLoaded||![view isDescendantOfView:menu.viewIfLoaded])return;
+    UIView *row=nil;
+    for(UIView *v=view;v&&v!=menu.viewIfLoaded;v=v.superview){
+        if([v isKindOfClass:UITableViewCell.class]||[v isKindOfClass:UIControl.class]){row=v;break;}
+    }
+    if(!row)return;
+    NSMutableArray<UIView *> *queue=[NSMutableArray arrayWithObject:row];
+    NSMutableSet<NSString *> *choices=[NSMutableSet set];
+    for(NSUInteger i=0;i<queue.count&&i<36;i++){
+        UIView *v=queue[i];
+        if(!QBVisible(v))continue;
+        NSString *label=[v isKindOfClass:UILabel.class]?[(UILabel *)v text]:v.accessibilityLabel;
+        NSString *choice=QBLiveChoiceForExactLabel(label);
+        if(choice)[choices addObject:choice];
+        for(UIView *child in v.subviews){if(queue.count>=36)break;[queue addObject:child];}
+    }
+    if(choices.count!=1)return;
+    // Observed user touch on the exact native option; a dismissal is not a
+    // server receipt. No native callback, user identity or arbitrary UI text.
+    QBIncident(@"Native feedback",[NSString stringWithFormat:
+        @"#%lu LIVE | Type: observed | Diag: %@",(unsigned long)++QBFeedbackSequence,choices.anyObject],nil);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{
+        if(QBDeepDiagnostics())QBQuickAppendSessionReport(); // existing explicit opt-in and rate limits
+    });
+}
+
 static void QBObservePlaybackActions(void) {
     SEL send=@selector(sendAction:to:from:forEvent:);
     Method am=class_getInstanceMethod(UIApplication.class,send);
@@ -5134,6 +5181,7 @@ static void QBObservePlaybackActions(void) {
                 NSSet<UITouch *> *touches=[event touchesForWindow:window];
                 UITouch *touch=touches.count==1?touches.anyObject:nil;
                 UIView *view=touch.view;
+                if(touch.phase==UITouchPhaseEnded&&view)QBObserveNativeLiveMenuTouch(view,window);
                 QBController *control=touch.phase==UITouchPhaseEnded&&view?QBDiagInteractionPlayback(window):nil;
                 if(QBDiagPlaybackInteraction(view,control)){
                     NSMutableArray *parents=[NSMutableArray array];

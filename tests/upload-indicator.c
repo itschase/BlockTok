@@ -21,7 +21,10 @@ int main(void) {
 
     QBUploadBegin(&status, 180);
     QBUploadFinish(&status, 181, 0);
-    assert(QBUploadCurrentPhase(status, 194) == QBUploadSending);
+    assert(QBUploadCurrentPhase(status, 181) == QBUploadFailed);
+    assert(QBUploadCurrentPhase(status, 185.999) == QBUploadFailed);
+    assert(QBUploadNextChange(status, 181) == 186);
+    assert(QBUploadCurrentPhase(status, 186) == QBUploadIdle);
     assert(QBUploadCurrentPhase(status, 195) == QBUploadIdle);
     assert(QBUploadNextChange(status, 195) == 0);
 
@@ -35,8 +38,11 @@ int main(void) {
 
     QBUploadBegin(&status, 230);
     QBUploadFinish(&status, 250, 0);
-    assert(QBUploadCurrentPhase(status, 250) == QBUploadIdle);
+    assert(QBUploadCurrentPhase(status, 250) == QBUploadFailed);
     QBUploadFinish(&status, 251, 1);
-    assert(QBUploadCurrentPhase(status, 251) == QBUploadIdle);
+    assert(QBUploadCurrentPhase(status, 251) == QBUploadFailed);
+    assert(QBUploadCurrentPhase(status, 255) == QBUploadIdle);
+    QBUploadBegin(&status, 256);
+    assert(QBUploadCurrentPhase(status, 256) == QBUploadSending);
     return 0;
 }
