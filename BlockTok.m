@@ -204,6 +204,26 @@ static id QBCurrentSearchPageModel(UIViewController *feed, UIView *page, BOOL *h
         if([model isKindOfClass:postClass]&&QBPostID(model).length&&![models containsObject:model])
             [models addObject:model];
     }
+    // A native interaction renderer may own the live author before the
+    // detail controller publishes its own getter. Use only current,
+    // attached content inside the actual registered page.
+    if(!models.count){
+        NSMutableArray<UIView *> *visible=[NSMutableArray array];
+        QBViews(page,visible);
+        for(UIView *node in visible){
+            NSString *kind=NSStringFromClass(node.class);
+            if(![kind containsString:@"AuthorUserNameButton"]&&![kind containsString:@"UserAvatarElement"]&&
+               ![kind isEqual:@"TTKFeedInteractionRootView"])continue;
+            id owner=QBGet(node,@"yy_viewController")?:QBGet(node,@"viewController");
+            if(![owner isKindOfClass:UIViewController.class])continue;
+            UIView *owned=((UIViewController *)owner).viewIfLoaded;
+            if(!owned||![owned isDescendantOfView:page]||![node isDescendantOfView:owned]||
+               !QBCenter(owned,page))continue;
+            id model=QBModel(owner);
+            if([model isKindOfClass:postClass]&&QBPostID(model).length&&![models containsObject:model])
+                [models addObject:model];
+        }
+    }
     *hasEvidence=models.count>0;
     id agreed=QBResolveSearchPageModels(models,nil);
     if(!agreed)return nil;
@@ -2963,8 +2983,25 @@ static __weak QBController *QBActiveSearchPlayback;
     [self blockTarget:target postID:postID sender:self.button automatic:NO shop:NO markedAccount:account flagOperation:flagOperation];
 }
 - (void)tap:(UIButton *)sender{
-    if(self.busy||self.feedbackActive||self.dragging||(self.searchPlayback&&
-        (!sender.enabled||!self.searchDiagnosticSurface||self!=QBActiveSearchPlayback||![self stableSearchPlayback])))return;
+    if(self.dragging)return;
+    if(self.searchPlayback){
+        UIView *root=self.feed.viewIfLoaded;
+        UIWindow *window=root.window;
+        UIViewController *presenter=QBPresenter(window);
+        if(sender!=self.button||self!=QBActiveSearchPlayback||!self.searchDiagnosticSurface||!window.isKeyWindow||
+            !QBCenter(root,window)||![root isDescendantOfView:presenter.viewIfLoaded]||
+            sender.window!=window||presenter.isBeingDismissed||[presenter isKindOfClass:UIAlertController.class]||
+            UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
+        NSString *reason=nil,*notice=nil;
+        if(self.busy||self.feedbackActive){reason=@"Another native action pending";notice=@"Another BlockTok action is still in progress.";}
+        else if(![self stableSearchPlayback]){reason=@"Playback moving";notice=@"Wait for the Search video to settle, then tap Block again.";}
+        if(reason){
+            QBTraceRecordAt(@"Search", [NSString stringWithFormat:@"#%lu Search | Type: skipped | Diag: %@",
+                (unsigned long)++QBTimelineSequence,reason],nil,0,nil,CACurrentMediaTime());
+            [self feedbackNotice:notice];
+            return;
+        }
+    }else if(self.busy||self.feedbackActive)return;
     self.window=self.feed.view.window;
     if(!self.window||!QBVisible(self.feed.view))return;
     if(self.liveHostPlayback){
@@ -2985,10 +3022,20 @@ static __weak QBController *QBActiveSearchPlayback;
     }
     id post=QBCurrentPost(self.feed,self.searchPlayback);
     if(self.searchPlayback&&(QBSearchInlineLiveRooms(self.feed,self.searchScroll).count||
-       QBGetTrue(post,NSSelectorFromString(@"isLive"))||QBGetTrue(post,NSSelectorFromString(@"isLiveRoom"))))return;
+       QBGetTrue(post,NSSelectorFromString(@"isLive"))||QBGetTrue(post,NSSelectorFromString(@"isLiveRoom")))){
+        QBTraceStage(@"Search",@"Target no longer matches",self.feed);
+        [self feedbackNotice:@"TikTok hasn’t provided a verified LIVE host. No block was sent."];
+        return;
+    }
     NSDictionary *target=QBDirectTarget(QBAuthor(post));
     NSString *postID=QBPostID(post);
-    if(!target||!postID.length){[self status:@"This post did not expose a verifiable account ID and username. No block was sent."];return;}
+    if(!target||!postID.length){
+        if(self.searchPlayback){
+            QBTraceStage(@"Search",QBSearchCenteredPlaybackCell(self.searchScroll)?@"Target no longer matches":@"Playback not centered",self.feed);
+            [self feedbackNotice:@"TikTok hasn’t provided a verified creator for this video. No block was sent."];
+        }else [self status:@"This post did not expose a verifiable account ID and username. No block was sent."];
+        return;
+    }
     [self blockTarget:target postID:postID sender:sender automatic:NO];
 }
 - (void)livePageSwiped:(UIPanGestureRecognizer *)pan {
@@ -3043,7 +3090,6 @@ static __weak QBController *QBActiveSearchPlayback;
         self.searchBindingPage=nil;
         self.searchBindingEpoch++;
         self.searchPagerPending=NO;
-        self.button.enabled=NO;
         return;
     }
     if(pan.state!=UIGestureRecognizerStateEnded&&pan.state!=UIGestureRecognizerStateCancelled&&
@@ -3542,6 +3588,17 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
             ([liveActor isEqual:QBCurrentDramaAccount()]&&QBLiveSnapshotMatches(@{@"room":postID,@"target":target},
                 [self visibleLiveHost])):
             [postID isEqual:QBPostID(current)]&&[target isEqual:QBDirectTarget(QBAuthor(current))];
+        if(self.searchPlayback&&!self.searchInlineLive){
+            UIView *root=self.feed.viewIfLoaded;
+            UIWindow *window=root.window;
+            UIViewController *top=QBPresenter(window);
+            BOOL ownConfirmation=top.isBeingDismissed&&[objc_getAssociatedObject(top,&QBOwnedPresentationKey) boolValue]&&
+                [root isDescendantOfView:top.presentingViewController.viewIfLoaded];
+            same=same&&self==QBActiveSearchPlayback&&window.isKeyWindow&&[self stableSearchPlayback]&&
+                UIApplication.sharedApplication.applicationState==UIApplicationStateActive&&QBCenter(root,window)&&
+                (ownConfirmation||(![top isKindOfClass:UIAlertController.class]&&
+                    !top.isBeingDismissed&&[root isDescendantOfView:top.viewIfLoaded]));
+        }
         if(markedAccount&&self.liveHostPlayback){
             same=same&&[markedAccount isEqual:liveActor]; // The room, host, and current account are already rechecked above.
         }else if(markedAccount){
@@ -4045,8 +4102,11 @@ static void QBRefreshSearchOverlay(UIViewController *vc){
             existing.button.accessibilityLabel=existing.searchInlineLive?@"BlockTok: Block LIVE host":@"BlockTok: Block account";
         }
         existing.button.hidden=!browsing;
-        existing.button.enabled=eligible&&!existing.busy&&
-            (existing.searchInlineLive==(rooms.count>0));
+        // Catch the tap even while the native page model is incomplete.
+        // The action revalidates the visible surface and creator before sending.
+        existing.button.enabled=browsing;
+        existing.button.accessibilityHint=eligible?@"Block this account. Touch and hold, then drag to move.":
+            @"Checks whether TikTok has identified the current creator before blocking.";
         if(browsing){
             [existing updatePlacement];
             if(stable)[existing watchSearchPageBinding:QBSearchCenteredPlaybackCell(existing.searchScroll)];
