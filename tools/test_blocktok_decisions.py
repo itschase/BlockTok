@@ -482,6 +482,27 @@ int main(void) {
         check(QBSeparateShopSaved(reopened,@"account-a",NO)&&QBSeparateShopSaved(reopened,@"account-a",YES),"carry the explicit combined choice into the two switches");
         QBSaveSeparateShop(defaults,@"account-a",NO,NO);
         check(!QBSeparateShopSaved(reopened,@"account-a",NO)&&QBSeparateShopSaved(reopened,@"account-a",YES),"turning off For You Shop does not change LIVE");
+        QBSaveSeparateShop(defaults,@"account-a",NO,YES);
+        NSArray *diagnosticKeys=@[@"com.itschase.blocktok.deep-diagnostics.v1",
+            @"com.itschase.blocktok.show-flag.v1",@"com.itschase.blocktok.show-quick-send.v1",
+            @"com.itschase.blocktok.automatic-public-reporting.v1"];
+        for(NSUInteger toggles=0;toggles<16;toggles++){
+            for(NSUInteger i=0;i<3;i++)[defaults setBool:(toggles&(1u<<i))!=0 forKey:diagnosticKeys[i]];
+            [defaults setObject:(toggles&8)?@"allow":@"deny" forKey:diagnosticKeys[3]];
+            check(QBSeparateShopSaved(reopened,@"account-a",NO)&&QBFeedShopMayRun(reopened,@"account-a"),
+                "all four diagnostic switches are independent of the For You Shop setting and runtime");
+        }
+        QBSetFeedShopPaused(defaults,@"account-a",YES);
+        check(QBSeparateShopSaved(reopened,@"account-a",NO)&&QBFeedShopPaused(reopened,@"account-a")&&
+            !QBFeedShopMayRun(reopened,@"account-a"),"unconfirmed block pauses runtime while preserving saved preference across reopen");
+        check(QBSeparateShopSaved(reopened,@"account-a",YES)&&QBFeedShopMayRun(reopened,@"account-b"),
+            "a pause does not affect LIVE or another account");
+        QBSetFeedShopPaused(defaults,@"account-a",NO);
+        check(QBFeedShopMayRun(reopened,@"account-a"),"explicit resume clears transport pause");
+        QBSaveSeparateShop(defaults,@"account-a",NO,NO);
+        QBSetFeedShopPaused(defaults,@"account-a",NO);
+        check(!QBFeedShopMayRun(reopened,@"account-a")&&!QBFeedShopMayRun(reopened,nil),
+            "clearing a pause cannot enable an opted-out or signed-out account");
         [defaults removePersistentDomainForName:domain];
         NSMutableSet *shopAttempts=[NSMutableSet set];
         for(NSUInteger i=0;i<12;i++)[shopAttempts addObject:@[@"actor",[@(i) stringValue]]];
