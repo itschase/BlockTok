@@ -259,6 +259,14 @@ int main(void) {
         check(QBResolveVisibleModels(@[visible],nil,YES)==visible, "one corroborated search video is usable");
         check(QBResolveVisibleModels(@[visible],otherPost,YES)==nil, "a conflicting direct model is rejected by the strict resolver");
         check(QBResolveSearchPlaybackModels(@[otherPost])==otherPost, "settled search targets the new centered result independently of the launcher");
+        check(QBChooseSearchContent(YES,YES,NO,YES,YES)==QBSearchContentPost,
+            "a recorded Search Shop video is not redirected to a cached LIVE host");
+        check(QBChooseSearchContent(YES,YES,YES,YES,YES)==QBSearchContentRoom,
+            "actual native LIVE playback with a typed room takes precedence over video-shaped views");
+        check(QBChooseSearchContent(YES,YES,YES,NO,YES)==QBSearchContentUnknown,
+            "real LIVE playback without a room never targets the video author");
+        check(QBChooseSearchContent(YES,NO,NO,YES,YES)==QBSearchContentUnknown,
+            "a cached room and generic live flag alone cannot select a host");
         check(QBResolveSearchPageModels(@[otherPost],nil)==otherPost, "a registered Search page targets its own model before visiting a profile");
         check(QBResolveSearchPageModels(@[visible,otherPost],nil)==nil, "conflicting live getters on the registered page fail closed");
         check(QBResolveSearchPageModels(@[],visible)==nil, "a stale cached model alone cannot prove the new registered page");
