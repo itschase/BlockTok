@@ -142,6 +142,11 @@ static BOOL QBSearchMayRetryAdvance(BOOL active, BOOL consent, BOOL busy, NSUInt
                                     NSUInteger currentGesture, NSString *expected, NSString *visible) {
     return active&&consent&&!busy&&originalGesture==currentGesture&&QBFeedbackPostMatches(expected,visible);
 }
+static BOOL QBConfirmedSearchPageMatches(NSString *expected, NSString *enriched, BOOL authorMatches,
+                                         NSString *nativeDisplayed, BOOL originalCellStillRegistered) {
+    return (authorMatches&&QBFeedbackPostMatches(expected,enriched))||
+        (originalCellStillRegistered&&QBFeedbackPostMatches(expected,nativeDisplayed));
+}
 static BOOL QBFeedQueueStillValid(BOOL active, BOOL consent, double now, double expires,
                                   NSString *actor, NSString *currentActor, NSString *post, NSString *boundPost,
                                   NSDictionary *target, NSDictionary *boundTarget) {
@@ -229,6 +234,13 @@ static UIView *QBSearchDisplayedPlaybackCell(UIViewController *feed, UIScrollVie
     if(!index||[table cellForRowAtIndexPath:index]!=displayed||
         ![(UIView *)displayed isDescendantOfView:table]||!QBCenter(displayed,table))return nil;
     return displayed;
+}
+static NSString *QBSearchNativeDisplayingPostID(UIViewController *feed, UIScrollView *pager, UIView *original) {
+    Class controllerClass=NSClassFromString(@"AWENewAwemeDetailTableViewController");
+    if(!original||![feed isKindOfClass:controllerClass]||
+        QBSearchDisplayedPlaybackCell(feed,pager)!=original||QBGet(feed,@"currentDisplayingCell")!=original)return nil;
+    id displayed=QBGet(feed,@"currentDisplayingAweme");
+    return [displayed isKindOfClass:NSClassFromString(@"AWEAwemeModel")]?QBPostID(displayed):nil;
 }
 static id QBCurrentSearchPageModel(UIViewController *feed, UIView *page, BOOL *hasEvidence) {
     *hasEvidence=NO;
@@ -2212,6 +2224,10 @@ static __weak QBController *QBActiveSearchPlayback;
 - (void)mountSearchControlsIn:(UIView *)host;
 @property(nonatomic) NSUInteger searchUserGesture;
 @property(nonatomic) BOOL searchPagerPending;
+@property(nonatomic) NSUInteger searchPagerEpoch;
+- (BOOL)searchStillDisplaysConfirmedPost:(NSString *)postID target:(NSDictionary *)target cell:(UIView *)cell;
+- (BOOL)advanceSearchAfterBlock:(NSString *)postID target:(NSDictionary *)target trace:(NSUInteger)trace cell:(UIView *)cell;
+
 - (NSDictionary *)visibleLiveHost;
 - (QBSearchContent)refreshSearchContentRoute;
 - (void)considerSearchInlineLive;
@@ -2251,7 +2267,7 @@ static __weak QBController *QBActiveSearchPlayback;
 - (void)recheckFeedAfterConfirmedBlock:(NSString *)postID actor:(NSString *)actor
     operation:(NSUInteger)operation visit:(NSUInteger)visit lane:(NSString *)lane;
 - (void)retrySearchAdvanceAfterConfirmation:(NSString *)postID target:(NSDictionary *)target
-    actor:(NSString *)actor gesture:(NSUInteger)gesture automatic:(BOOL)automatic shop:(BOOL)shop trace:(NSUInteger)trace;
+    actor:(NSString *)actor gesture:(NSUInteger)gesture automatic:(BOOL)automatic shop:(BOOL)shop trace:(NSUInteger)trace cell:(UIView *)cell;
 @property(nonatomic,copy) NSString *shopRenderRetryPost;
 @property(nonatomic,copy) NSString *shopEvidenceRetryPost;
 @property(nonatomic) NSUInteger shopEvidenceRetryTicket;
@@ -3367,15 +3383,22 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
         });
     }
 }
+- (BOOL)searchStillDisplaysConfirmedPost:(NSString *)postID target:(NSDictionary *)target cell:(UIView *)cell {
+    id visible=QBCurrentPost(self.feed,YES);
+    return QBConfirmedSearchPageMatches(postID,QBPostID(visible),[target isEqual:QBDirectTarget(QBAuthor(visible))],
+        QBSearchNativeDisplayingPostID(self.feed,self.searchScroll,cell),cell!=nil);
+}
 - (BOOL)advanceSearchAfterBlock:(NSString *)expectedPost target:(NSDictionary *)target trace:(NSUInteger)trace {
+    return [self advanceSearchAfterBlock:expectedPost target:target trace:trace cell:nil];
+}
+- (BOOL)advanceSearchAfterBlock:(NSString *)expectedPost target:(NSDictionary *)target trace:(NSUInteger)trace cell:(UIView *)confirmedCell {
     if(![self stableSearchPlayback]||!self.button.window.isKeyWindow||
        UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return NO;
     UIView *root=self.feed.viewIfLoaded;
     UIViewController *presenter=QBPresenter(root.window);
     if(!presenter.isViewLoaded||[presenter isKindOfClass:UIAlertController.class]||![root isDescendantOfView:presenter.view])return NO;
-    id visible=QBCurrentPost(self.feed,YES);
-    if(!QBFeedbackPostMatches(expectedPost,QBPostID(visible))||![target isEqual:QBDirectTarget(QBAuthor(visible))])return NO;
-    if(self.searchPagerPending||self!=QBActiveSearchPlayback)return NO;
+    if(![self searchStillDisplaysConfirmedPost:expectedPost target:target cell:confirmedCell]||
+       self.searchPagerPending||self!=QBActiveSearchPlayback)return NO;
     UIScrollView *scroll=self.searchScroll;
     Class detail=NSClassFromString(@"AWENewAwemeDetailTableViewController");
     SEL nativeSelect=NSSelectorFromString(@"selectNextItem");
@@ -3399,51 +3422,85 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
         UITableView *list=(UITableView *)scroll;
         UIView *page=QBSearchDisplayedPlaybackCell(self.feed,scroll);
         NSIndexPath *shown=[page isKindOfClass:UITableViewCell.class]?[list indexPathForCell:(UITableViewCell *)page]:nil;
-        if(!shown||shown.row+1>=[list numberOfRowsInSection:shown.section])return NO;
-        next=[NSIndexPath indexPathForRow:shown.row+1 inSection:shown.section];
-        if(!QBSearchAdvanceGeometry(scroll.bounds,[list rectForRowAtIndexPath:shown],[list rectForRowAtIndexPath:next]))return NO;
+        if(!shown||shown.section>=[list numberOfSections])return NO;
+        if(shown.row+1<[list numberOfRowsInSection:shown.section])
+            next=[NSIndexPath indexPathForRow:shown.row+1 inSection:shown.section];
+        // On the verified detail controller, let TikTok select the next
+        // result, including differently sized or not-yet-materialized rows.
+        if(!native&&(!next||!QBSearchAdvanceGeometry(scroll.bounds,[list rectForRowAtIndexPath:shown],
+            [list rectForRowAtIndexPath:next])))return NO;
     }else return NO;
     // The host pager, not UIKit's generic centering API, selects the next
     // playback item. Unsupported Search pagers stay put rather than half-scroll.
     self.searchPagerPending=YES;
-    NSUInteger gesture=self.searchUserGesture;
-    if(!native||!QBGetTrue(self.feed,nativeSelect)){
-        // A native rejection is not an accepted scroll. Only fall back
-        // if the original post and creator are still displayed.
-        id stillShown=QBCurrentPost(self.feed,YES);
+    NSUInteger gesture=self.searchUserGesture,epoch=++self.searchPagerEpoch;
+    UIView *initial=QBSearchDisplayedPlaybackCell(self.feed,scroll);
+    NSIndexPath *initialRow=[scroll isKindOfClass:UITableView.class]&&[initial isKindOfClass:UITableViewCell.class]?
+        [(UITableView *)scroll indexPathForCell:(UITableViewCell *)initial]:nil;
+    CGPoint initialOffset=scroll.contentOffset;
+    BOOL accepted=native&&QBGetTrue(self.feed,nativeSelect);
+    if(!accepted){
+        // A native rejection is not an accepted scroll; never send both
+        // commands if playback has already moved or the gesture is active.
         if(!fallback||![self stableSearchPlayback]||
-            !QBFeedbackPostMatches(expectedPost,QBPostID(stillShown))||
-            ![target isEqual:QBDirectTarget(QBAuthor(stillShown))]){
+            ![self searchStillDisplaysConfirmedPost:expectedPost target:target cell:confirmedCell]){
             self.searchPagerPending=NO;return NO;
         }
         ((void(*)(id,SEL))objc_msgSend)(self.feed,nextPage);
     }
     [self traceSearchAdvance:trace originalPost:expectedPost pager:scroll expectedIndex:next];
     __weak QBController *weakSelf=self;
+    __weak UIScrollView *weakScroll=scroll;
+    __weak UIView *weakInitial=initial;
+    __weak UIView *weakConfirmedCell=confirmedCell;
+    if(accepted&&fallback&&initialRow){
+        // Some versions report that the request was accepted before the
+        // table actually takes it. Retry exactly once only when the same
+        // registered row is still stationary and displayed.
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,800*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+            QBController *c=weakSelf;
+            UITableView *list=(UITableView *)weakScroll;
+            UIView *original=weakInitial;
+            if(!c||c!=QBActiveSearchPlayback||!c.searchDiagnosticSurface||c.searchPagerEpoch!=epoch||
+                c.searchUserGesture!=gesture||!c.searchPagerPending||c.busy||list!=c.searchScroll||
+                !list.window.isKeyWindow||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||
+                ![c stableSearchPlayback]||!original||QBSearchDisplayedPlaybackCell(c.feed,list)!=original||
+                ![[list indexPathForCell:(UITableViewCell *)original] isEqual:initialRow]||
+                hypot(list.contentOffset.x-initialOffset.x,list.contentOffset.y-initialOffset.y)>1.0||
+                ![c searchStillDisplaysConfirmedPost:expectedPost target:target cell:weakConfirmedCell])return;
+            UIViewController *top=QBPresenter(list.window);
+            if(!top.isViewLoaded||top.isBeingDismissed||[top isKindOfClass:UIAlertController.class]||
+                ![c.feed.viewIfLoaded isDescendantOfView:top.viewIfLoaded])return;
+            NSMethodSignature *currentSig=[c.feed methodSignatureForSelector:nextPage];
+            if(currentSig.numberOfArguments!=2||currentSig.methodReturnType[0]!='v')return;
+            ((void(*)(id,SEL))objc_msgSend)(c.feed,nextPage);
+            [c traceSearchAdvance:trace originalPost:expectedPost pager:list expectedIndex:next];
+        });
+    }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,1500*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
         QBController *c=weakSelf;
-        if(c&&c.searchUserGesture==gesture)c.searchPagerPending=NO;
+        if(c&&c.searchPagerEpoch==epoch)c.searchPagerPending=NO;
     });
     return YES;
 }
 
 - (void)retrySearchAdvanceAfterConfirmation:(NSString *)postID target:(NSDictionary *)target
-    actor:(NSString *)actor gesture:(NSUInteger)gesture automatic:(BOOL)automatic shop:(BOOL)shop trace:(NSUInteger)trace {
+    actor:(NSString *)actor gesture:(NSUInteger)gesture automatic:(BOOL)automatic shop:(BOOL)shop trace:(NSUInteger)trace cell:(UIView *)cell {
     if(!actor.length||!postID.length||!target.count)return;
+    __weak UIView *confirmedCell=cell;
     const NSInteger generation=self.generation;
     __weak QBController *weakSelf=self;
     __block BOOL tried=NO;
-    for(NSNumber *delay in @[@0.23,@0.72,@1.36]){
+    for(NSNumber *delay in @[@0.14,@0.45,@0.9,@1.5]){
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(delay.doubleValue*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
             QBController *c=weakSelf;
             if(tried||!c||c.generation!=generation||c.searchPagerPending)return;
             BOOL allowed=[actor isEqual:QBCurrentDramaAccount()]&&(!automatic||(shop?QBShopConsentMatches():QBDramaConsentMatches()));
-            id visible=QBCurrentPost(c.feed,YES);
+            BOOL onPost=[c searchStillDisplaysConfirmedPost:postID target:target cell:confirmedCell];
             if(!QBSearchMayRetryAdvance(c==QBActiveSearchPlayback&&c.searchDiagnosticSurface,allowed,c.busy,gesture,
-                c.searchUserGesture,postID,QBPostID(visible))||![target isEqual:QBDirectTarget(QBAuthor(visible))]||
-                ![c stableSearchPlayback])return;
+                c.searchUserGesture,postID,onPost?postID:nil)||![c stableSearchPlayback])return;
             tried=YES;
-            [c advanceSearchAfterBlock:postID target:target trace:trace];
+            [c advanceSearchAfterBlock:postID target:target trace:trace cell:confirmedCell];
         });
     }
 }
@@ -3614,7 +3671,7 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
     if(!actor.length)return;
     self.shopCheckQueued=YES;
     __weak QBController *weakSelf=self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(self.searchPlayback?65:120)*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(self.searchPlayback?40:120)*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
         QBController *controller=weakSelf;
         controller.shopCheckQueued=NO;
         if(!controller||![actor isEqual:QBCurrentDramaAccount()]||![controller readyForShopObservation:YES])return;
@@ -3941,6 +3998,8 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
         BOOL deep=QBDeepDiagnostics();
         NSUInteger traceID=deep?operation:0;
         NSUInteger searchMotionAtSend=self.searchUserGesture;
+        __weak UIView *sentSearchCell=self.searchPlayback&&!self.liveHostPlayback&&!queuedOffscreen?
+            QBSearchDisplayedPlaybackCell(self.feed,self.searchScroll):nil;
         NSUInteger visitAtSend=queuedOffscreen?originalVisit:QBTrackPlayback(self.feed,surface,postID,lane).number;
         CFTimeInterval sentAt=CACurrentMediaTime();
         if(traceID&&self.liveHostPlayback){
@@ -3996,7 +4055,7 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
                 }
                 // Never advance a different post that appeared during the request.
                 id visible=self.liveHostPlayback?nil:QBCurrentPost(self.feed,self.searchPlayback);
-                 BOOL canAutoAdvance=!queuedOffscreen&&(!automatic||([feedActor isEqual:QBCurrentDramaAccount()]&&
+                 BOOL canAutoAdvance=(!queuedOffscreen||self.searchPlayback)&&(!automatic||([feedActor isEqual:QBCurrentDramaAccount()]&&
                      (shop?QBShopConsentMatches():QBDramaConsentMatches())&&
                      UIApplication.sharedApplication.applicationState==UIApplicationStateActive&&
                      ![QBPresenter(self.window) isKindOfClass:UIAlertController.class]));
@@ -4022,8 +4081,10 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
                 }
                  NSString *type=self.liveHostPlayback?(liveAuto?@"LIVE Shop":@"LIVE"):
                      (automatic?(shop?@"TikTok Shop":@"Short Drama"):(flagOperation?@"Flag":@"Manual"));
-                 BOOL sameConfirmedPost=QBFeedbackPostMatches(postID,QBPostID(visible))&&
-                     [target isEqual:QBDirectTarget(QBAuthor(visible))];
+                 BOOL sameConfirmedPost=self.searchPlayback&&!self.liveHostPlayback?
+                     [self searchStillDisplaysConfirmedPost:postID target:target
+                        cell:(self.searchUserGesture==searchMotionAtSend?sentSearchCell:nil)]:
+                     (QBFeedbackPostMatches(postID,QBPostID(visible))&&[target isEqual:QBDirectTarget(QBAuthor(visible))]);
                  BOOL prior=queued&&(queuedOffscreen||(!sameConfirmedPost&&!pagerRequested));
                  if(prior)type=[NSString stringWithFormat:@"%@, earlier post",type?:@"Automatic"];
                  NSString *notice=QBBlockConfirmationText(target,type);
@@ -4057,10 +4118,12 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
                      [self feedbackNotice:notice];
                     BOOL sameGesture=self.searchUserGesture==searchMotionAtSend;
                     BOOL eligible=canAutoAdvance&&sameConfirmedPost;
-                    BOOL moved=pagerRequested||(eligible&&sameGesture&&[self advanceSearchAfterBlock:postID target:target trace:traceID]);
+                    UIView *confirmedCell=sameGesture?sentSearchCell:nil;
+                    BOOL moved=pagerRequested||(eligible&&sameGesture&&
+                        [self advanceSearchAfterBlock:postID target:target trace:traceID cell:confirmedCell]);
                     if(!moved&&eligible)
                         [self retrySearchAdvanceAfterConfirmation:postID target:target actor:(automatic?feedActor:manualFeedActor)
-                            gesture:self.searchUserGesture automatic:automatic shop:shop trace:traceID];
+                            gesture:self.searchUserGesture automatic:automatic shop:shop trace:traceID cell:confirmedCell];
                     if(!pagerRequested&&!sameConfirmedPost)QBFlowAt(@"Search",@"skipped",
                         @"Visible item changed",visitAtSend,traceID,CACurrentMediaTime());
                     QBTraceAction(traceScope,moved?@"Requested next search video.":@"No safe next search video was available.",target);

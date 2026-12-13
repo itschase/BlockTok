@@ -289,6 +289,11 @@ int main(void) {
         check(QBFeedQueuePreferredIndex(paced,@"visible",17)==1&&QBFeedQueuePreferredIndex(paced,@"visible",21)==0&&
             QBFeedQueuePreferredIndex(paced,@"something-else",17)==0,
             "current post gets priority unless the oldest candidate needs the next slot");
+        check(QBConfirmedSearchPageMatches(@"post-a",nil,NO,@"post-a",YES),
+            "a confirmed block can advance the exact same native post even if author metadata was cleared");
+        check(!QBConfirmedSearchPageMatches(@"post-a",nil,NO,@"post-b",YES)&&
+            !QBConfirmedSearchPageMatches(@"post-a",nil,NO,@"post-a",NO),
+            "a new native post or recycled cell cannot inherit a prior advance");
         check(QBSearchMayRetryAdvance(YES,YES,NO,2,2,@"post-a",@"post-a"),
             "a declined or unsettled Search advance can retry on the same confirmed item");
         check(!QBSearchMayRetryAdvance(YES,YES,NO,2,3,@"post-a",@"post-a")&&
