@@ -232,6 +232,22 @@ int main(void) {
         check(QBFeedbackPostMatches(@"1",@"1"), "native feedback remains on the original post");
         check(!QBFeedbackPostMatches(@"1",@"2"), "scrolling cancels feedback");
         check(!QBFeedbackPostMatches(@"",@"")&&!QBFeedbackPostMatches(@"1",nil), "missing post IDs cannot send feedback");
+        NSDictionary *retryTarget=QBDirectTarget(a);
+        check(QBShopEvidenceRetryMatches(@"actor",@"actor",@"post",@"post",retryTarget,retryTarget,3,3),
+              "late proof may only retry observation of the same settled post and account");
+        check(!QBShopEvidenceRetryMatches(@"actor",@"actor",@"post",@"new",retryTarget,retryTarget,3,3)&&
+              !QBShopEvidenceRetryMatches(@"actor",@"actor",@"post",@"post",retryTarget,QBDirectTarget(different),3,3)&&
+              !QBShopEvidenceRetryMatches(@"actor",@"new",@"post",@"post",retryTarget,retryTarget,3,3)&&
+              !QBShopEvidenceRetryMatches(@"actor",@"actor",@"post",@"post",retryTarget,retryTarget,3,4),
+              "late proof cannot move between posts, creators, accounts or playback generations");
+        NSDictionary *shopDiagnostics=QBRedactedReport(@[
+            @[@1,@"Search · Shop",@"#1 | Type: skipped | Diag: Shop anchor owner mismatch",@6],
+            @[@2,@"For You · Shop",@"#2 | Type: skipped | Diag: Shop proof not first-party",@7]
+        ],@[],@"1.3.0",@"48.1.0",@"27.2.1");
+        NSArray *shopRows=shopDiagnostics[@"events"];
+        check(shopRows.count==2&&[shopRows[0][4] isEqual:@[@"Shop anchor owner mismatch",@"Search"]]&&
+              [shopRows[1][4] isEqual:@[@"Shop proof not first-party",@"For You"]],
+              "the public report distinguishes surface and rejection reason without exposing content or account identifiers");
         NSDictionary *rendererProof=@{@"renderer":@YES,@"post":@"1",@"target":QBDirectTarget(a),@"products":@[@"123"]};
         check(QBKeepShopRendererBinding(rendererProof,@"1",QBDirectTarget(a)), "weaker callback cannot discard exact renderer proof");
         check(!QBKeepShopRendererBinding(rendererProof,@"2",QBDirectTarget(a)), "different post cannot reuse renderer proof");

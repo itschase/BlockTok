@@ -357,6 +357,11 @@ static NSDictionary *QBRedactedReportWithSources(NSArray<NSArray *> *recent, NSA
             if(![scanner scanLongLong:&operation]||operation<1||operation>1000000)operation=0;
         }
         NSArray *details=QBReportDetails(scope,event);
+        if([scope isEqual:@"shop"]&&details.count<20){
+            NSString *surface=[entry[1] hasPrefix:@"Search"]?@"Search":
+                ([entry[1] hasPrefix:@"For You"]?@"For You":nil);
+            if(surface&&![details containsObject:surface])details=[details arrayByAddingObject:surface];
+        }
         NSNumber *visit=entry.count>=4?entry[3]:@0;
         id structure=[scope isEqual:@"structure"]&&entry.count>=5?entry[4]:NSNull.null;
         NSMutableArray *rows=[NSMutableArray array];
