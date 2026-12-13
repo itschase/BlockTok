@@ -282,8 +282,13 @@ int main(void) {
             !QBFeedQueueStillValid(YES,YES,10,15,@"actor",@"other",@"post",@"post",queuedCreator,queuedCreator)&&
             !QBFeedQueueStillValid(YES,YES,10,15,@"actor",@"actor",@"post",@"replacement",queuedCreator,queuedCreator),
             "expiry, switching accounts or posts, leaving playback, and disabling the rule cancel queued work");
-        check([QBBlockConfirmationText(queuedCreator,@"TikTok Shop") isEqual:@"@creator blocked (TikTok Shop)"],
-            "confirmation labels the verified creator and rule");
+        check([QBBlockConfirmationText(queuedCreator,@"TikTok Shop") isEqual:@"creator blocked (TikTok Shop)"]&&
+            [QBBlockConfirmationText(@{@"handle":@"@creator"},@"TikTok Shop") isEqual:@"@creator blocked (TikTok Shop)"],
+            "confirmation preserves the native handle without adding an extra at-sign");
+        NSArray *paced=@[@{@"postID":@"older",@"expires":@28},@{@"postID":@"visible",@"expires":@32}];
+        check(QBFeedQueuePreferredIndex(paced,@"visible",17)==1&&QBFeedQueuePreferredIndex(paced,@"visible",21)==0&&
+            QBFeedQueuePreferredIndex(paced,@"something-else",17)==0,
+            "current post gets priority unless the oldest candidate needs the next slot");
         check(QBSearchMayRetryAdvance(YES,YES,NO,2,2,@"post-a",@"post-a"),
             "a declined or unsettled Search advance can retry on the same confirmed item");
         check(!QBSearchMayRetryAdvance(YES,YES,NO,2,3,@"post-a",@"post-a")&&

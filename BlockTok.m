@@ -151,7 +151,17 @@ static BOOL QBFeedQueueStillValid(BOOL active, BOOL consent, double now, double 
 static NSString *QBBlockConfirmationText(NSDictionary *target, NSString *kind){
     NSString *handle=target[@"handle"];
     if(!handle.length)return [NSString stringWithFormat:@"%@ blocked",kind?:@"Creator"];
-    return [NSString stringWithFormat:@"@%@ blocked%@",handle,kind.length?[NSString stringWithFormat:@" (%@)",kind]:@""];
+    return [NSString stringWithFormat:@"%@ blocked%@",handle,kind.length?[NSString stringWithFormat:@" (%@)",kind]:@""];
+}
+static NSUInteger QBFeedQueuePreferredIndex(NSArray<NSDictionary *> *queue, NSString *visible, double now) {
+    if(!visible.length||queue.count<2)return 0;
+    // Keep old verified items from starving while giving the post the user
+    // stopped on the next opportunity to block and advance normally.
+    if([queue.firstObject[@"expires"] doubleValue]-now<=7.0)return 0;
+    NSUInteger index=[queue indexOfObjectPassingTest:^BOOL(NSDictionary *row,__unused NSUInteger i,__unused BOOL *stop){
+        return QBFeedbackPostMatches(row[@"postID"],visible);
+    }];
+    return index==NSNotFound?0:index;
 }
 static id QBResolveVisibleModels(NSArray *visible, id direct, BOOL visibleRequired){
     if(!visible.count)return visibleRequired?nil:direct;
@@ -3372,7 +3382,8 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
     BOOL native=[self.feed isKindOfClass:detail]&&QBHasBooleanGetter(self.feed,nativeSelect);
     SEL nextPage=NSSelectorFromString(@"scrollToNextVideo");
     NSMethodSignature *sig=[self.feed methodSignatureForSelector:nextPage];
-    if(!native&&(sig.numberOfArguments!=2||sig.methodReturnType[0]!='v'))return NO;
+    BOOL fallback=sig.numberOfArguments==2&&sig.methodReturnType[0]=='v';
+    if(!native&&!fallback)return NO;
     if(!self.searchDiagnosticSurface||presenter.isBeingDismissed)return NO;
     CGPoint center=CGPointMake(CGRectGetMidX(scroll.bounds),CGRectGetMidY(scroll.bounds));
     NSIndexPath *next=nil;
@@ -3396,9 +3407,17 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
     // playback item. Unsupported Search pagers stay put rather than half-scroll.
     self.searchPagerPending=YES;
     NSUInteger gesture=self.searchUserGesture;
-    if(native){
-        if(!QBGetTrue(self.feed,nativeSelect)){self.searchPagerPending=NO;return NO;}
-    }else ((void(*)(id,SEL))objc_msgSend)(self.feed,nextPage);
+    if(!native||!QBGetTrue(self.feed,nativeSelect)){
+        // A native rejection is not an accepted scroll. Only fall back
+        // if the original post and creator are still displayed.
+        id stillShown=QBCurrentPost(self.feed,YES);
+        if(!fallback||![self stableSearchPlayback]||
+            !QBFeedbackPostMatches(expectedPost,QBPostID(stillShown))||
+            ![target isEqual:QBDirectTarget(QBAuthor(stillShown))]){
+            self.searchPagerPending=NO;return NO;
+        }
+        ((void(*)(id,SEL))objc_msgSend)(self.feed,nextPage);
+    }
     [self traceSearchAdvance:trace originalPost:expectedPost pager:scroll expectedIndex:next];
     __weak QBController *weakSelf=self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,1500*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
@@ -3695,13 +3714,15 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
     double cooldown=QBFeedCooldownRemaining(now,QBLastDramaAttempt,QBFeedBlockCooldown);
     if(cooldown>0){[self scheduleFeedDrain:cooldown+0.025];return;}
     while(self.verifiedFeedQueue.count){
-        NSDictionary *next=self.verifiedFeedQueue.firstObject;
+        NSString *visible=QBPostID(QBCurrentPost(self.feed,self.searchPlayback));
+        NSUInteger index=QBFeedQueuePreferredIndex(self.verifiedFeedQueue,visible,CACurrentMediaTime());
+        NSDictionary *next=self.verifiedFeedQueue[index];
         BOOL shop=[next[@"shop"] boolValue];
-        if(!shop&&QBDramaAttemptedAccounts.count>=8){[self.verifiedFeedQueue removeObjectAtIndex:0];continue;}
+        if(!shop&&QBDramaAttemptedAccounts.count>=8){[self.verifiedFeedQueue removeObjectAtIndex:index];continue;}
         if(!(shop?[self readyForShopCheck]:[self readyForDramaCheck])){
             [self scheduleFeedDrain:0.25];return;
         }
-        [self.verifiedFeedQueue removeObjectAtIndex:0];
+        [self.verifiedFeedQueue removeObjectAtIndex:index];
         self.sendingFeedCandidate=next;
         [self blockTarget:next[@"target"] postID:next[@"postID"] sender:self.button automatic:YES shop:shop];
         self.sendingFeedCandidate=nil;
@@ -4001,6 +4022,10 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
                 }
                  NSString *type=self.liveHostPlayback?(liveAuto?@"LIVE Shop":@"LIVE"):
                      (automatic?(shop?@"TikTok Shop":@"Short Drama"):(flagOperation?@"Flag":@"Manual"));
+                 BOOL sameConfirmedPost=QBFeedbackPostMatches(postID,QBPostID(visible))&&
+                     [target isEqual:QBDirectTarget(QBAuthor(visible))];
+                 BOOL prior=queued&&(queuedOffscreen||(!sameConfirmedPost&&!pagerRequested));
+                 if(prior)type=[NSString stringWithFormat:@"%@, earlier post",type?:@"Automatic"];
                  NSString *notice=QBBlockConfirmationText(target,type);
                  if(self.searchLiveTileMode||inlineLive){
                      [self feedbackNotice:notice];
@@ -4031,12 +4056,13 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
                 else if(self.searchPlayback){
                      [self feedbackNotice:notice];
                     BOOL sameGesture=self.searchUserGesture==searchMotionAtSend;
-                    BOOL moved=pagerRequested||(canAutoAdvance&&sameGesture&&[self advanceSearchAfterBlock:postID target:target trace:traceID]);
-                    if(!moved&&canAutoAdvance&&sameGesture)
+                    BOOL eligible=canAutoAdvance&&sameConfirmedPost;
+                    BOOL moved=pagerRequested||(eligible&&sameGesture&&[self advanceSearchAfterBlock:postID target:target trace:traceID]);
+                    if(!moved&&eligible)
                         [self retrySearchAdvanceAfterConfirmation:postID target:target actor:(automatic?feedActor:manualFeedActor)
-                            gesture:searchMotionAtSend automatic:automatic shop:shop trace:traceID];
-                    if(!sameGesture&&!pagerRequested)QBFlowAt(@"Search",@"skipped",
-                        @"Search pager skipped after item or gesture changed",visitAtSend,traceID,CACurrentMediaTime());
+                            gesture:self.searchUserGesture automatic:automatic shop:shop trace:traceID];
+                    if(!pagerRequested&&!sameConfirmedPost)QBFlowAt(@"Search",@"skipped",
+                        @"Visible item changed",visitAtSend,traceID,CACurrentMediaTime());
                     QBTraceAction(traceScope,moved?@"Requested next search video.":@"No safe next search video was available.",target);
                     if(!shop)QBLastSearchDramaCheck=moved?@"Block confirmed; next search video requested.":
                         @"Block confirmed; no safe next search video was available.";
