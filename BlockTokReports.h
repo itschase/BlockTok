@@ -6,7 +6,7 @@ static NSString *QBReportScope(NSString *scope) {
     if([scope isEqual:@"Interruption"])return @"interruption";
     if([scope isEqual:@"External open"])return @"external";
     if([scope isEqual:@"Presentation"])return @"presentation";
-    if([scope isEqual:@"Playback structure"])return @"structure";
+    if([scope isEqual:@"Playback structure"]||[scope isEqual:@"Flag screen snapshot"])return @"structure";
     if([scope containsString:@"feedback"]||[scope isEqual:@"Not interested"])return @"feedback";
     if([scope hasPrefix:@"Playback"])return @"gesture";
     if([scope containsString:@"Short Drama"])return @"drama";
@@ -368,7 +368,7 @@ static NSDictionary *QBRedactedReportWithSources(NSArray<NSArray *> *recent, NSA
         NSNumber *visit=entry.count>=4?entry[3]:@0;
         id structure=[scope isEqual:@"structure"]&&entry.count>=5?entry[4]:NSNull.null;
         NSMutableArray *rows=[NSMutableArray array];
-        NSUInteger size=0,priority=0;
+        NSUInteger size=0,priority=[entry[1] isEqual:@"Flag screen snapshot"]?4:0;
         for(NSString *code in QBReportCodes(scope,event)){
             id extra=([scope isEqual:@"miss"]&&[code isEqual:@"observed"])?flagFields[@(operation)]:structure;
             NSArray *row=@[@(llround([entry[0] doubleValue]*1000)),scope,code,@(operation),details,visit,extra?:NSNull.null];
@@ -636,6 +636,7 @@ static NSDictionary *QBReportInputs(BOOL manual) {
     NSArray *recent=[[(QBReportTrace?:@[]) arrayByAddingObjectsFromArray:QBReportContexts.array?:@[]]
         arrayByAddingObjectsFromArray:QBReportNativeActions?:@[]];
     recent=[recent arrayByAddingObjectsFromArray:QBImportantReportRows.array?:@[]];
+    recent=[recent arrayByAddingObjectsFromArray:QBFlagScreenRows.array?:@[]];
     NSArray *marks=[(QBReportMarks?:@[]) arrayByAddingObjectsFromArray:QBReportExternalOpens?:@[]];
     if(manual){
         recent=[recent arrayByAddingObjectsFromArray:QBManualFlagTimeline.array?:@[]];
@@ -682,7 +683,7 @@ static void QBDiscardAcknowledgedRows(NSArray *sources) {
     NSSet *received=[NSSet setWithArray:sources];
     [QBReportTrace removeObjectsInArray:sources];[QBReportMarks removeObjectsInArray:sources];
     [QBReportExternalOpens removeObjectsInArray:sources];[QBReportNativeActions removeObjectsInArray:sources];
-    for(NSArray *row in sources){[QBReportContexts removeObject:row];[QBImportantReportRows removeObject:row];}
+    for(NSArray *row in sources){[QBReportContexts removeObject:row];[QBImportantReportRows removeObject:row];[QBFlagScreenRows removeObject:row];}
     for(NSUInteger i=QBTraceReportSources.count;i>0;i--){
         if(![received containsObject:QBTraceReportSources[i-1]])continue;
         [QBTraceReportSources removeObjectAtIndex:i-1];[QBLiveTrace removeObjectAtIndex:i-1];
@@ -707,6 +708,7 @@ static void QBResetDiagnosticBuffers(void) {
     QBReportRevision++;
     QBSessionLastRejectedReport=nil;
     [QBFlagRows removeAllObjects];
+    [QBFlagScreenRows removeAllObjects];
     [QBFlagEvidence removeAllObjects];
     [QBImportantReportRows removeAllObjects];
     QBManualFlagTimeline=nil;

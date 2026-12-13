@@ -624,6 +624,7 @@ static NSMutableArray<NSArray *> *QBReportExternalOpens;
 static NSMutableArray<NSArray *> *QBReportNativeActions;
 static NSMutableOrderedSet<NSArray *> *QBReportContexts;
 static NSMutableOrderedSet<NSArray *> *QBFlagRows;
+static NSMutableOrderedSet<NSArray *> *QBFlagScreenRows;
 static NSMutableDictionary<NSNumber *,NSDictionary *> *QBFlagEvidence;
 static NSMutableOrderedSet<NSArray *> *QBImportantReportRows;
 static NSUInteger QBReportSkipped,QBReportCoalesced,QBReportRevision;
@@ -668,6 +669,11 @@ static void QBTraceRecordAt(NSString *scope, NSString *event, NSString *context,
             if(!QBImportantReportRows)QBImportantReportRows=[NSMutableOrderedSet orderedSet];
             [QBImportantReportRows addObject:row];
             if(QBImportantReportRows.count>160){[QBImportantReportRows removeObjectAtIndex:0];QBReportSkipped++;}
+        }
+        if([scope isEqual:@"Flag screen snapshot"]){
+            if(!QBFlagScreenRows)QBFlagScreenRows=[NSMutableOrderedSet orderedSet];
+            [QBFlagScreenRows addObject:row];
+            if(QBFlagScreenRows.count>32){[QBFlagScreenRows removeObjectAtIndex:0];QBReportSkipped++;}
         }
         if(mark){
             if(!QBFlagRows)QBFlagRows=[NSMutableOrderedSet orderedSet];
@@ -2852,6 +2858,18 @@ static __weak QBController *QBActiveSearchPlayback;
     if(self!=QBActiveSearchPlayback||!self.searchDiagnosticSurface||![self stableSearchPlayback])return nil;
     return QBMatchingTypedRoom(QBSearchInlineLiveRooms(self.feed,self.searchScroll));
 }
+static void QBRecordFlagScreen(UIView *root, NSString *surface, NSUInteger visit, NSUInteger operation) {
+    QBFlagScreenSnapshot(root,surface,visit,operation);
+    static BOOL queued;
+    if(queued||!QBMayAutoReport())return;
+    queued=YES;
+    // Give a normal callback time to land, then use existing consent,
+    // backoff and upload limits. Failed capture never changes block logic.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,1200*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+        queued=NO;
+        QBQuickAppendSessionReport();
+    });
+}
 - (void)markMissAndBlock:(UIButton *)sender {
     if(!QBDeepDiagnostics()||sender!=self.diagnosticButton||!sender||sender.hidden||self.diagnosticPair.hidden||self.diagnosticPairDragging||self.dragging||
        UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
@@ -2866,8 +2884,10 @@ static __weak QBController *QBActiveSearchPlayback;
             (self.searchInlineLive&&![self visibleLiveHost][@"target"])){
             NSString *reason=(self.busy||self.feedbackActive)?@"Another native action pending":
                 (![self stableSearchPlayback]?@"Playback moving":@"Target no longer matches");
+            NSUInteger flag=++QBTimelineSequence;
             QBTraceRecordAt(@"Marked miss", [NSString stringWithFormat:@"#%lu Search | Diag: %@",
-                (unsigned long)++QBTimelineSequence,reason],nil,0,nil,CACurrentMediaTime());
+                (unsigned long)flag,reason],nil,0,nil,CACurrentMediaTime());
+            QBRecordFlagScreen(playback,@"search",0,flag);
             [self feedbackNotice:@"Miss recorded. No verified account to block."];
             return;
         }
@@ -2890,14 +2910,18 @@ static __weak QBController *QBActiveSearchPlayback;
             eligible?@"Marked visible host":@"Target no longer matches"];
         // A LIVE flag adds only the local operation and visit; no public post details.
         QBTraceRecordAt(@"Marked miss",mark,nil,same?visit.number:0,nil,CACurrentMediaTime());
+        QBRecordFlagScreen(self.searchLiveTileMode?self.searchLiveTile:self.feed.viewIfLoaded,
+            (self.searchLiveTileMode||self.searchInlineLive)?@"teaser":@"live",same?visit.number:0,operation);
         if(!eligible){[self feedbackNotice:@"Miss recorded. No verified LIVE host to block."];return;}
         [self blockTarget:target postID:room sender:self.button automatic:NO shop:NO markedAccount:actor flagOperation:operation];
         return;
     }
     if(![self verifiedDramaSurface]){
         if(self.searchPlayback&&self.searchDiagnosticSurface&&[self stableSearchPlayback]){
+            NSUInteger flag=++QBTimelineSequence;
             QBTraceRecordAt(@"Marked miss", [NSString stringWithFormat:@"#%lu Search | Target no longer matches",
-                (unsigned long)++QBTimelineSequence],nil,0,nil,CACurrentMediaTime());
+                (unsigned long)flag],nil,0,nil,CACurrentMediaTime());
+            QBRecordFlagScreen(self.feed.viewIfLoaded,@"search",0,flag);
             [self feedbackNotice:@"Miss recorded. No verified account to block."];
         }
         return;
@@ -2978,6 +3002,8 @@ static __weak QBController *QBActiveSearchPlayback;
         renderers.count?[renderers.array componentsJoinedByString:@", "]:@"none matched",
         [classes.array componentsJoinedByString:@", "]];
     QBTraceRecordAt(@"Marked miss",mark,nil,same?visit.number:0,nil,flaggedAt);
+    BOOL teaser=QBGetTrue(post,NSSelectorFromString(@"isLive"))||QBGetTrue(post,NSSelectorFromString(@"isLiveRoom"));
+    QBRecordFlagScreen(root,teaser?@"teaser":surface,same?visit.number:0,flagOperation);
     if(!drama)QBObserveDramaRuntime(post,renderers.array);
     if(!observedIdentity||!account.length||!same){[self feedbackNotice:@"Miss recorded. No verified account to block."];return;}
     [self blockTarget:target postID:postID sender:self.button automatic:NO shop:NO markedAccount:account flagOperation:flagOperation];

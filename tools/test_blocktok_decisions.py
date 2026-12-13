@@ -102,6 +102,17 @@ static void checkPublicFlagProjection(void) {
     NSDictionary *ui=@{@"kind":@"ui",@"surface":@"search",@"coverage":@"container_only",
         @"nodes":@[@[@"add",@"MTKView",@"AWEPlayView",@"container",@"center",@"visible",@YES]]};
     NSArray *structure=@[@1.521,@"Playback structure",@"#41 | Type: observed | search container_only",@8,ui];
+    NSArray *screen=@[@1.11,@"Flag screen snapshot",@"#41 | Type: observed | search baseline",@7,ui];
+    NSMutableArray *noisy=[NSMutableArray arrayWithObject:screen];
+    for(NSUInteger i=3;i<=630;i++)
+        [noisy addObject:@[@(i),@"Playback structure",@"#99 | Type: observed | search container_only",@8,ui]];
+    NSDictionary *focused=QBRedactedReportWithSources(noisy,@[mark],@"1.3.1",@"48.1.0",@"27.2.1",nil,nil,NULL);
+    NSArray *focusedRows=focused[@"events"];
+    NSPredicate *flagStructure=[NSPredicate predicateWithBlock:^BOOL(NSArray *row,__unused NSDictionary *bindings){
+        return [row[1] isEqual:@"structure"]&&[row[3] isEqual:@41]&&[row[6] isEqual:ui];
+    }];
+    check(focusedRows.count<=600&&[focusedRows filteredArrayUsingPredicate:flagStructure].count==1,
+        "Flag-linked screen structure survives busy-session trimming with its operation and valid attachment");
     NSMutableArray *recent=[NSMutableArray arrayWithArray:@[settled,sent,structure,sent,@[@2,@"Unclassified private text",@"user@example.invalid"]]];
     for(NSUInteger i=2;i<=630;i++)
         [recent addObject:@[@(i),@"BlockTok network",@"HTTP response completed | Diag: HTTP 2xx response"]];
