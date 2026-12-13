@@ -2686,8 +2686,9 @@ static __weak QBController *QBActiveSearchPlayback;
         NSUInteger operation=++QBTimelineSequence;
         BOOL same=room.length&&target.count&&QBLiveSnapshotMatches(host,QBCurrentLiveHost(self.feed));
         BOOL eligible=same&&actor.length&&![actor isEqual:target[@"user_id"]];
-        NSString *mark=[NSString stringWithFormat:@"#%lu LIVE | %@",
-            (unsigned long)operation,eligible?@"Marked visible host":@"Target no longer matches"];
+        NSString *mark=[NSString stringWithFormat:@"#%lu %@ | %@",
+            (unsigned long)operation,self.searchLiveTileMode?@"Search LIVE":@"LIVE",
+            eligible?@"Marked visible host":@"Target no longer matches"];
         // A LIVE flag adds only the local operation and visit; no public post details.
         QBTraceRecordAt(@"Marked miss",mark,nil,same?visit.number:0,nil,CACurrentMediaTime());
         if(!eligible){[self feedbackNotice:@"Miss recorded. No verified LIVE host to block."];return;}
@@ -3856,7 +3857,9 @@ static void QBShopAnchorUpdate(UIView *card, SEL sel, id model) {
 }
 
 static BOOL QBSearchResultsOwner(UIViewController *vc) {
-    return QBIsClassNamed(vc,@[@"AWESearchResultViewController",@"AWEGeneralSearchViewController",
+    if(QBIsClassNamed(vc,@[@"AWENewAwemeDetailTableViewController",@"AWEFeedCollectionViewForSearchController",
+        @"TTKSearchMultiVideoDetailViewController",@"SearchMultiVideoDetailViewController"]))return NO;
+    return QBIsClassNamed(vc,@[@"AWESearchViewController",@"AWESearchResultViewController",@"AWEGeneralSearchViewController",
         @"TTKGeneralSearchViewController",@"AWESearchVideoViewController",@"AWESearchVideoListDataViewController"]);
 }
 static char QBSearchLiveTileKey,QBSearchLiveTilesTimerKey;
@@ -3869,6 +3872,11 @@ static NSDictionary *QBSearchLiveTileSnapshot(UIViewController *owner, UIView *c
     UIViewController *presenter=QBPresenter(window);
     if(!presenter.isViewLoaded||[presenter isKindOfClass:UIAlertController.class]||
        presenter.isBeingDismissed||![root isDescendantOfView:presenter.viewIfLoaded])return nil;
+    if(settled){
+        CGPoint center=CGPointMake(CGRectGetMidX(cell.bounds),CGRectGetMidY(cell.bounds));
+        UIView *hit=[window hitTest:[cell convertPoint:center toView:window] withEvent:nil];
+        if(![hit isDescendantOfView:cell])return nil;
+    }
     UIScrollView *list=nil;
     for(UIView *v=cell.superview;v&&v!=root.superview;v=v.superview)
         if([v isKindOfClass:UICollectionView.class]||[v isKindOfClass:UITableView.class]){list=(UIScrollView *)v;break;}
@@ -4015,7 +4023,7 @@ static void QBWatchVisibleSearchLiveTiles(UIViewController *owner) {
 static void QBHookSearchPlayback(void){
     NSArray *names=@[@"AWENewAwemeDetailTableViewController",@"AWEFeedCollectionViewForSearchController",
         @"TTKSearchMultiVideoDetailViewController",@"SearchMultiVideoDetailViewController",
-        @"AWESearchResultViewController",@"AWEGeneralSearchViewController",@"TTKGeneralSearchViewController",
+        @"AWESearchViewController",@"AWESearchResultViewController",@"AWEGeneralSearchViewController",@"TTKGeneralSearchViewController",
         @"AWESearchVideoViewController",@"AWESearchVideoListDataViewController"];
     SEL appear=@selector(viewDidAppear:),layout=@selector(viewDidLayoutSubviews);
     NSMutableArray<void (^)(void)> *install=[NSMutableArray array];
