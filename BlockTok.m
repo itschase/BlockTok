@@ -2057,6 +2057,8 @@ static __weak QBController *QBActiveSearchPlayback;
             QBReportContexts.count||QBReportNativeActions.count;
         NSString *autoHint=allowed?(opted&&!deep?@"Paused while Deep Diagnostics is off.":@"Share redacted session logs about every two minutes in a public GitHub issue."):
             @"Unavailable until the server enables automatic uploads for this build.";
+        if(allowed&&opted&&deep&&QBSessionLastUploadStatus.length)
+            autoHint=[autoHint stringByAppendingFormat:@" %@",QBSessionLastUploadStatus];
         return @[
             @[
                 QBSettingRow(@"confirm",@"Confirm blocks",@"Ask before manually blocking an account.",@(QBConfirmBlock()),YES),
@@ -2362,7 +2364,7 @@ static __weak QBController *QBActiveSearchPlayback;
     CGRect safe=root.safeAreaLayoutGuide.layoutFrame;
     NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
     unsigned diagnostics=QBDiagnosticControlsVisible(QBDeepDiagnostics(),
-        [defaults boolForKey:QBDiagnosticFlagVisibleKey],[defaults boolForKey:QBDiagnosticSendVisibleKey],self.liveHostPlayback);
+        [defaults boolForKey:QBDiagnosticFlagVisibleKey],[defaults boolForKey:QBDiagnosticSendVisibleKey]);
     BOOL flag=(diagnostics&QBFlagControlMask)!=0;
     BOOL quick=(diagnostics&QBQuickSendControlMask)!=0;
     CGSize size=CGSizeMake(QBDiagnosticTargetSize,(flag&&quick)?2*QBDiagnosticTargetSize+QBDiagnosticPairGap:QBDiagnosticTargetSize);
@@ -2387,10 +2389,12 @@ static __weak QBController *QBActiveSearchPlayback;
         self.diagnosticPairPosition=position;
         UIAccessibilityCustomAction *reset=[[UIAccessibilityCustomAction alloc]
             initWithName:@"Reset diagnostic controls position" target:self selector:@selector(resetDiagnosticPairPosition:)];
-        if(!self.liveHostPlayback){
+        {
             UIButton *button=QBMakeDiagnosticControl(@"flag.fill",QBOpacityFlag);
-            button.accessibilityLabel=@"BlockTok: Log miss and block";
-            button.accessibilityHint=@"Records this post before using the normal manual block. Hold and drag to move the diagnostics controls.";
+            button.accessibilityLabel=self.liveHostPlayback?@"BlockTok: Log LIVE miss and block host":@"BlockTok: Log miss and block";
+            button.accessibilityHint=self.liveHostPlayback?
+                @"Records a diagnostic marker for this LIVE before using the normal manual block. Hold and drag to move the diagnostics controls.":
+                @"Records this post before using the normal manual block. Hold and drag to move the diagnostics controls.";
             button.accessibilityIdentifier=@"BlockTok.diagnostics.block";
             button.accessibilityCustomActions=@[reset];
             button.frame=CGRectMake(0,0,QBDiagnosticTargetSize,QBDiagnosticTargetSize);
@@ -2422,6 +2426,7 @@ static __weak QBController *QBActiveSearchPlayback;
                 name:name object:nil];
         }
     }
+    if(self.diagnosticPair.superview!=root)[root addSubview:self.diagnosticPair];
     self.diagnosticPair.bounds=(CGRect){CGPointZero,size};
     self.diagnosticButton.hidden=!flag;
     if(self.diagnosticButton)QBOverlayPlate(self.diagnosticButton,QBDiagnosticFaceSize).backgroundColor=
@@ -2634,10 +2639,28 @@ static __weak QBController *QBActiveSearchPlayback;
     });
 }
 
-- (void)markMissAndBlock:(__unused UIButton *)sender {
-    if(!QBDeepDiagnostics()||!self.diagnosticButton||self.diagnosticButton.hidden||self.diagnosticPair.hidden||self.diagnosticPairDragging||self.liveHostPlayback||self.busy||self.dragging||
-       self.feedbackActive||![self verifiedDramaSurface]||
+- (void)markMissAndBlock:(UIButton *)sender {
+    if(!QBDeepDiagnostics()||sender!=self.diagnosticButton||!sender||sender.hidden||self.diagnosticPair.hidden||self.diagnosticPairDragging||self.busy||self.dragging||
+       self.feedbackActive||
        UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
+    if(self.liveHostPlayback){
+        if(!QBLiveOpenedSurface(self.feed))return;
+        NSDictionary *host=QBCurrentLiveHost(self.feed);
+        NSString *room=host[@"room"],*actor=[QBCurrentDramaAccount() copy];
+        NSDictionary *target=host[@"target"];
+        QBVisibleVisit *visit=room.length?QBTrackPlayback(self.feed,@"live",room,@"LIVE"):nil;
+        NSUInteger operation=++QBTimelineSequence;
+        BOOL same=room.length&&target.count&&QBLiveSnapshotMatches(host,QBCurrentLiveHost(self.feed));
+        BOOL eligible=same&&actor.length&&![actor isEqual:target[@"user_id"]];
+        NSString *mark=[NSString stringWithFormat:@"#%lu LIVE | %@",
+            (unsigned long)operation,eligible?@"Marked visible host":@"Target no longer matches"];
+        // A LIVE flag adds only the local operation and visit; no public post details.
+        QBTraceRecordAt(@"Marked miss",mark,nil,same?visit.number:0,nil,CACurrentMediaTime());
+        if(!eligible){[self feedbackNotice:@"Miss recorded. No verified LIVE host to block."];return;}
+        [self blockTarget:target postID:room sender:self.button automatic:NO shop:NO markedAccount:actor flagOperation:operation];
+        return;
+    }
+    if(![self verifiedDramaSurface])return;
     UIView *root=self.feed.viewIfLoaded;
     UIWindow *window=root.window;
     UIViewController *presenter=QBPresenter(window);
@@ -3185,7 +3208,9 @@ static __weak QBController *QBActiveSearchPlayback;
         BOOL same=self.liveHostPlayback?
             ([liveActor isEqual:QBCurrentDramaAccount()]&&QBLiveSnapshotMatches(@{@"room":postID,@"target":target},QBCurrentLiveHost(self.feed))):
             [postID isEqual:QBPostID(current)]&&[target isEqual:QBDirectTarget(QBAuthor(current))];
-        if(markedAccount){
+        if(markedAccount&&self.liveHostPlayback){
+            same=same&&[markedAccount isEqual:liveActor]; // The room, host, and current account are already rechecked above.
+        }else if(markedAccount){
             UIView *root=self.feed.viewIfLoaded;
             UIViewController *presenter=QBPresenter(root.window);
             id list=QBGet(self.feed,@"tableView");
@@ -3868,6 +3893,7 @@ static void QBHookOpenedDramaProfile(void){
     }),method_getTypeEncoding(lm));
 }
 static char QBLiveHostKey;
+static __weak UIViewController *QBLiveAppearedController;
 static void QBRefreshLiveHost(UIViewController *vc) {
     QBController *control=objc_getAssociatedObject(vc,&QBLiveHostKey);
     BOOL eligible=QBVerifiedDramaBuild()&&QBLiveOpenedSurface(vc);
@@ -3888,6 +3914,8 @@ static void QBRefreshLiveHost(UIViewController *vc) {
     control.button.hidden=!eligible;
     if(!eligible)[control updateDiagnosticPair];
     if(eligible){
+        control.window=vc.viewIfLoaded.window;
+        if(control.button.superview!=vc.viewIfLoaded)[vc.viewIfLoaded addSubview:control.button];
         if(vc.view.subviews.lastObject!=control.button)[vc.view bringSubviewToFront:control.button];
         [control updatePlacement];
         QBActiveLiveHost=control;
@@ -4069,14 +4097,22 @@ static void QBHookLiveShopSignal(void) {
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *notification){
         QBLiveRecentExternalAccount=nil;
         QBLiveRecentExternalAt=0;
+        UIViewController *vc=QBLiveAppearedController;
+        if(!vc||!objc_getAssociatedObject(vc,&QBLiveAppearanceKey))return;
+        // Manual controls have their own lifecycle; Shop can be off.
+        QBRefreshLiveHost(vc);
         NSString *account=QBCurrentDramaAccount();
         if(!QBLiveShoppingConfigured(account))return;
-        UIViewController *vc=QBActiveLiveHost.feed;
         if(!QBLiveOpenedSurface(vc))return;
         QBTraceLive(@"TikTok returned to the foreground; checking the current LIVE.");
         QBActiveLiveHost.liveProbeRoom=nil;
         QBActiveLiveHost.liveProbeUntil=0;
         QBRecheckSettledLive(vc);
+    }];
+    [NSNotificationCenter.defaultCenter addObserverForName:UIWindowDidBecomeKeyNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *notification){
+        UIViewController *vc=QBLiveAppearedController;
+        if(vc.viewIfLoaded.window!=notification.object||!objc_getAssociatedObject(vc,&QBLiveAppearanceKey))return;
+        QBRefreshLiveHost(vc);
     }];
     QBLiveShoppingBagViews=[NSMapTable weakToStrongObjectsMapTable];
     Class fragment=NSClassFromString(@"ECLiveShoppingBagAudienceItemFragment");
@@ -4164,6 +4200,7 @@ static void QBHookLiveHost(void) {
         }
         NSObject *ticket=[NSObject new];
         objc_setAssociatedObject(vc,&QBLiveAppearanceKey,ticket,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        QBLiveAppearedController=vc;
         QBRefreshLiveHost(vc);
         __weak UIViewController *weakVC=vc;
         for(NSNumber *delay in @[@0.25,@0.75,@1.5,@3.0,@6.0,@10.0,@13.0]){
@@ -4195,6 +4232,7 @@ static void QBHookLiveHost(void) {
     }),method_getTypeEncoding(gm));
     class_replaceMethod(cls,exit,imp_implementationWithBlock(^(UIViewController *vc,BOOL animated){
         objc_setAssociatedObject(vc,&QBLiveAppearanceKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if(QBLiveAppearedController==vc)QBLiveAppearedController=nil;
         QBRefreshLiveHost(vc);
         ((void(*)(id,SEL,BOOL))e)(vc,exit,animated);
     }),method_getTypeEncoding(em));
