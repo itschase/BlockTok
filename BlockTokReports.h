@@ -165,6 +165,7 @@ static BOOL QBReportKnownStage(NSString *stage) {
             @"Block cooldown",
             @"Target no longer matches",
             @"Target already attempted",
+            @"Creator block previously confirmed",
             @"Native evidence missing",
             @"Follow status unavailable",
             @"Creator protected",

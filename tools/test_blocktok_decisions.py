@@ -30,6 +30,7 @@ FUNCTIONS = (
     + between("static NSString *const QBLiveShoppingPreferenceKey", "static NSString *const QBUnifiedShopPreferenceKey")
     + between("static NSString *const QBUnifiedShopPreferenceKey", "static BOOL QBLiveShoppingConfigured(")
     + between("static BOOL QBHasFeedShopAttempt(", "static NSMutableOrderedSet<NSArray<NSString *> *> *QBConfirmedManualFeedBlocks")
+    + between("static BOOL QBConfirmedRepeatMayPage(", "// Session-scoped:")
     + between("static BOOL QBExplicitStatus(", "static BOOL QBSubmitBlock(")
     + between("static NSString *QBDecimalID(", "static void QBSetLiveCheck(")
     + between("static NSNumber *QBStructureAttachmentFlag(", "static NSString *QBStructureClass(", STRUCTURE)
@@ -64,6 +65,15 @@ static NSData *fixtureJSON(id value) {
 
 static void checkPublicFlagProjection(void) {
     NSDictionary *creator=QBDirectTarget(@{@"userID":@"4321",@"secUid":@"creator-A",@"uniqueID":@"artist.a"});
+    NSOrderedSet *confirmed=[NSOrderedSet orderedSetWithObject:@[@"actor-A",@"4321"]];
+    check(QBConfirmedRepeatMayPage(confirmed,@"actor-A",@"4321",@"next-post",@[@"actor-A",@"4321",@"first-post"]),
+        "another post from a confirmed creator may advance");
+    check(!QBConfirmedRepeatMayPage(confirmed,@"actor-A",@"4321",@"next-post",@[@"actor-A",@"4321",@"next-post"]),
+        "no repeated advance from the same post");
+    check(!QBConfirmedRepeatMayPage(confirmed,@"actor-B",@"4321",@"next-post",nil)&&
+          !QBConfirmedRepeatMayPage(confirmed,@"actor-A",@"9876",@"next-post",nil)&&
+          !QBConfirmedRepeatMayPage(confirmed,@"actor-A",@"4321",nil,nil),
+        "account changes, unconfirmed attempts and unknown posts cannot advance");
     NSDictionary *same=QBDirectTarget(@{@"userID":@"4321",@"secUid":@"creator-A",@"uniqueID":@"artist.a"});
     NSDictionary *sameName=QBDirectTarget(@{@"userID":@"9876",@"secUid":@"creator-B",@"uniqueID":@"artist.a"});
     check(QBFlagMatches(@"visible-post-a",creator,@"visible-post-a",same),"Flag binds a repeated observation of the same item and creator");
