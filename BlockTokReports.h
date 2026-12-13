@@ -101,6 +101,8 @@ static NSArray<NSString *> *QBReportCodes(NSString *scope, NSString *event) {
 }
 
 // Only fixed labels from production instrumentation are accepted for upload.
+// Public schema v3 accepts a fixed, server-side vocabulary. Keep new local trace
+// labels out of this list until the deployed receiver explicitly supports them.
 static BOOL QBReportKnownStage(NSString *stage) {
     static NSSet<NSString *> *values;
     static dispatch_once_t once;
@@ -145,17 +147,8 @@ static BOOL QBReportKnownStage(NSString *stage) {
             @"Auction structure observed; proof unavailable",
             @"LIVE feed teaser",
             @"Search Shop unsupported",
-            @"Search Shop proof observed",
-            @"Search Shop proof missing",
-            @"Search Shop recheck did not authorize send",
-            @"Search Shop block not confirmed",
             @"Search pager skipped after item or gesture changed",
             @"BlockTok feedback",
-            @"LIVE-marked feed item: native feedback eligible",
-            @"LIVE-marked feed item: native feedback unavailable",
-            @"Feed video: native feedback eligible",
-            @"Feed video: using native feedback fallback",
-            @"Feed item: native feedback unavailable",
             @"Not interested",
             @"Native feedback source",
             @"TikTok verification visible",

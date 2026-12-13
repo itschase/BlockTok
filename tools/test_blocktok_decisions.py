@@ -170,6 +170,29 @@ int main(void) {
         NSDictionary *launch=QBRedactedReport(@[@[@1,@"Interruption",@"Automatic diagnostics session ready | Type: observed",@0]],@[],@"1.3.0",@"48.1.0",@"27.2.1");
         check([launch[@"events"] isEqual:@[@[@1000,@"interruption",@"observed",@0,@[],@0,NSNull.null]]],
             "a returning opted-in session can submit a single neutral marker without identifiers or other event data");
+        NSArray *localOnlyStages=@[
+            @"Search Shop proof observed",
+            @"Search Shop proof missing",
+            @"Search Shop recheck did not authorize send",
+            @"Search Shop block not confirmed",
+            @"LIVE-marked feed item: native feedback eligible",
+            @"LIVE-marked feed item: native feedback unavailable",
+            @"Feed video: native feedback eligible",
+            @"Feed video: using native feedback fallback",
+            @"Feed item: native feedback unavailable"];
+        NSMutableArray *mixedTrace=[NSMutableArray arrayWithObject:@[@1,@"Interruption",@"Automatic diagnostics session ready | Type: observed",@0]];
+        for(NSString *stage in localOnlyStages){
+            NSString *event=[@"Event with local detail | Type: observed | Diag: " stringByAppendingString:stage];
+            [mixedTrace addObject:@[@(mixedTrace.count+1),@"Search",event,@0]];
+        }
+        NSDictionary *mixed=QBRedactedReport(mixedTrace,@[],@"1.3.0",@"48.1.0",@"27.2.1");
+        NSArray *mixedRows=mixed[@"events"];
+        check(mixedRows.count==mixedTrace.count,"unsupported detail does not remove the redacted event");
+        for(NSUInteger i=1;i<mixedRows.count;i++){
+            NSArray *row=mixedRows[i];
+            check([row[1] isEqual:@"search"]&&[row[2] isEqual:@"observed"]&&[row[4] count]==0,
+                "local-only detail is omitted so the receiver accepts the whole v3 batch");
+        }
         NSDictionary *a = @{@"userID":@"4321", @"secUid":@"creator-A", @"uniqueID":@"artist.a"};
         NSDictionary *same = @{@"userID":@"4321", @"secUid":@"creator-A", @"uniqueID":@"artist.a"};
         NSDictionary *different = @{@"userID":@"9876", @"secUid":@"creator-B", @"uniqueID":@"artist.b"};
