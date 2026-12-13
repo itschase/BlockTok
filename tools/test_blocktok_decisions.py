@@ -273,6 +273,12 @@ int main(void) {
             "a model without the registered displaying cell never authorizes a Search action");
         check(QBResolveDisplayedSearchPost(YES,otherPost,visible)==nil,
             "a different post on the live cell invalidates the controller target");
+        check(QBSearchMayRetryAdvance(YES,YES,NO,2,2,@"post-a",@"post-a"),
+            "a declined or unsettled Search advance can retry on the same confirmed item");
+        check(!QBSearchMayRetryAdvance(YES,YES,NO,2,3,@"post-a",@"post-a")&&
+            !QBSearchMayRetryAdvance(YES,YES,NO,2,2,@"post-a",@"post-b")&&
+            !QBSearchMayRetryAdvance(YES,NO,NO,2,2,@"post-a",@"post-a"),
+            "swiping, displayed item changes, or lost authorization cancel a deferred advance");
         check(QBResolveSearchPageModels(@[otherPost],nil)==otherPost, "a registered Search page targets its own model before visiting a profile");
         check(QBResolveSearchPageModels(@[visible,otherPost],nil)==nil, "conflicting live getters on the registered page fail closed");
         check(QBResolveSearchPageModels(@[],visible)==nil, "a stale cached model alone cannot prove the new registered page");

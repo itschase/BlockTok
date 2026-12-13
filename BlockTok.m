@@ -138,6 +138,10 @@ static BOOL QBModelsMatch(id a,id b){
 static BOOL QBFeedbackPostMatches(NSString *expected, NSString *current){
     return expected.length&&current.length&&[expected isEqualToString:current];
 }
+static BOOL QBSearchMayRetryAdvance(BOOL active, BOOL consent, BOOL busy, NSUInteger originalGesture,
+                                    NSUInteger currentGesture, NSString *expected, NSString *visible) {
+    return active&&consent&&!busy&&originalGesture==currentGesture&&QBFeedbackPostMatches(expected,visible);
+}
 static id QBResolveVisibleModels(NSArray *visible, id direct, BOOL visibleRequired){
     if(!visible.count)return visibleRequired?nil:direct;
     id first=visible.firstObject;
@@ -2220,6 +2224,8 @@ static __weak QBController *QBActiveSearchPlayback;
 @property(nonatomic,copy) NSString *shopSendPost;
 - (void)recheckFeedAfterConfirmedBlock:(NSString *)postID actor:(NSString *)actor
     operation:(NSUInteger)operation visit:(NSUInteger)visit lane:(NSString *)lane;
+- (void)retrySearchAdvanceAfterConfirmation:(NSString *)postID target:(NSDictionary *)target
+    actor:(NSString *)actor gesture:(NSUInteger)gesture automatic:(BOOL)automatic shop:(BOOL)shop trace:(NSUInteger)trace;
 @property(nonatomic,copy) NSString *shopRenderRetryPost;
 @property(nonatomic,copy) NSString *shopEvidenceRetryPost;
 @property(nonatomic) NSUInteger shopEvidenceRetryTicket;
@@ -3345,9 +3351,12 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
     if(!QBFeedbackPostMatches(expectedPost,QBPostID(visible))||![target isEqual:QBDirectTarget(QBAuthor(visible))])return NO;
     if(self.searchPagerPending||self!=QBActiveSearchPlayback)return NO;
     UIScrollView *scroll=self.searchScroll;
+    Class detail=NSClassFromString(@"AWENewAwemeDetailTableViewController");
+    SEL nativeSelect=NSSelectorFromString(@"selectNextItem");
+    BOOL native=[self.feed isKindOfClass:detail]&&QBHasBooleanGetter(self.feed,nativeSelect);
     SEL nextPage=NSSelectorFromString(@"scrollToNextVideo");
     NSMethodSignature *sig=[self.feed methodSignatureForSelector:nextPage];
-    if(sig.numberOfArguments!=2||sig.methodReturnType[0]!='v')return NO;
+    if(!native&&(sig.numberOfArguments!=2||sig.methodReturnType[0]!='v'))return NO;
     if(!self.searchDiagnosticSurface||presenter.isBeingDismissed)return NO;
     CGPoint center=CGPointMake(CGRectGetMidX(scroll.bounds),CGRectGetMidY(scroll.bounds));
     NSIndexPath *next=nil;
@@ -3361,7 +3370,8 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
         if(!current||!following||!QBSearchAdvanceGeometry(scroll.bounds,current.frame,following.frame))return NO;
     }else if([scroll isKindOfClass:UITableView.class]){
         UITableView *list=(UITableView *)scroll;
-        NSIndexPath *shown=[list indexPathForRowAtPoint:center];
+        UIView *page=QBSearchDisplayedPlaybackCell(self.feed,scroll);
+        NSIndexPath *shown=[page isKindOfClass:UITableViewCell.class]?[list indexPathForCell:(UITableViewCell *)page]:nil;
         if(!shown||shown.row+1>=[list numberOfRowsInSection:shown.section])return NO;
         next=[NSIndexPath indexPathForRow:shown.row+1 inSection:shown.section];
         if(!QBSearchAdvanceGeometry(scroll.bounds,[list rectForRowAtIndexPath:shown],[list rectForRowAtIndexPath:next]))return NO;
@@ -3370,7 +3380,9 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
     // playback item. Unsupported Search pagers stay put rather than half-scroll.
     self.searchPagerPending=YES;
     NSUInteger gesture=self.searchUserGesture;
-    ((void(*)(id,SEL))objc_msgSend)(self.feed,nextPage);
+    if(native){
+        if(!QBGetTrue(self.feed,nativeSelect)){self.searchPagerPending=NO;return NO;}
+    }else ((void(*)(id,SEL))objc_msgSend)(self.feed,nextPage);
     [self traceSearchAdvance:trace originalPost:expectedPost pager:scroll expectedIndex:next];
     __weak QBController *weakSelf=self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,1500*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
@@ -3380,6 +3392,26 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
     return YES;
 }
 
+- (void)retrySearchAdvanceAfterConfirmation:(NSString *)postID target:(NSDictionary *)target
+    actor:(NSString *)actor gesture:(NSUInteger)gesture automatic:(BOOL)automatic shop:(BOOL)shop trace:(NSUInteger)trace {
+    if(!actor.length||!postID.length||!target.count)return;
+    const NSInteger generation=self.generation;
+    __weak QBController *weakSelf=self;
+    __block BOOL tried=NO;
+    for(NSNumber *delay in @[@0.23,@0.72,@1.36]){
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(delay.doubleValue*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+            QBController *c=weakSelf;
+            if(tried||!c||c.generation!=generation||c.searchPagerPending)return;
+            BOOL allowed=[actor isEqual:QBCurrentDramaAccount()]&&(!automatic||(shop?QBShopConsentMatches():QBDramaConsentMatches()));
+            id visible=QBCurrentPost(c.feed,YES);
+            if(!QBSearchMayRetryAdvance(c==QBActiveSearchPlayback&&c.searchDiagnosticSurface,allowed,c.busy,gesture,
+                c.searchUserGesture,postID,QBPostID(visible))||![target isEqual:QBDirectTarget(QBAuthor(visible))]||
+                ![c stableSearchPlayback])return;
+            tried=YES;
+            [c advanceSearchAfterBlock:postID target:target trace:trace];
+        });
+    }
+}
 - (BOOL)verifiedDramaSurface {
     if(QBLiveOpenedSurface(QBActiveLiveHost.feed))return NO;
     if(self.searchPlayback){
@@ -3574,13 +3606,13 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
        UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
     CFTimeInterval now=CACurrentMediaTime();
     if(now<self.nextShopProbeAt)return;
-    self.nextShopProbeAt=now+0.30;
+    self.nextShopProbeAt=now+(self.searchPlayback?0.22:0.30);
     NSInteger generation=self.generation;
     NSString *actor=[QBCurrentDramaAccount() copy];
     if(!actor.length)return;
     self.shopCheckQueued=YES;
     __weak QBController *weakSelf=self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,120*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(self.searchPlayback?65:120)*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
         QBController *controller=weakSelf;
         controller.shopCheckQueued=NO;
         if(!controller||generation!=controller.generation||![actor isEqual:QBCurrentDramaAccount()]||![controller readyForShopCheck])return;
@@ -3626,7 +3658,7 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
         }
         NSUInteger ticket=++controller.shopSendTicket;
         controller.shopSendPost=postID;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)((MAX(0.12,remaining+0.025))*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(MAX(search?0.075:0.12,remaining+0.025)*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
             QBController *active=weakSelf;
             if(!active||active.shopSendTicket!=ticket)return;
             active.shopSendPost=nil;
@@ -3660,14 +3692,18 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
     if(!actor.length||!postID.length)return;
     __weak QBController *weakSelf=self;
     __block BOOL seenNext=NO;
-    for(NSNumber *delay in @[@0.25,@0.65,@1.15,@2.1]){
+    NSArray *delays=self.searchPlayback?@[@0.12,@0.32,@0.65,@1.15,@2.1,@3.15]:@[@0.25,@0.65,@1.15,@2.1];
+    for(NSNumber *delay in delays){
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(delay.doubleValue*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
             QBController *active=weakSelf;
             if(seenNext||!active||![actor isEqual:QBCurrentDramaAccount()]||![active verifiedDramaSurface])return;
+            if(active.searchPlayback&&(active.shopCheckQueued||active.busy||QBAutoSendLease))return;
             NSString *next=QBPostID(QBCurrentPost(active.feed,active.searchPlayback));
             if(next.length&&![next isEqual:postID]){
                 seenNext=YES;
-                if(!active.searchPlayback){
+                if(active.searchPlayback){
+                    active.nextShopProbeAt=0;
+                }else{
                     QBFlowAt(lane,@"settled",@"Visible item changed",visit,operation,CACurrentMediaTime());
                     QBFlowAt(lane,@"playback",QBPlaybackEvidence(active.feed.viewIfLoaded),visit,operation,CACurrentMediaTime());
                 }
@@ -3956,6 +3992,9 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
                     [self feedbackNotice:automatic?(shop?@"TikTok Shop creator blocked.":@"Short Drama creator blocked."):@"Account blocked."];
                     BOOL sameGesture=self.searchUserGesture==searchMotionAtSend;
                     BOOL moved=pagerRequested||(canAutoAdvance&&sameGesture&&[self advanceSearchAfterBlock:postID target:target trace:traceID]);
+                    if(!moved&&canAutoAdvance&&sameGesture)
+                        [self retrySearchAdvanceAfterConfirmation:postID target:target actor:(automatic?feedActor:manualFeedActor)
+                            gesture:searchMotionAtSend automatic:automatic shop:shop trace:traceID];
                     if(!sameGesture&&!pagerRequested)QBFlowAt(@"Search",@"skipped",
                         @"Search pager skipped after item or gesture changed",visitAtSend,traceID,CACurrentMediaTime());
                     QBTraceAction(traceScope,moved?@"Requested next search video.":@"No safe next search video was available.",target);
@@ -4569,6 +4608,26 @@ static void QBWatchVisibleSearchLiveTiles(UIViewController *owner) {
     [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
 }
 static void QBHookSearchPlayback(void){
+    Class cellClass=NSClassFromString(@"AWEAwemeDetailTableViewCell");
+    SEL displayed=NSSelectorFromString(@"containerDidFullyDisplayWithReason:");
+    Method callback=cellClass?class_getInstanceMethod(cellClass,displayed):NULL;
+    NSMethodSignature *sig=callback?[NSMethodSignature signatureWithObjCTypes:method_getTypeEncoding(callback)]:nil;
+    if(sig.numberOfArguments==3&&sig.methodReturnType[0]=='v'&&strcmp([sig getArgumentTypeAtIndex:2],@encode(NSInteger))==0){
+        IMP original=method_getImplementation(callback);
+        class_replaceMethod(cellClass,displayed,imp_implementationWithBlock(^(UIView *cell,NSInteger reason){
+            ((void(*)(id,SEL,NSInteger))original)(cell,displayed,reason);
+            if(!NSThread.isMainThread)return;
+            __weak UIView *weakCell=cell;
+            dispatch_async(dispatch_get_main_queue(),^{
+                UIView *visible=weakCell;
+                QBController *search=QBActiveSearchPlayback;
+                if(!visible||!search.searchDiagnosticSurface||
+                    QBSearchDisplayedPlaybackCell(search.feed,search.searchScroll)!=visible)return;
+                search.nextShopProbeAt=0;
+                QBRefreshSearchOverlay(search.feed);
+            });
+        }),method_getTypeEncoding(callback));
+    }
     NSArray *names=@[@"AWENewAwemeDetailTableViewController",@"AWEFeedCollectionViewForSearchController",
         @"TTKSearchMultiVideoDetailViewController",@"SearchMultiVideoDetailViewController",
         @"AWESearchViewController",@"AWESearchResultViewController",@"AWEGeneralSearchViewController",@"TTKGeneralSearchViewController",
