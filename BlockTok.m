@@ -168,6 +168,7 @@ static BOOL QBCenter(UIView *v,UIView *root){
     CGRect r=[v convertRect:v.bounds toView:root];
     return CGRectContainsPoint(r,CGPointMake(CGRectGetMidX(root.bounds),CGRectGetMidY(root.bounds)))&&CGRectGetHeight(r)>=CGRectGetHeight(root.bounds)*0.4&&CGRectGetWidth(r)>=CGRectGetWidth(root.bounds)*0.55;
 }
+static BOOL QBGetTrue(id owner, SEL sel);
 static NSDictionary *QBDirectTarget(id user);
 static UIScrollView *QBSearchPlaybackScroll(UIViewController *vc, UIView *root);
 static UIView *QBSearchCenteredPlaybackCell(UIScrollView *list) {
