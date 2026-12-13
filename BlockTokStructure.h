@@ -57,6 +57,11 @@ static void QBFlow(QBVisibleVisit *visit, NSString *lane, NSString *code, NSStri
     QBFlowAt(lane,code,detail,visit.number,QBVisitOperation(visit,lane),CACurrentMediaTime());
 }
 
+// Schema v3 expects a JSON boolean, not a boxed C integer comparison.
+static NSNumber *QBStructureAttachmentFlag(BOOL attached) {
+    return attached ? @YES : @NO;
+}
+
 static NSString *QBStructureClass(UIView *view) {
     if(!view)return @"None";
     NSString *name=NSStringFromClass(view.class);
@@ -170,7 +175,7 @@ static void QBSampleStructure(QBVisibleVisit *visit, UIView *root, NSString *sur
             ordinals[key]=@(ordinal);
             NSString *recordKey=[key stringByAppendingFormat:@"/%lu",(unsigned long)ordinal];
             current[recordKey]=@[kind,parent,role,QBStructureRegion(frame,window.bounds),
-                hidden?@"hidden":(CGRectIntersectsRect(frame,window.bounds)?@"visible":@"unknown"),@(view.window==window)];
+                hidden?@"hidden":(CGRectIntersectsRect(frame,window.bounds)?@"visible":@"unknown"),QBStructureAttachmentFlag(view.window==window)];
             [ordered addObject:recordKey];
         }
         if([role isEqual:@"container"]||[kind hasPrefix:@"OECTuring"]){container=YES;continue;}

@@ -9,6 +9,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = (ROOT / "BlockTok.m").read_text(encoding="utf-8")
 REPORTS = (ROOT / "BlockTokReports.h").read_text(encoding="utf-8")
+STRUCTURE = (ROOT / "BlockTokStructure.h").read_text(encoding="utf-8")
 
 
 def between(start, stop, source=SOURCE):
@@ -30,6 +31,7 @@ FUNCTIONS = (
     + between("static BOOL QBHasFeedShopAttempt(", "static NSMutableOrderedSet<NSArray<NSString *> *> *QBConfirmedManualFeedBlocks")
     + between("static BOOL QBExplicitStatus(", "static BOOL QBSubmitBlock(")
     + between("static NSString *QBDecimalID(", "static void QBSetLiveCheck(")
+    + between("static NSNumber *QBStructureAttachmentFlag(", "static NSString *QBStructureClass(", STRUCTURE)
     + REPORTS.split("#import <CommonCrypto/CommonDigest.h>", 1)[0]
     + between("static NSDictionary *QBMakePublicationBatch(", "static NSURLSessionDataTask *QBMakePublicationTask(", REPORTS)
 )
@@ -167,6 +169,12 @@ int main(void) {
     @autoreleasepool {
         checkPublicFlagProjection();
         checkPublicationReceipts();
+        NSArray *layoutFlags=@[QBStructureAttachmentFlag(YES),QBStructureAttachmentFlag(NO)];
+        NSArray *wireFlags=[NSJSONSerialization JSONObjectWithData:fixtureJSON(layoutFlags) options:0 error:NULL];
+        check(wireFlags.count==2&&CFGetTypeID((__bridge CFTypeRef)wireFlags[0])==CFBooleanGetTypeID()&&
+              CFGetTypeID((__bridge CFTypeRef)wireFlags[1])==CFBooleanGetTypeID()&&
+              [wireFlags[0] boolValue]&&![wireFlags[1] boolValue],
+              "layout attachment is true or false on the actual schema v3 JSON wire, never numeric 0 or 1");
         NSDictionary *launch=QBRedactedReport(@[@[@1,@"Interruption",@"Automatic diagnostics session ready | Type: observed",@0]],@[],@"1.3.0",@"48.1.0",@"27.2.1");
         check([launch[@"events"] isEqual:@[@[@1000,@"interruption",@"observed",@0,@[],@0,NSNull.null]]],
             "a returning opted-in session can submit a single neutral marker without identifiers or other event data");
