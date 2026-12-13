@@ -2057,6 +2057,8 @@ static __weak QBController *QBActiveSearchPlayback;
             QBReportContexts.count||QBReportNativeActions.count;
         NSString *autoHint=allowed?(opted&&!deep?@"Paused while Deep Diagnostics is off.":@"Share redacted session logs about every two minutes in a public GitHub issue."):
             @"Unavailable until the server enables automatic uploads for this build.";
+        if(allowed&&opted&&deep&&QBSessionLastUploadStatus.length)
+            autoHint=[autoHint stringByAppendingFormat:@" %@",QBSessionLastUploadStatus];
         return @[
             @[
                 QBSettingRow(@"confirm",@"Confirm blocks",@"Ask before manually blocking an account.",@(QBConfirmBlock()),YES),

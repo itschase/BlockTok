@@ -652,6 +652,8 @@ static NSUInteger QBSessionReportSequence;
 static NSNumber *QBSessionIssue;
 static NSDictionary *QBSessionPendingBatch;
 static BOOL QBSessionReportBusy,QBQuickAppendRequested;
+static BOOL QBSessionStartMarkerPending;
+static NSString *QBSessionLastUploadStatus;
 static CFTimeInterval QBSessionReportNextAt,QBSessionReportLastAttemptAt,QBSessionReportRetryAfterAt;
 static void QBUpdateSessionReporting(void);
 
@@ -702,6 +704,13 @@ static void QBSendSessionBatch(NSDictionary *batch, NSUInteger revision) {
         NSNumber *issue=QBPublicationReceipt(batch,response,data);
         BOOL received=issue&&(!QBSessionIssue||[issue isEqual:QBSessionIssue])&&revision==QBReportRevision;
         CFTimeInterval now=CACurrentMediaTime();
+        if(QBMayAutoReport()&&QBSessionPendingBatch==batch&&revision==QBReportRevision){
+            NSInteger status=response.statusCode;
+            if(received)QBSessionLastUploadStatus=[NSString stringWithFormat:@"Last automatic upload confirmed in GitHub issue #%ld.",(long)issue.integerValue];
+            else if(!status)QBSessionLastUploadStatus=@"No response to the last automatic upload. Waiting to retry.";
+            else QBSessionLastUploadStatus=[NSString stringWithFormat:@"Last automatic upload was not confirmed (HTTP %ld). Waiting to retry.",(long)status];
+            [NSNotificationCenter.defaultCenter postNotificationName:@"BlockTok.SettingsPolicyChanged" object:nil];
+        }
         if(received&&QBMayAutoReport()&&QBSessionPendingBatch==batch){
             QBSessionIssue=issue;
             QBSessionPendingBatch=nil;
@@ -764,8 +773,10 @@ static void QBUpdateSessionReporting(void) {
         QBAutoReportShareFrom=0;QBAutoReportLastGrantUntil=0;
         QBSessionReportNextAt=0;
         QBQuickAppendRequested=NO;
+        QBSessionStartMarkerPending=NO;
         if(!QBAutoReportEnabled()||!QBDeepDiagnostics()){
             QBSessionPendingBatch=nil;QBSessionReportToken=nil;QBSessionIssue=nil;QBSessionReportSequence=0;
+            QBSessionLastUploadStatus=nil;
         }
         [QBSessionReportTask cancel];
         return;
@@ -774,12 +785,18 @@ static void QBUpdateSessionReporting(void) {
     if(QBAutoReportLastGrantUntil<=now||QBAutoReportShareFrom<=0){
         QBAutoReportShareFrom=now;
         QBSessionReportNextAt=0;
+        QBSessionStartMarkerPending=!QBSessionIssue&&!QBSessionPendingBatch;
     }
     QBAutoReportLastGrantUntil=QBPolicyGrantUntil;
     if(UIApplication.sharedApplication.applicationState!=UIApplicationStateActive){
         // Only use the background checkpoint while there is actual retained work.
         if(QBSessionPendingBatch||QBReportTrace.count||QBReportMarks.count)QBFlushSessionReport(YES);
         return;
+    }
+    if(QBSessionStartMarkerPending){
+        QBSessionStartMarkerPending=NO;
+        // An existing opt-in gets a first batch on relaunch, without including pre-consent events.
+        QBTraceRecordAt(@"Interruption",@"Automatic diagnostics session ready | Type: observed",nil,0,nil,CACurrentMediaTime());
     }
     if(QBSessionReportNextAt<=0)QBSessionReportNextAt=now+QBSessionFirstUploadSeconds;
     CFTimeInterval due=QBSessionReportNextAt;
@@ -842,7 +859,6 @@ static void QBAskAutoReporting(UIWindow *window,BOOL fromSettings) {
         [defaults setObject:@"allow" forKey:QBAutoReportChoiceKey];
         QBUpdateInterruptionMonitor();
         QBConsentPromptInFlight=NO;QBSessionReportNextAt=0;
-        QBTraceEvent(@"Interruption",@"Session became active | Type: observed",nil);
         QBUpdateSessionReporting();
         [NSNotificationCenter.defaultCenter postNotificationName:@"BlockTok.SettingsPolicyChanged" object:nil];
     }]];

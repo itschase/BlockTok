@@ -167,6 +167,9 @@ int main(void) {
     @autoreleasepool {
         checkPublicFlagProjection();
         checkPublicationReceipts();
+        NSDictionary *launch=QBRedactedReport(@[@[@1,@"Interruption",@"Automatic diagnostics session ready | Type: observed",@0]],@[],@"1.3.0",@"48.1.0",@"27.2.1");
+        check([launch[@"events"] isEqual:@[@[@1000,@"interruption",@"observed",@0,@[],@0,NSNull.null]]],
+            "a returning opted-in session can submit a single neutral marker without identifiers or other event data");
         NSDictionary *a = @{@"userID":@"4321", @"secUid":@"creator-A", @"uniqueID":@"artist.a"};
         NSDictionary *same = @{@"userID":@"4321", @"secUid":@"creator-A", @"uniqueID":@"artist.a"};
         NSDictionary *different = @{@"userID":@"9876", @"secUid":@"creator-B", @"uniqueID":@"artist.b"};
