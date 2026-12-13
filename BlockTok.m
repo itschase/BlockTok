@@ -142,6 +142,17 @@ static BOOL QBSearchMayRetryAdvance(BOOL active, BOOL consent, BOOL busy, NSUInt
                                     NSUInteger currentGesture, NSString *expected, NSString *visible) {
     return active&&consent&&!busy&&originalGesture==currentGesture&&QBFeedbackPostMatches(expected,visible);
 }
+static BOOL QBFeedQueueStillValid(BOOL active, BOOL consent, double now, double expires,
+                                  NSString *actor, NSString *currentActor, NSString *post, NSString *boundPost,
+                                  NSDictionary *target, NSDictionary *boundTarget) {
+    return active&&consent&&now<expires&&actor.length&&[actor isEqual:currentActor]&&target.count&&
+        ![actor isEqual:target[@"user_id"]]&&QBFeedbackPostMatches(post,boundPost)&&[target isEqual:boundTarget];
+}
+static NSString *QBBlockConfirmationText(NSDictionary *target, NSString *kind){
+    NSString *handle=target[@"handle"];
+    if(!handle.length)return [NSString stringWithFormat:@"%@ blocked",kind?:@"Creator"];
+    return [NSString stringWithFormat:@"@%@ blocked%@",handle,kind.length?[NSString stringWithFormat:@" (%@)",kind]:@""];
+}
 static id QBResolveVisibleModels(NSArray *visible, id direct, BOOL visibleRequired){
     if(!visible.count)return visibleRequired?nil:direct;
     id first=visible.firstObject;
@@ -2215,13 +2226,18 @@ static __weak QBController *QBActiveSearchPlayback;
 @property(nonatomic) BOOL dragging;
 @property(nonatomic) BOOL dramaCheckQueued;
 @property(nonatomic) CFTimeInterval nextDramaProbeAt;
-@property(nonatomic,copy) NSString *deferredDramaPost;
-@property(nonatomic) NSUInteger deferredDramaTicket;
 - (void)considerDrama;
 @property(nonatomic) BOOL shopCheckQueued;
+@property(nonatomic,strong) NSMutableArray<NSDictionary *> *verifiedFeedQueue;
+@property(nonatomic,strong) NSDictionary *sendingFeedCandidate;
+@property(nonatomic) BOOL feedDrainScheduled;
+- (void)scheduleFeedDrain:(NSTimeInterval)delay;
+- (void)drainVerifiedFeedQueue;
+- (void)queueVerifiedFeedPost:(id)post target:(NSDictionary *)target actor:(NSString *)actor
+                        shop:(BOOL)shop visit:(NSUInteger)visit operation:(NSUInteger)operation;
+- (BOOL)readyForShopObservation:(BOOL)observation;
+- (BOOL)readyForDramaObservation:(BOOL)observation;
 @property(nonatomic) CFTimeInterval nextShopProbeAt;
-@property(nonatomic) NSUInteger shopSendTicket;
-@property(nonatomic,copy) NSString *shopSendPost;
 - (void)recheckFeedAfterConfirmedBlock:(NSString *)postID actor:(NSString *)actor
     operation:(NSUInteger)operation visit:(NSUInteger)visit lane:(NSString *)lane;
 - (void)retrySearchAdvanceAfterConfirmation:(NSString *)postID target:(NSDictionary *)target
@@ -3425,14 +3441,17 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
     return !search||!QBVisible(search.feed.viewIfLoaded);
 }
 - (BOOL)readyForDramaCheck {
+    return [self readyForDramaObservation:NO];
+}
+- (BOOL)readyForDramaObservation:(BOOL)observation {
     NSString *reason=nil;
     if(![self verifiedDramaSurface]||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)reason=@"Playback not visible";
-    else if(self.busy||self.feedbackActive||QBAutoSendLease)reason=@"Another native action pending";
+    else if(!observation&&(self.busy||self.feedbackActive||QBAutoSendLease||QBDramaProfileInFlight))reason=@"Another native action pending";
     else if(self.dragging)reason=@"Playback moving";
     else if(!QBVerifiedDramaBuild())reason=@"Unsupported TikTok build";
     else if(!QBDramaConsentMatches())reason=@"Auto-block disabled";
     else if(QBDramaAttemptedAccounts.count>=8)reason=@"Short Drama session limit";
-    else if(QBFeedCooldownRemaining(CACurrentMediaTime(),QBLastDramaAttempt,QBFeedBlockCooldown)>0)reason=@"Block cooldown";
+    else if(!observation&&QBFeedCooldownRemaining(CACurrentMediaTime(),QBLastDramaAttempt,QBFeedBlockCooldown)>0)reason=@"Block cooldown";
     if(reason){
         QBTraceStage(self.searchPlayback?@"Search · Short Drama":@"For You · Short Drama",reason,self.feed);
         return NO;
@@ -3452,26 +3471,6 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
     }
     return YES;
 }
-// Queue a fresh verification, never a native request against an off-screen post.
-- (void)recheckDramaAfterCooldown:(NSString *)actor {
-    if(!actor.length||![actor isEqual:QBCurrentDramaAccount()]||![self verifiedDramaSurface])return;
-    NSTimeInterval delay=QBFeedCooldownRemaining(CACurrentMediaTime(),QBLastDramaAttempt,QBFeedBlockCooldown);
-    if(delay<=0)return;
-    NSString *postID=[QBPostID(QBCurrentPost(self.feed,self.searchPlayback)) copy];
-    if(!postID.length||[self.deferredDramaPost isEqual:postID])return;
-    self.deferredDramaPost=postID;
-    NSUInteger ticket=++self.deferredDramaTicket;
-    __weak QBController *weakSelf=self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)((delay+0.04)*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
-        QBController *current=weakSelf;
-        if(!current||current.deferredDramaTicket!=ticket)return;
-        current.deferredDramaPost=nil;
-        if(![actor isEqual:QBCurrentDramaAccount()]||
-           !QBFeedbackPostMatches(postID,QBPostID(QBCurrentPost(current.feed,current.searchPlayback))))return;
-        current.nextDramaProbeAt=0;
-        [current considerDrama];
-    });
-}
 - (void)considerDrama {
     if(self.dramaCheckQueued||
        !QBVerifiedDramaBuild()||![self verifiedDramaSurface]||
@@ -3485,9 +3484,8 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
     __weak QBController *weakSelf=self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,QBFeedSettleMillis*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
         QBController *controller=weakSelf;
-        if(![actor isEqual:QBCurrentDramaAccount()]||![controller readyForDramaCheck]){
+        if(![actor isEqual:QBCurrentDramaAccount()]||![controller readyForDramaObservation:YES]){
             controller.dramaCheckQueued=NO;
-            [controller recheckDramaAfterCooldown:actor];
             return;
         }
         id post=QBCurrentPost(controller.feed,controller.searchPlayback);
@@ -3530,36 +3528,21 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
             return;
         }
         QBFlow(visit,lane,@"eligible",nil);
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,QBFeedSettleMillis*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-            QBController *currentController=weakSelf;
-            currentController.dramaCheckQueued=NO;
-            if(![actor isEqual:QBCurrentDramaAccount()]||![currentController readyForDramaCheck]){
-                if(QBDeepDiagnostics())QBTraceAction(scope,@"Matched drama; send blocked by playback or detector state at recheck.",target);
-                [currentController recheckDramaAfterCooldown:actor];
-                return;
-            }
-            id current=QBCurrentPost(currentController.feed,currentController.searchPlayback);
-            NSString *currentPostID=QBPostID(current);
-            if(!QBFeedbackPostMatches(postID,currentPostID)||![target isEqual:QBDirectTarget(QBAuthor(current))]){
-                QBFlow(visit,lane,@"skipped",@"Target no longer matches");
-                if(QBDeepDiagnostics())QBTraceAction(scope,@"Matched drama; post or creator changed before send.",target);
-                return;
-            }
-            if(!QBMayAutoBlockDrama(actor,QBCurrentDramaAccount(),uid,postID,currentPostID,
-                  QBVerifiedDramaSignal(current,currentController.feed.viewIfLoaded))){
-                if(QBDeepDiagnostics())QBTraceAction(scope,@"Matched drama; native proof or account authorization no longer verified.",target);
-                return;
-            }
-            [currentController blockTarget:target postID:postID sender:currentController.button automatic:YES];
-        });
+        controller.dramaCheckQueued=NO;
+        [controller queueVerifiedFeedPost:post target:target actor:actor shop:NO visit:visit.number
+            operation:QBVisitOperation(visit,lane)];
     });
 }
+
 - (BOOL)readyForShopCheck {
+    return [self readyForShopObservation:NO];
+}
+- (BOOL)readyForShopObservation:(BOOL)observation {
     NSString *reason=nil;
     NSString *scope=self.searchPlayback?@"Search · Shop":@"For You · Shop";
     if(![self verifiedDramaSurface]||
        UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)reason=@"Playback not visible";
-    else if(QBDramaProfileInFlight||self.busy||self.feedbackActive||QBAutoSendLease)reason=@"Another native action pending";
+    else if(!observation&&(QBDramaProfileInFlight||self.busy||self.feedbackActive||QBAutoSendLease))reason=@"Another native action pending";
     else if(self.dragging)reason=@"Playback moving";
     else if(!QBShopSupported())reason=@"Unsupported TikTok build";
     else if(!QBShopConsentMatches())reason=@"Auto-block disabled";
@@ -3594,7 +3577,7 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
             id shown=QBCurrentPost(active.feed,active.searchPlayback);
             if(!QBShopEvidenceRetryMatches(account,QBCurrentDramaAccount(),postID,QBPostID(shown),target,
                 QBDirectTarget(QBAuthor(shown)),generation,active.generation))return;
-            if(active.shopSendPost||active.shopCheckQueued)return;
+            if(active.shopCheckQueued)return;
             active.nextShopProbeAt=0;
             [active considerShop];
         });
@@ -3615,14 +3598,12 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(self.searchPlayback?65:120)*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
         QBController *controller=weakSelf;
         controller.shopCheckQueued=NO;
-        if(!controller||generation!=controller.generation||![actor isEqual:QBCurrentDramaAccount()]||![controller readyForShopCheck])return;
+        if(!controller||![actor isEqual:QBCurrentDramaAccount()]||![controller readyForShopObservation:YES])return;
         BOOL search=controller.searchPlayback;
         id post=QBCurrentPost(controller.feed,search);
         NSString *postID=[QBPostID(post) copy];
         NSDictionary *target=QBDirectTarget(QBAuthor(post));
         NSString *uid=target[@"user_id"];
-        if([controller.shopSendPost isEqual:postID])return;
-        if(controller.shopSendPost){controller.shopSendPost=nil;controller.shopSendTicket++;}
         NSString *missing=nil;
         BOOL shopDetected=QBVerifiedShopSignalDetail(post,controller.feed.viewIfLoaded,search,&missing);
         NSString *lane=search?@"Search · Shop":@"For You · Shop";
@@ -3656,37 +3637,79 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
             QBFlow(visit,lane,@"skipped",@"Block cooldown");
             QBTraceAction(lane,@"Shop matched; waiting for block cooldown.",target);
         }
-        NSUInteger ticket=++controller.shopSendTicket;
-        controller.shopSendPost=postID;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(MAX(search?0.075:0.12,remaining+0.025)*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
-            QBController *active=weakSelf;
-            if(!active||active.shopSendTicket!=ticket)return;
-            active.shopSendPost=nil;
-            if(![actor isEqual:QBCurrentDramaAccount()]||![active readyForShopCheck])return;
-            id current=QBCurrentPost(active.feed,search);
-            if(generation!=active.generation||![postID isEqual:QBPostID(current)]||
-               ![target isEqual:QBDirectTarget(QBAuthor(current))]||
-               QBFeedCooldownRemaining(CACurrentMediaTime(),QBLastDramaAttempt,QBFeedBlockCooldown)>0){
-                active.nextShopProbeAt=0;
-                [active considerShop];
-                return;
-            }
-            BOOL alreadyAttempted=[QBDramaAttemptedAccounts containsObject:uid]||
-                QBHasFeedShopAttempt(QBFeedShopAttempts,actor,uid)||QBManualFeedBlockKnown(actor,uid);
-            NSString *recheckReason=nil;
-            if(alreadyAttempted){
-                QBFlow(visit,lane,@"skipped",@"Target already attempted");
-                return;
-            }
-            BOOL currentProof=QBVerifiedShopSignalDetail(current,active.feed.viewIfLoaded,search,&recheckReason);
-            if(!QBMayAutoBlockDrama(actor,QBCurrentDramaAccount(),uid,postID,QBPostID(current),currentProof)){
-                QBFlow(visit,lane,@"skipped",currentProof?@"Target no longer matches":recheckReason);
-                return;
-            }
-            [active blockTarget:target postID:postID sender:active.button automatic:YES shop:YES];
-        });
+        [controller queueVerifiedFeedPost:post target:target actor:actor shop:YES visit:visit.number
+            operation:QBVisitOperation(visit,lane)];
     });
 }
+- (void)scheduleFeedDrain:(NSTimeInterval)delay {
+    if(self.feedDrainScheduled||!self.verifiedFeedQueue.count)return;
+    self.feedDrainScheduled=YES;
+    __weak QBController *weakSelf=self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(delay*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+        QBController *c=weakSelf;
+        c.feedDrainScheduled=NO;
+        [c drainVerifiedFeedQueue];
+    });
+}
+- (void)queueVerifiedFeedPost:(id)post target:(NSDictionary *)target actor:(NSString *)actor
+                        shop:(BOOL)shop visit:(NSUInteger)visit operation:(NSUInteger)operation {
+    NSString *postID=[QBPostID(post) copy],*uid=target[@"user_id"];
+    if(!postID.length||!uid.length||!actor.length||[uid isEqual:actor]||self.liveHostPlayback)return;
+    if(!self.verifiedFeedQueue)self.verifiedFeedQueue=[NSMutableArray array];
+    for(NSDictionary *row in self.verifiedFeedQueue)
+        if([row[@"actor"] isEqual:actor]&&[row[@"target"][@"user_id"] isEqual:uid])return;
+    NSString *lane=self.searchPlayback?(shop?@"Search · Shop":@"Search"):(shop?@"For You · Shop":@"For You · Short Drama");
+    if(self.verifiedFeedQueue.count>=4){
+        QBFlowAt(lane,@"skipped",@"Another native action pending",visit,operation,CACurrentMediaTime());return;
+    }
+    // This method is called only after native proof and an explicit
+    // not-following result on the displayed post.
+    NSDictionary *row=@{@"post":post,@"postID":postID,@"target":[target copy],@"actor":actor,
+        @"shop":@(shop),@"visit":@(visit),@"operation":@(operation),@"expires":@(CACurrentMediaTime()+15.0)};
+    [self.verifiedFeedQueue addObject:row];
+    QBTraceEvent(lane,@"Verified post queued",nil);
+    if(QBFeedCooldownRemaining(CACurrentMediaTime(),QBLastDramaAttempt,QBFeedBlockCooldown)>0)
+        QBFlowAt(lane,@"observed",@"Block cooldown",visit,operation,CACurrentMediaTime());
+    [self scheduleFeedDrain:0.05];
+}
+- (void)drainVerifiedFeedQueue {
+    UIWindow *window=self.feed.viewIfLoaded.window;
+    if(UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||!window.isKeyWindow||
+        self!=(self.searchPlayback?QBActiveSearchPlayback:QBActiveFeed)||!QBVisible(self.feed.viewIfLoaded)){
+        [self.verifiedFeedQueue removeAllObjects];
+        return;
+    }
+    NSString *actor=QBCurrentDramaAccount();
+    CFTimeInterval now=CACurrentMediaTime();
+    for(NSUInteger i=self.verifiedFeedQueue.count;i>0;i--){
+        NSDictionary *row=self.verifiedFeedQueue[i-1];
+        BOOL shop=[row[@"shop"] boolValue];
+        if(![row[@"actor"] isEqual:actor]||now>=[row[@"expires"] doubleValue]||
+           !(shop?QBShopConsentMatches():QBDramaConsentMatches()))
+            [self.verifiedFeedQueue removeObjectAtIndex:i-1];
+    }
+    if(!self.verifiedFeedQueue.count)return;
+    if(self.busy||self.dragging||self.feedbackActive||QBAutoSendLease||QBDramaProfileInFlight){
+        [self scheduleFeedDrain:0.20];return;
+    }
+    double cooldown=QBFeedCooldownRemaining(now,QBLastDramaAttempt,QBFeedBlockCooldown);
+    if(cooldown>0){[self scheduleFeedDrain:cooldown+0.025];return;}
+    while(self.verifiedFeedQueue.count){
+        NSDictionary *next=self.verifiedFeedQueue.firstObject;
+        BOOL shop=[next[@"shop"] boolValue];
+        if(!shop&&QBDramaAttemptedAccounts.count>=8){[self.verifiedFeedQueue removeObjectAtIndex:0];continue;}
+        if(!(shop?[self readyForShopCheck]:[self readyForDramaCheck])){
+            [self scheduleFeedDrain:0.25];return;
+        }
+        [self.verifiedFeedQueue removeObjectAtIndex:0];
+        self.sendingFeedCandidate=next;
+        [self blockTarget:next[@"target"] postID:next[@"postID"] sender:self.button automatic:YES shop:shop];
+        self.sendingFeedCandidate=nil;
+        break;
+    }
+    [self scheduleFeedDrain:0.20];
+}
+
 - (void)recheckFeedAfterConfirmedBlock:(NSString *)postID actor:(NSString *)actor
     operation:(NSUInteger)operation visit:(NSUInteger)visit lane:(NSString *)lane {
     if(!actor.length||!postID.length)return;
@@ -3725,6 +3748,9 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
 - (void)blockTarget:(NSDictionary *)target postID:(NSString *)postID sender:(UIButton *)sender automatic:(BOOL)automatic shop:(BOOL)shop
        markedAccount:(NSString *)markedAccount flagOperation:(NSUInteger)flagOperation {
     if(automatic&&self.searchLiveTileMode)return;
+    NSDictionary *queued=automatic&&!self.liveHostPlayback?self.sendingFeedCandidate:nil;
+    if(queued&&(![queued[@"postID"] isEqual:postID]||![queued[@"target"] isEqual:target]||
+               [queued[@"shop"] boolValue]!=shop))return;
     if(automatic&&QBAutoSendLease){
         if(QBDeepDiagnostics())QBTraceAction(self.liveHostPlayback?@"LIVE · Shop":(shop?@"For You · Shop":@"Short Drama"),
             @"Automatic candidate blocked by playback: busy=1 | another verified block is awaiting reply.",target);
@@ -3744,8 +3770,9 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
     NSString *surface=self.liveHostPlayback?@"live":(self.searchPlayback?@"search":@"foryou");
     QBVisibleVisit *seen=objc_getAssociatedObject(self.feed,&QBVisibleVisitKey);
     if(![seen.identity isEqual:postID])seen=nil;
-    NSUInteger originalVisit=seen.number;
-    NSUInteger operation=QBDeepDiagnostics()?(flagOperation?:((automatic?QBVisitOperation(seen,lane):0)?:++QBTimelineSequence)):0;
+    NSUInteger originalVisit=queued?[queued[@"visit"] unsignedIntegerValue]:seen.number;
+    NSUInteger recordedOperation=[queued[@"operation"] unsignedIntegerValue];
+    NSUInteger operation=QBDeepDiagnostics()?(flagOperation?:recordedOperation?:((automatic?QBVisitOperation(seen,lane):0)?:++QBTimelineSequence)):0;
     QBTraceAction(traceScope,automatic?@"Automatic block candidate.":@"Manual block requested.",target);
     NSString *liveActor=self.liveHostPlayback?[QBCurrentDramaAccount() copy]:nil;
     NSString *feedActor=automatic&&!self.liveHostPlayback?[QBCurrentDramaAccount() copy]:nil;
@@ -3783,10 +3810,18 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
     NSInteger generation=self.generation;
     void (^sendVerifiedBlock)(void)=^{
         id current=self.liveHostPlayback?nil:QBCurrentPost(self.feed,self.searchPlayback);
+        BOOL queuedOffscreen=queued&&!QBFeedbackPostMatches(postID,QBPostID(current));
+        id queuedPost=queued[@"post"];
+        if(queuedOffscreen)current=queuedPost;
         BOOL same=self.liveHostPlayback?
             ([liveActor isEqual:QBCurrentDramaAccount()]&&QBLiveSnapshotMatches(@{@"room":postID,@"target":target},
                 [self visibleLiveHost])):
             [postID isEqual:QBPostID(current)]&&[target isEqual:QBDirectTarget(QBAuthor(current))];
+        if(queued){
+            same=same&&QBFeedQueueStillValid([self verifiedDramaSurface],shop?QBShopConsentMatches():QBDramaConsentMatches(),
+                CACurrentMediaTime(),[queued[@"expires"] doubleValue],queued[@"actor"],QBCurrentDramaAccount(),
+                postID,QBPostID(queuedPost),target,QBDirectTarget(QBAuthor(queuedPost)));
+        }
         if(self.searchPlayback&&!self.searchInlineLive){
             UIView *root=self.feed.viewIfLoaded;
             UIWindow *window=root.window;
@@ -3853,7 +3888,8 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
                      QBLiveShoppingEvidenceForRooms(self.searchScroll,inlineRooms,roomHost):QBLiveShoppingEvidence(self.feed,roomHost))):
                 ([self verifiedDramaSurface]&&(shop?QBShopConsentMatches():QBDramaConsentMatches())&&
                  QBMayAutoBlockDrama(feedActor,account,uid,postID,QBPostID(current),
-                    shop?QBVerifiedShopSignal(current,self.feed.viewIfLoaded,self.searchPlayback):QBVerifiedDramaSignal(current,self.feed.viewIfLoaded)));
+                     queuedOffscreen||(shop?QBVerifiedShopSignal(current,self.feed.viewIfLoaded,self.searchPlayback):
+                                            QBVerifiedDramaSignal(current,self.feed.viewIfLoaded))));
             BOOL exhausted=liveAuto?([QBLiveShopAttemptedHosts containsObject:uid]||QBLiveManualBlockKnown(liveActor,uid)):
                 QBFeedAttemptRejected(shop,QBDramaAttemptedAccounts,QBFeedShopAttempts,account,uid);
             if(!approved||exhausted||
@@ -3884,7 +3920,7 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
         BOOL deep=QBDeepDiagnostics();
         NSUInteger traceID=deep?operation:0;
         NSUInteger searchMotionAtSend=self.searchUserGesture;
-        NSUInteger visitAtSend=QBTrackPlayback(self.feed,surface,postID,lane).number;
+        NSUInteger visitAtSend=queuedOffscreen?originalVisit:QBTrackPlayback(self.feed,surface,postID,lane).number;
         CFTimeInterval sentAt=CACurrentMediaTime();
         if(traceID&&self.liveHostPlayback){
             QBLiveDiagBlock=traceID;QBLiveDiagController=self.feed;QBLiveDiagRoom=[postID copy];
@@ -3939,9 +3975,10 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
                 }
                 // Never advance a different post that appeared during the request.
                 id visible=self.liveHostPlayback?nil:QBCurrentPost(self.feed,self.searchPlayback);
-                BOOL canAutoAdvance=!automatic||([feedActor isEqual:QBCurrentDramaAccount()]&&(shop?QBShopConsentMatches():QBDramaConsentMatches())&&
-                    UIApplication.sharedApplication.applicationState==UIApplicationStateActive&&
-                    ![QBPresenter(self.window) isKindOfClass:UIAlertController.class]);
+                 BOOL canAutoAdvance=!queuedOffscreen&&(!automatic||([feedActor isEqual:QBCurrentDramaAccount()]&&
+                     (shop?QBShopConsentMatches():QBDramaConsentMatches())&&
+                     UIApplication.sharedApplication.applicationState==UIApplicationStateActive&&
+                     ![QBPresenter(self.window) isKindOfClass:UIAlertController.class]));
                 if(!pagerRequested&&canAutoAdvance&&!self.liveHostPlayback&&!self.searchPlayback&&[postID isEqual:QBPostID(visible)]&&[target isEqual:QBDirectTarget(QBAuthor(visible))]){
                     SEL next=NSSelectorFromString(@"scrollToNextVideo");NSMethodSignature *sig=[self.feed methodSignatureForSelector:next];
                     if(sig.numberOfArguments==2&&sig.methodReturnType[0]=='v'){
@@ -3962,8 +3999,11 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
                     [QBActiveSearchPlayback considerShop];
                     if(QBActiveLiveHost!=self)QBRecheckSettledLive(QBActiveLiveHost.feed);
                 }
-                if(self.searchLiveTileMode||inlineLive){
-                    [self feedbackNotice:@"LIVE host blocked."];
+                 NSString *type=self.liveHostPlayback?(liveAuto?@"LIVE Shop":@"LIVE"):
+                     (automatic?(shop?@"TikTok Shop":@"Short Drama"):(flagOperation?@"Flag":@"Manual"));
+                 NSString *notice=QBBlockConfirmationText(target,type);
+                 if(self.searchLiveTileMode||inlineLive){
+                     [self feedbackNotice:notice];
                 }else if(self.liveHostPlayback){
                     QBTraceLiveRoom(@{@"room":postID,@"target":target});
                     if(liveAuto&&!QBLiveShoppingConsentMatches()){
@@ -3977,8 +4017,8 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
                     else QBTraceLive(@"Manual LIVE block confirmed.");
                     if([liveActor isEqual:QBCurrentDramaAccount()]&&QBLiveShoppingConsentMatches())
                         QBLiveCheckAfterBlock(self.feed,postID,traceID);
-                    [self feedbackNotice:@"LIVE host blocked."];
-                    if(!pagerRequested&&[liveActor isEqual:QBCurrentDramaAccount()]&&
+                     [self feedbackNotice:notice];
+                     if(!pagerRequested&&[liveActor isEqual:QBCurrentDramaAccount()]&&
                        !QBTraceLiveAdvance(self.feed,postID,target,traceID)){
                         __weak UIViewController *weakVC=self.feed;
                         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
@@ -3989,7 +4029,7 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
                     }
                 }
                 else if(self.searchPlayback){
-                    [self feedbackNotice:automatic?(shop?@"TikTok Shop creator blocked.":@"Short Drama creator blocked."):@"Account blocked."];
+                     [self feedbackNotice:notice];
                     BOOL sameGesture=self.searchUserGesture==searchMotionAtSend;
                     BOOL moved=pagerRequested||(canAutoAdvance&&sameGesture&&[self advanceSearchAfterBlock:postID target:target trace:traceID]);
                     if(!moved&&canAutoAdvance&&sameGesture)
@@ -4001,7 +4041,7 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
                     if(!shop)QBLastSearchDramaCheck=moved?@"Block confirmed; next search video requested.":
                         @"Block confirmed; no safe next search video was available.";
                 }
-                else if(automatic)[self feedbackNotice:shop?@"TikTok Shop creator blocked.":@"Short Drama creator blocked."];
+                 else [self feedbackNotice:notice];
                 UINotificationFeedbackGenerator *feedback=[UINotificationFeedbackGenerator new];[feedback notificationOccurred:UINotificationFeedbackTypeSuccess];
             });
         });
@@ -4018,7 +4058,7 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
             (unsigned long)traceID,traceScope],nil);
         // Navigation is independent of the native reply but only starts after
         // the request did, while the exact original surface is still visible.
-        if(!self.searchPlayback&&QBMayNavigateInFlight(started,automatic,
+        if(!queuedOffscreen&&!self.searchPlayback&&QBMayNavigateInFlight(started,automatic,
               UIApplication.sharedApplication.applicationState==UIApplicationStateActive,QBLivePendingExternalOpen(),
               self.busy&&self.generation==generation)){
             if(liveAuto&&QBLiveShoppingConsentMatches()){
@@ -4665,6 +4705,7 @@ static void QBHookSearchPlayback(void){
                 QBController *controller=objc_getAssociatedObject(vc,&QBKey);
                 if(!controller.searchPlayback)return;
                 controller.searchDiagnosticSurface=NO;
+                [controller.verifiedFeedQueue removeAllObjects];
                 controller.searchBindingPage=nil;
                 controller.searchBindingEpoch++;
                 controller.button.hidden=YES;
