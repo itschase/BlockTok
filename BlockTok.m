@@ -2986,10 +2986,7 @@ static __weak QBController *QBActiveSearchPlayback;
     SEL nextPage=NSSelectorFromString(@"scrollToNextVideo");
     NSMethodSignature *sig=[self.feed methodSignatureForSelector:nextPage];
     if(sig.numberOfArguments!=2||sig.methodReturnType[0]!='v')return NO;
-    UIView *root=self.feed.viewIfLoaded;
-    UIViewController *presenter=QBPresenter(root.window);
-    if(!self.searchDiagnosticSurface||!presenter.isViewLoaded||presenter.isBeingDismissed||
-       [presenter isKindOfClass:UIAlertController.class]||![root isDescendantOfView:presenter.viewIfLoaded])return NO;
+    if(!self.searchDiagnosticSurface||presenter.isBeingDismissed)return NO;
     CGPoint center=CGPointMake(CGRectGetMidX(scroll.bounds),CGRectGetMidY(scroll.bounds));
     NSIndexPath *next=nil;
     if([scroll isKindOfClass:UICollectionView.class]){
