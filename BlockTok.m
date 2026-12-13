@@ -1701,63 +1701,65 @@ static BOOL QBVerifiedShopSignalDetail(id post, UIView *root, BOOL search, NSStr
     if(!target||!postID.length)return NO;
     NSDictionary *native=QBShopPostBindings[postID];
     BOOL bound=QBShopBindingMatches(target,native[@"target"],postID,native[@"post"],native[@"products"]);
-    if(bound&&[native[@"renderer"] boolValue]&&(!search||[native[@"presented"] boolValue])){
+    if(bound&&[native[@"renderer"] boolValue]){
         if(QBCommercePostEligibilityReason(post)){if(reason)*reason=@"Shop paid or unknown ad status";return NO;}
         QBTraceAction(@"For You · Shop",[native[@"presented"] boolValue]?
             @"Native on-screen commerce renderer matched the current post.":
             @"Native commerce renderer setup matched the current post before a tap.",target);
         return YES;
     }
-    if(!QBOrganicDramaPost(post)){if(reason)*reason=@"Target no longer matches";return NO;}
-    if(!QBShopNativeFlag(post,@"isAdsOrPseudoAds",NO)||!QBShopNativeFlag(post,@"isAds",NO)){
-        if(reason)*reason=@"Shop paid or unknown ad status";
-        return NO;
-    }
-    if(QBShopPostExposure(post,target))return YES;
-    if(!search&&bound){
+    if(QBCommercePostEligibilityReason(post)){if(reason)*reason=@"Shop paid or unknown ad status";return NO;}
+    BOOL organic=QBOrganicDramaPost(post)&&QBShopNativeFlag(post,@"isAdsOrPseudoAds",NO);
+    if(organic&&QBShopPostExposure(post,target))return YES;
+    if(organic&&bound&&(!search||[native[@"presented"] boolValue])){
         QBTraceAction(@"For You · Shop",@"Native Shop product configuration matched the current post.",target);
         return YES;
     }
     NSMutableArray *views=[NSMutableArray array];
     QBViews(root,views);
-    UIView *centeredCell=nil;
-    for(UIView *cell in views){
-        if(![cell isKindOfClass:UITableViewCell.class]&&![cell isKindOfClass:UICollectionViewCell.class])continue;
-        if(!QBCenter(cell,root))continue;
-        id captured=objc_getAssociatedObject(cell,&QBCellModelKey);
-        id direct=QBModel(QBGet(cell,@"viewController"))?:QBModel(QBGet(cell,@"yy_viewController"))?:QBModel(cell);
-        if(!captured&&!direct)continue;
-        BOOL ownsPost=(!captured||(QBModelsMatch(captured,post)&&[target isEqual:QBDirectTarget(QBAuthor(captured))]))&&
-                      (!direct||(QBModelsMatch(direct,post)&&[target isEqual:QBDirectTarget(QBAuthor(direct))]));
-        if(!ownsPost|| (centeredCell&&![cell isDescendantOfView:centeredCell]&&![centeredCell isDescendantOfView:cell])){
-            if(reason)*reason=@"Shop anchor owner mismatch";return NO;
-        }
-        if(!centeredCell||[cell isDescendantOfView:centeredCell])centeredCell=cell;
-    }
-    if(!centeredCell){if(reason)*reason=@"Playback not centered";return NO;}
     BOOL matched=NO;
     for(UIView *card in views){
-        if(![card isKindOfClass:viewClass]||![card isDescendantOfView:centeredCell]||
-           !QBShopCardVisible(card,centeredCell))continue;
+        if(![card isKindOfClass:viewClass])continue;
+        UIView *scope=nil;
+        for(UIView *ancestor=card.superview;ancestor&&ancestor!=root;ancestor=ancestor.superview){
+            if([ancestor isKindOfClass:UITableViewCell.class]||[ancestor isKindOfClass:UICollectionViewCell.class]){
+                scope=ancestor;break;
+            }
+            UIResponder *responder=ancestor.nextResponder;
+            Class detail=NSClassFromString(@"AWEAwemeDetailCellViewController");
+            if(search&&detail&&[responder isKindOfClass:detail]&&((UIViewController *)responder).viewIfLoaded==ancestor&&
+                QBModelsMatch(QBModel(responder),post)){scope=ancestor;break;}
+        }
+        if(!scope||!QBCenter(scope,root)||!QBShopCardVisible(card,scope))continue;
+        id captured=objc_getAssociatedObject(scope,&QBCellModelKey);
+        id direct=QBModel(QBGet(scope,@"viewController"))?:QBModel(QBGet(scope,@"yy_viewController"))?:QBModel(scope);
+        if((captured&&(!QBModelsMatch(captured,post)||![target isEqual:QBDirectTarget(QBAuthor(captured))]))||
+           (direct&&(!QBModelsMatch(direct,post)||![target isEqual:QBDirectTarget(QBAuthor(direct))]))){
+            if(reason)*reason=@"Shop anchor owner mismatch";
+            continue;
+        }
         id model=QBGet(card,@"viewModel"), context=QBGet(card,@"context");
-        // Exact 48.1.0 commerce classes only. "Closed loop" excludes external
-        // product destinations; no rendered labels, links or heuristics count.
         if(![model isKindOfClass:modelClass]||![context isKindOfClass:contextClass]){
             if(reason)*reason=@"Shop anchor owner mismatch";
             continue;
         }
-        if(!QBShopNativeFlag(model,@"isFullClosedLoop",YES)||!QBShopNativeFlag(model,@"isAd",NO)){
-            if(reason)*reason=@"Shop proof not first-party";
-            return NO;
-        }
         id boundPost=QBGet(context,@"awemeModel");
         id modelContext=QBGet(model,@"context"), modelPost=QBGet(modelContext,@"awemeModel");
-        BOOL bothAgree=modelContext==context||([modelContext isKindOfClass:contextClass]&&QBModelsMatch(boundPost,modelPost));
-        if(![boundPost isKindOfClass:awemeClass]||!bothAgree||
-           !QBShopBindingMatches(target,QBDirectTarget(QBGet(boundPost,@"author")),postID,QBPostID(boundPost),
-                                 QBShopNativeProductIDs(model))){
+        if(![boundPost isKindOfClass:awemeClass]||
+            !QBFeedbackPostMatches(postID,QBPostID(boundPost))||![target isEqual:QBDirectTarget(QBAuthor(boundPost))]||
+            (modelContext!=context&&(![modelContext isKindOfClass:contextClass]||!QBModelsMatch(boundPost,modelPost)||
+                                      ![target isEqual:QBDirectTarget(QBAuthor(modelPost))]))){
             if(reason)*reason=@"Shop anchor owner mismatch";
-            return NO;
+            continue;
+        }
+        id anchor=QBGet(context,@"anchor");
+        Class productClass=NSClassFromString(@"TikTokECFeedCommodityAnchorModel");
+        id product=[anchor isKindOfClass:productClass]?anchor:QBGet(anchor,@"anchorStrongModel");
+        BOOL platform=[product isKindOfClass:productClass]&&QBShopNativeFlag(product,@"isPlatformProduct",YES);
+        if(!QBShopRendererProof(QBShopNativeFlag(model,@"isAd",NO),YES,QBShopNativeFlag(model,@"isFullClosedLoop",YES),
+            platform,QBShopNativeProductIDs(model),platform?QBGet(product,@"productId"):nil)){
+            if(reason)*reason=@"Shop proof not first-party";
+            continue;
         }
         matched=YES;
     }
@@ -1912,6 +1914,7 @@ static BOOL QBSubmitBlock(id manager,SEL sel,NSDictionary *target,void(^callback
 
 static UIButton *QBMakeDiagnosticControl(NSString *symbol,QBOpacityKind kind) {
     UIButton *button=[UIButton buttonWithType:UIButtonTypeCustom];
+    button.exclusiveTouch=YES;
     UIImage *glyph=QBReadableGlyph(QBDiagnosticGlyph(symbol),UIColor.whiteColor);
     QBSetCenterGlyph(button,glyph,NO);
     QBOverlayPlate(button,QBDiagnosticFaceSize).backgroundColor=QBOpacityColor(QBButtonFill(kind),kind);
@@ -1964,6 +1967,9 @@ static __weak QBController *QBActiveSearchPlayback;
 @property(nonatomic) BOOL searchLiveTileMode;
 @property(nonatomic) BOOL searchInlineLive;
 @property(nonatomic) BOOL searchDiagnosticSurface;
+@property(nonatomic,weak) UIView *searchControlsHost;
+- (UIView *)overlayRoot;
+- (void)mountSearchControlsIn:(UIView *)host;
 @property(nonatomic) NSUInteger searchUserGesture;
 @property(nonatomic) BOOL searchPagerPending;
 - (NSDictionary *)visibleLiveHost;
@@ -2011,6 +2017,22 @@ static __weak QBController *QBActiveSearchPlayback;
 #import "BlockTokSettings.h"
 
 @implementation QBController
+- (UIView *)overlayRoot {
+    return self.searchPlayback?(self.searchControlsHost?:self.feed.viewIfLoaded):self.feed.viewIfLoaded;
+}
+- (void)mountSearchControlsIn:(UIView *)host {
+    UIButton *button=self.button;
+    if(!self.searchPlayback||!host||!button||self.dragging||self.diagnosticPairDragging)return;
+    self.searchControlsHost=host;
+    if(button.superview!=host){
+        [NSLayoutConstraint deactivateConstraints:@[self.blockPosition.top,self.blockPosition.trailing]];
+        [host addSubview:button];
+        self.blockPosition.top=[button.topAnchor constraintEqualToAnchor:host.safeAreaLayoutGuide.topAnchor constant:120];
+        self.blockPosition.trailing=[button.trailingAnchor constraintEqualToAnchor:host.safeAreaLayoutGuide.trailingAnchor constant:-12];
+        [NSLayoutConstraint activateConstraints:@[self.blockPosition.top,self.blockPosition.trailing]];
+    }
+    if(host.subviews.lastObject!=button)[host bringSubviewToFront:button];
+}
 - (void)status:(NSString *)message{
     NSLog(@"[BlockTok] %@",message);
     UIViewController *p=QBPresenter(self.window);
@@ -2287,7 +2309,7 @@ static __weak QBController *QBActiveSearchPlayback;
     });
 }
 - (void)moveButton:(UILongPressGestureRecognizer *)gesture{
-    UIView *root=self.feed.viewIfLoaded;
+    UIView *root=[self overlayRoot];
     if(!root)return;
     QBOverlayPosition *position=gesture.view==self.button?self.blockPosition:
         (gesture.view==self.feedbackPosition.button?self.feedbackPosition:nil);
@@ -2351,7 +2373,7 @@ static __weak QBController *QBActiveSearchPlayback;
     [self updateDiagnosticPair];return YES;
 }
 - (void)moveDiagnosticPair:(UILongPressGestureRecognizer *)gesture {
-    UIView *root=self.feed.viewIfLoaded;
+    UIView *root=[self overlayRoot];
     CGRect safe=root.safeAreaLayoutGuide.layoutFrame;
     if(gesture.state==UIGestureRecognizerStateBegan){
         if(!root.window||self.diagnosticPair.hidden||self.dragging||CGRectIsEmpty(safe))return;
@@ -2424,7 +2446,7 @@ static __weak QBController *QBActiveSearchPlayback;
     QBTraceRecordAt(@"Search",state,nil,visit.number,nil,CACurrentMediaTime());
 }
 - (void)updateDiagnosticPair {
-    UIView *root=self.feed.viewIfLoaded;
+    UIView *root=[self overlayRoot];
     BOOL surface=self.searchPlayback?self.searchDiagnosticSurface:
         (self.liveHostPlayback?QBLiveOpenedSurface(self.feed):QBVerifiedForYou(self.feed));
     CGRect safe=root.safeAreaLayoutGuide.layoutFrame;
@@ -2507,9 +2529,9 @@ static __weak QBController *QBActiveSearchPlayback;
             CGPointMake(CGRectGetMaxX(safe)-size.width-12,CGRectGetMinY(safe)+(flag?200:249));
         self.diagnosticPair.hidden=![self placeDiagnosticPairNear:preferred safeArea:safe];
     }
-    self.diagnosticButton.enabled=(self.button.enabled||(self.searchPlayback&&
-        (self.searchInlineLive?[self visibleLiveHost]!=nil:[self stableSearchPlayback])))&&
-        !self.busy&&!self.feedbackActive&&!self.dragging;
+    // Recording the visible surface is independent of whether it is safe to block.
+    self.diagnosticButton.enabled=self.searchPlayback?surface&&!self.dragging:
+        self.button.enabled&&!self.busy&&!self.feedbackActive&&!self.dragging;
     if(self.searchPlayback)[self traceSearchDiagnosticVisibility:
         self.diagnosticPair.hidden?@"Search diagnostic placement unavailable":@"Search diagnostic controls visible" flag:flag quick:quick];
     [self refreshDiagnosticUploadIndicator];
@@ -2527,12 +2549,14 @@ static __weak QBController *QBActiveSearchPlayback;
         QBPreviewReport(window,presenter,root);
 }
 - (void)updatePlacement{
-    UIView *root=self.feed.viewIfLoaded;
+    UIView *root=[self overlayRoot];
     if(!root||!self.blockPosition||self.dragging)return;
     CGRect safe=root.safeAreaLayoutGuide.layoutFrame;
     if(CGRectIsEmpty(safe))return;
     CGRect movement=[self movementBoundsInView:root];
-    CGRect avatar=self.liveHostPlayback?CGRectNull:QBFeedAvatarFrame(root);
+    UIView *playback=self.feed.viewIfLoaded;
+    CGRect avatar=self.liveHostPlayback?CGRectNull:QBFeedAvatarFrame(playback);
+    if(!CGRectIsNull(avatar)&&playback!=root)avatar=[playback convertRect:avatar toView:root];
     CGPoint anchor=CGRectIsNull(avatar)
         ? QBClampOrigin(CGPointMake(CGRectGetMaxX(safe)-QBButtonSize-12,
                                     fmax(CGRectGetMinY(safe)+78,CGRectGetHeight(root.bounds)*0.21)),movement)
@@ -2715,9 +2739,23 @@ static __weak QBController *QBActiveSearchPlayback;
     return QBMatchingTypedRoom(QBSearchInlineLiveRooms(self.feed,self.searchScroll));
 }
 - (void)markMissAndBlock:(UIButton *)sender {
-    if(!QBDeepDiagnostics()||sender!=self.diagnosticButton||!sender||sender.hidden||self.diagnosticPair.hidden||self.diagnosticPairDragging||self.busy||self.dragging||
-       self.feedbackActive||
+    if(!QBDeepDiagnostics()||sender!=self.diagnosticButton||!sender||sender.hidden||self.diagnosticPair.hidden||self.diagnosticPairDragging||self.dragging||
        UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
+    if(self.searchPlayback){
+        UIView *playback=self.feed.viewIfLoaded;
+        UIWindow *window=playback.window;
+        UIViewController *presenter=QBPresenter(window);
+        if(self!=QBActiveSearchPlayback||!self.searchDiagnosticSurface||!window.isKeyWindow||
+            !QBCenter(playback,window)||![playback isDescendantOfView:presenter.viewIfLoaded]||
+            sender.window!=window||presenter.isBeingDismissed||[presenter isKindOfClass:UIAlertController.class])return;
+        if(self.busy||self.feedbackActive||![self stableSearchPlayback]||
+            (self.searchInlineLive&&![self visibleLiveHost][@"target"])){
+            QBTraceRecordAt(@"Marked miss", [NSString stringWithFormat:@"#%lu Search | Target no longer matches",
+                (unsigned long)++QBTimelineSequence],nil,0,nil,CACurrentMediaTime());
+            [self feedbackNotice:@"Miss recorded. No verified account to block."];
+            return;
+        }
+    }else if(self.busy||self.feedbackActive)return;
     if(self.liveHostPlayback){
         NSDictionary *host=[self visibleLiveHost];
         if(self.searchLiveTileMode){
@@ -2742,7 +2780,8 @@ static __weak QBController *QBActiveSearchPlayback;
     }
     if(![self verifiedDramaSurface]){
         if(self.searchPlayback&&self.searchDiagnosticSurface&&[self stableSearchPlayback]){
-            QBFlowAt(@"Search",@"observed",@"Target no longer matches",0,++QBTimelineSequence,CACurrentMediaTime());
+            QBTraceRecordAt(@"Marked miss", [NSString stringWithFormat:@"#%lu Search | Target no longer matches",
+                (unsigned long)++QBTimelineSequence],nil,0,nil,CACurrentMediaTime());
             [self feedbackNotice:@"Miss recorded. No verified account to block."];
         }
         return;
@@ -2760,7 +2799,7 @@ static __weak QBController *QBActiveSearchPlayback;
     NSString *postID=QBPostID(post);
     NSDictionary *target=QBDirectTarget(author);
     QBFollowState follow=QBFeedFollowState(author);
-    NSDictionary *binding=!self.searchPlayback&&postID.length?QBShopPostBindings[postID]:nil;
+    NSDictionary *binding=postID.length?QBShopPostBindings[postID]:nil;
     if(!QBShopBindingMatches(target,binding[@"target"],postID,binding[@"post"],binding[@"products"]))binding=nil;
     NSString *dramaEvidence=nil;
     BOOL drama=QBVerifiedDramaSignalDetail(post,root,&dramaEvidence);
@@ -2829,7 +2868,7 @@ static __weak QBController *QBActiveSearchPlayback;
 }
 - (void)tap:(UIButton *)sender{
     if(self.busy||self.feedbackActive||self.dragging||(self.searchPlayback&&
-        (!self.searchDiagnosticSurface||self!=QBActiveSearchPlayback||![self stableSearchPlayback])))return;
+        (!sender.enabled||!self.searchDiagnosticSurface||self!=QBActiveSearchPlayback||![self stableSearchPlayback])))return;
     self.window=self.feed.view.window;
     if(!self.window||!QBVisible(self.feed.view))return;
     if(self.liveHostPlayback){
@@ -3021,7 +3060,7 @@ static __weak QBController *QBActiveSearchPlayback;
 - (BOOL)verifiedDramaSurface {
     if(QBLiveOpenedSurface(QBActiveLiveHost.feed))return NO;
     if(self.searchPlayback)return self==QBActiveSearchPlayback&&!self.searchInlineLive&&
-        self.searchDiagnosticSurface&&!self.button.hidden&&[self stableSearchPlayback];
+        self.searchDiagnosticSurface&&[self stableSearchPlayback];
     if(self!=QBActiveFeed||!QBVerifiedForYou(self.feed))return NO;
     QBController *search=QBActiveSearchPlayback;
     return !search||!QBVisible(search.feed.viewIfLoaded);
@@ -3834,7 +3873,7 @@ static void QBRefreshSearchOverlay(UIViewController *vc){
         // parent/child playback controllers of the same screen.
         for(UIView *p=root.superview;p&&eligible;p=p.superview){
             for(UIView *s in p.subviews){
-                if(s!=root&&[s isKindOfClass:UIButton.class]&&QBVisible(s)&&
+                if(s!=root&&s!=existing.button&&[s isKindOfClass:UIButton.class]&&QBVisible(s)&&
                    [s.accessibilityIdentifier isEqualToString:@"BlockTok.search.block"]){eligible=NO;break;}
             }
         }
@@ -3871,23 +3910,22 @@ static void QBRefreshSearchOverlay(UIViewController *vc){
             winner.button.hidden=YES;
             [winner updateDiagnosticPair];
         }
-        if(browsing)QBActiveSearchPlayback=existing;
+        if(browsing){
+            QBActiveSearchPlayback=existing;
+            [existing mountSearchControlsIn:presenter.viewIfLoaded];
+        }
         existing.searchDiagnosticSurface=browsing;
         if(!existing.busy&&stable){
             existing.searchInlineLive=rooms.count>0;
             existing.liveHostPlayback=existing.searchInlineLive;
             existing.button.accessibilityLabel=existing.searchInlineLive?@"BlockTok: Block LIVE host":@"BlockTok: Block account";
         }
-        BOOL transitioning=!eligible&&surface&&existing.searchScroll&&winner==existing&&
-            [existing.searchScroll isDescendantOfView:root]&&
-            (existing.searchScroll.dragging||existing.searchScroll.decelerating||existing.searchScroll.tracking||
-             (!scroll||![existing stableSearchPlayback]));
-        existing.button.hidden=!(browsing&&(eligible||transitioning));
+        existing.button.hidden=!browsing;
         existing.button.enabled=eligible&&!existing.busy&&
             (existing.searchInlineLive==(rooms.count>0));
-        [existing updateDiagnosticPair];
+        if(browsing)[existing updatePlacement];
+        else [existing updateDiagnosticPair];
         if(eligible){
-            [existing updatePlacement];
             if(existing.searchInlineLive)[existing considerSearchInlineLive];
             else if(!rooms.count){
                 QBTrackPlayback(vc,@"search",QBPostID(opened),@"Search");
@@ -4194,16 +4232,17 @@ static void QBHookSearchPlayback(void){
         @"TTKSearchMultiVideoDetailViewController",@"SearchMultiVideoDetailViewController",
         @"AWESearchViewController",@"AWESearchResultViewController",@"AWEGeneralSearchViewController",@"TTKGeneralSearchViewController",
         @"AWESearchVideoViewController",@"AWESearchVideoListDataViewController"];
-    SEL appear=@selector(viewDidAppear:),layout=@selector(viewDidLayoutSubviews);
+    SEL appear=@selector(viewDidAppear:),layout=@selector(viewDidLayoutSubviews),disappear=@selector(viewDidDisappear:);
     NSMutableArray<void (^)(void)> *install=[NSMutableArray array];
     // Capture all inherited implementations before installing any hooks.
     for(NSString *name in names){
         Class cls=NSClassFromString(name);
         if(!cls||![cls isSubclassOfClass:UIViewController.class])continue;
         Method am=class_getInstanceMethod(cls,appear),lm=class_getInstanceMethod(cls,layout);
-        if(!am||!lm)continue;
-        IMP a=method_getImplementation(am),l=method_getImplementation(lm);
-        const char *at=method_getTypeEncoding(am),*lt=method_getTypeEncoding(lm);
+        Method dm=class_getInstanceMethod(cls,disappear);
+        if(!am||!lm||!dm)continue;
+        IMP a=method_getImplementation(am),l=method_getImplementation(lm),d=method_getImplementation(dm);
+        const char *at=method_getTypeEncoding(am),*lt=method_getTypeEncoding(lm),*dt=method_getTypeEncoding(dm);
         [install addObject:[^{
             IMP newA=imp_implementationWithBlock(^(UIViewController *vc,BOOL animated){
                 ((void(*)(id,SEL,BOOL))a)(vc,appear,animated);
@@ -4221,6 +4260,17 @@ static void QBHookSearchPlayback(void){
                 }
                 else if(QBSearchContext(vc))QBRefreshSearchOverlay(vc);
             });
+            IMP newD=imp_implementationWithBlock(^(UIViewController *vc,BOOL animated){
+                ((void(*)(id,SEL,BOOL))d)(vc,disappear,animated);
+                QBController *controller=objc_getAssociatedObject(vc,&QBKey);
+                if(!controller.searchPlayback)return;
+                controller.searchDiagnosticSurface=NO;
+                controller.button.hidden=YES;
+                controller.diagnosticPair.hidden=YES;
+                [controller.diagnosticPair removeFromSuperview];
+                if(QBActiveSearchPlayback==controller)QBActiveSearchPlayback=nil;
+            });
+            class_replaceMethod(cls,disappear,newD,dt);
             class_replaceMethod(cls,appear,newA,at);
             class_replaceMethod(cls,layout,newL,lt);
         } copy]];
@@ -4719,8 +4769,9 @@ static QBController *QBDiagPlayback(UIWindow *window) {
         QBController *control=candidate;
         UIView *root=control.feed.viewIfLoaded;
         if(!root.window||(window&&root.window!=window)||!QBVisible(root)||!QBCenter(root,root.window))continue;
+        if(control.liveHostPlayback&&!control.searchPlayback&&!QBLiveOpenedSurface(control.feed))continue;
         if(!control.liveHostPlayback&&!control.searchPlayback&&!QBVerifiedForYou(control.feed))continue;
-        if(control.searchPlayback&&control.button.hidden)continue;
+        if(control.searchPlayback&&!control.searchDiagnosticSurface)continue;
         return control;
     }
     return nil;
@@ -4733,7 +4784,7 @@ static NSDictionary *QBDiagPlaybackState(QBController *control) {
     if(!control)return @{};
     UIViewController *vc=control.feed;
     NSString *identity=nil;
-    if(control.liveHostPlayback)identity=QBCurrentLiveHost(vc)[@"room"];
+    if(control.liveHostPlayback)identity=[control visibleLiveHost][@"room"];
     else identity=QBPostID(QBCurrentPost(vc,control.searchPlayback));
     UIViewController *presenter=QBPresenter(vc.viewIfLoaded.window);
     return @{@"surface":QBDiagSurface(control),@"id":identity?:@"",
