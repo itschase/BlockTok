@@ -21,6 +21,7 @@ def between(start, stop, source=SOURCE):
 # Deliberately exclude UIKit, method hooks and the request itself.
 FUNCTIONS = (
     between("static id QBGet(", "static NSString *QBNorm(")
+    + between("static NSString *QBNorm(", "static BOOL QBVisible(")
     + between("static NSString *QBPostID(", "static char QBCellModelKey;")
     + between("static BOOL QBModelsMatch(", "static BOOL QBCenter(")
     + between("static NSString *QBConsistentID(", "static const char *QBType(")
@@ -28,7 +29,8 @@ FUNCTIONS = (
     + between("static NSString *QBLivePositiveInteger(", "static char QBLiveAppearanceKey;")
     + between("static NSString *const QBLiveShoppingPreferenceKey", "static NSString *const QBUnifiedShopPreferenceKey")
     + between("static NSString *const QBUnifiedShopPreferenceKey", "static BOOL QBLiveShoppingConfigured(")
-    + between("static BOOL QBHasFeedShopAttempt(", "static NSMutableOrderedSet<NSArray<NSString *> *> *QBConfirmedManualFeedBlocks")
+    + between("static BOOL QBHasFeedShopAttempt(", "static BOOL QBConfirmedRepeatMayPage(")
+    + between("static BOOL QBConfirmedRepeatMayPage(", "// Session-scoped:")
     + between("static BOOL QBExplicitStatus(", "static BOOL QBSubmitBlock(")
     + between("static NSString *QBDecimalID(", "static void QBSetLiveCheck(")
     + between("static NSNumber *QBStructureAttachmentFlag(", "static NSString *QBStructureClass(", STRUCTURE)
@@ -63,6 +65,15 @@ static NSData *fixtureJSON(id value) {
 
 static void checkPublicFlagProjection(void) {
     NSDictionary *creator=QBDirectTarget(@{@"userID":@"4321",@"secUid":@"creator-A",@"uniqueID":@"artist.a"});
+    NSOrderedSet *confirmed=[NSOrderedSet orderedSetWithObject:@[@"actor-A",@"4321"]];
+    check(QBConfirmedRepeatMayPage(confirmed,@"actor-A",@"4321",@"next-post",@[@"actor-A",@"4321",@"first-post"]),
+        "another post from a confirmed creator may advance");
+    check(!QBConfirmedRepeatMayPage(confirmed,@"actor-A",@"4321",@"next-post",@[@"actor-A",@"4321",@"next-post"]),
+        "no repeated advance from the same post");
+    check(!QBConfirmedRepeatMayPage(confirmed,@"actor-B",@"4321",@"next-post",nil)&&
+          !QBConfirmedRepeatMayPage(confirmed,@"actor-A",@"9876",@"next-post",nil)&&
+          !QBConfirmedRepeatMayPage(confirmed,@"actor-A",@"4321",nil,nil),
+        "account changes, unconfirmed attempts and unknown posts cannot advance");
     NSDictionary *same=QBDirectTarget(@{@"userID":@"4321",@"secUid":@"creator-A",@"uniqueID":@"artist.a"});
     NSDictionary *sameName=QBDirectTarget(@{@"userID":@"9876",@"secUid":@"creator-B",@"uniqueID":@"artist.a"});
     check(QBFlagMatches(@"visible-post-a",creator,@"visible-post-a",same),"Flag binds a repeated observation of the same item and creator");
@@ -101,6 +112,17 @@ static void checkPublicFlagProjection(void) {
     NSDictionary *ui=@{@"kind":@"ui",@"surface":@"search",@"coverage":@"container_only",
         @"nodes":@[@[@"add",@"MTKView",@"AWEPlayView",@"container",@"center",@"visible",@YES]]};
     NSArray *structure=@[@1.521,@"Playback structure",@"#41 | Type: observed | search container_only",@8,ui];
+    NSArray *screen=@[@1.11,@"Flag screen snapshot",@"#41 | Type: observed | search baseline",@7,ui];
+    NSMutableArray *noisy=[NSMutableArray arrayWithObject:screen];
+    for(NSUInteger i=3;i<=630;i++)
+        [noisy addObject:@[@(i),@"Playback structure",@"#99 | Type: observed | search container_only",@8,ui]];
+    NSDictionary *focused=QBRedactedReportWithSources(noisy,@[mark],@"1.3.1",@"48.1.0",@"27.2.1",nil,nil,NULL);
+    NSArray *focusedRows=focused[@"events"];
+    NSPredicate *flagStructure=[NSPredicate predicateWithBlock:^BOOL(NSArray *row,__unused NSDictionary *bindings){
+        return [row[1] isEqual:@"structure"]&&[row[3] isEqual:@41]&&[row[6] isEqual:ui];
+    }];
+    check(focusedRows.count<=600&&[focusedRows filteredArrayUsingPredicate:flagStructure].count==1,
+        "Flag-linked screen structure survives busy-session trimming with its operation and valid attachment");
     NSMutableArray *recent=[NSMutableArray arrayWithArray:@[settled,sent,structure,sent,@[@2,@"Unclassified private text",@"user@example.invalid"]]];
     for(NSUInteger i=2;i<=630;i++)
         [recent addObject:@[@(i),@"BlockTok network",@"HTTP response completed | Diag: HTTP 2xx response"]];
@@ -159,6 +181,24 @@ static void checkPublicationReceipts(void) {
         check(!QBPublicationReceipt(batch,fixtureResponse(200,nil),fixtureJSON(forged)),
               "false, partial or mismatched receipts never acknowledge rows");
     }
+    NSDictionary *secondReport=QBRedactedReport(@[
+        @[@1,@"Search", @"#7 | Type: observed",@4],
+        @[@2,@"For You", @"#8 | Type: observed",@5]
+    ],@[],@"1.3.0",@"48.1.0",@"27.2.1");
+    NSDictionary *original=QBMakePublicationBatch(secondReport,@[],@"12345678-1234-4234-a234-123456789012",4);
+    NSDictionary *reject=@{@"error":@"invalid_report",@"invalidRows":@[@1]};
+    NSDictionary *repaired=QBRepairPublication(original,QBInvalidPublication(fixtureResponse(400,nil),fixtureJSON(reject)));
+    check([repaired[@"sequence"] isEqual:@4]&&[repaired[@"submission"] isEqual:original[@"submission"]]&&
+          ![repaired[@"digest"] isEqual:original[@"digest"]]&&[repaired[@"rows"] isEqual:@1]&&
+          [repaired[@"report"][@"events"][0] isEqual:secondReport[@"events"][0]],
+          "an explicit schema rejection retries the same ordinal with every non-rejected event intact");
+    check(!QBRepairPublication(repaired,reject)&&
+          !QBInvalidPublication(fixtureResponse(409,nil),fixtureJSON(reject))&&
+          !QBInvalidPublication(fixtureResponse(503,nil),fixtureJSON(reject)),
+          "retry mutates the body only once and never for an ambiguous publication response");
+    NSDictionary *fallback=QBRepairPublication(original,@{@"error":@"invalid_report"});
+    check([fallback[@"rows"] isEqual:@2]&&[fallback[@"report"][@"events"][0][4] count]==0,
+          "older receivers get the safe core of all non-structural timeline rows");
     check(QBPublicationRetry(fixtureResponse(429,nil))==30&&
           QBPublicationRetry(fixtureResponse(429,@{@"Retry-After":@"60"}))==60&&
           QBPublicationRetry(fixtureResponse(503,@{@"Retry-After":@"999999"}))==86400,
@@ -169,6 +209,13 @@ int main(void) {
     @autoreleasepool {
         checkPublicFlagProjection();
         checkPublicationReceipts();
+        check([QBLiveChoiceForExactLabel(@"Not interested in this LIVE") isEqual:@"LIVE choice: this stream"]&&
+              [QBLiveChoiceForExactLabel(@"Not interested in this LIVE creator") isEqual:@"LIVE choice: this creator"]&&
+              [QBLiveChoiceForExactLabel(@"Not interested in any LIVE streams") isEqual:@"LIVE choice: all streams"]&&
+              !QBLiveChoiceForExactLabel(@"Not interested")&&
+              !QBLiveChoiceForExactLabel(@"Not interested in this LIVE - other text"),
+              "native options are distinguished without guessing from generic buttons or copying UI text");
+
         NSArray *layoutFlags=@[QBStructureAttachmentFlag(YES),QBStructureAttachmentFlag(NO)];
         NSArray *wireFlags=[NSJSONSerialization JSONObjectWithData:fixtureJSON(layoutFlags) options:0 error:NULL];
         check(wireFlags.count==2&&CFGetTypeID((__bridge CFTypeRef)wireFlags[0])==CFBooleanGetTypeID()&&
@@ -222,6 +269,51 @@ int main(void) {
         check(QBResolveVisibleModels(@[visible],nil,YES)==visible, "one corroborated search video is usable");
         check(QBResolveVisibleModels(@[visible],otherPost,YES)==nil, "a conflicting direct model is rejected by the strict resolver");
         check(QBResolveSearchPlaybackModels(@[otherPost])==otherPost, "settled search targets the new centered result independently of the launcher");
+        check(QBChooseSearchContent(YES,YES,NO,YES,YES)==QBSearchContentPost,
+            "a recorded Search Shop video is not redirected to a cached LIVE host");
+        check(QBChooseSearchContent(YES,YES,YES,YES,YES)==QBSearchContentRoom,
+            "actual native LIVE playback with a typed room takes precedence over video-shaped views");
+        check(QBChooseSearchContent(YES,YES,YES,NO,YES)==QBSearchContentUnknown,
+            "real LIVE playback without a room never targets the video author");
+        check(QBChooseSearchContent(YES,NO,NO,YES,YES)==QBSearchContentUnknown,
+            "a cached room and generic live flag alone cannot select a host");
+        check(QBResolveDisplayedSearchPost(YES,otherPost,nil)==otherPost,
+            "TikTok's current displaying post identifies the author even without a populated cell-model getter");
+        check(QBResolveDisplayedSearchPost(NO,otherPost,nil)==nil,
+            "a model without the registered displaying cell never authorizes a Search action");
+        check(QBResolveDisplayedSearchPost(YES,otherPost,visible)==nil,
+            "a different post on the live cell invalidates the controller target");
+        NSDictionary *queuedCreator=@{@"user_id":@"target",@"handle":@"creator"};
+        check(QBFeedQueueStillValid(YES,YES,10,15,@"actor",@"actor",@"post",@"post",queuedCreator,queuedCreator),
+            "a short-lived recorded post keeps its already verified creator while the user swipes");
+        check(!QBFeedQueueStillValid(YES,YES,15,15,@"actor",@"actor",@"post",@"post",queuedCreator,queuedCreator)&&
+            !QBFeedQueueStillValid(YES,NO,10,15,@"actor",@"actor",@"post",@"post",queuedCreator,queuedCreator)&&
+            !QBFeedQueueStillValid(NO,YES,10,15,@"actor",@"actor",@"post",@"post",queuedCreator,queuedCreator)&&
+            !QBFeedQueueStillValid(YES,YES,10,15,@"actor",@"other",@"post",@"post",queuedCreator,queuedCreator)&&
+            !QBFeedQueueStillValid(YES,YES,10,15,@"actor",@"actor",@"post",@"replacement",queuedCreator,queuedCreator),
+            "expiry, switching accounts or posts, leaving playback, and disabling the rule cancel queued work");
+        check([QBBlockConfirmationText(queuedCreator,@"TikTok Shop") isEqual:@"creator blocked (TikTok Shop)"]&&
+            [QBBlockConfirmationText(@{@"handle":@"@creator"},@"TikTok Shop") isEqual:@"@creator blocked (TikTok Shop)"],
+            "confirmation preserves the native handle without adding an extra at-sign");
+        NSArray *paced=@[@{@"postID":@"older",@"expires":@28},@{@"postID":@"visible",@"expires":@32}];
+        check(QBFeedQueuePreferredIndex(paced,@"visible",17)==1&&QBFeedQueuePreferredIndex(paced,@"visible",21)==0&&
+            QBFeedQueuePreferredIndex(paced,@"something-else",17)==0,
+            "current post gets priority unless the oldest candidate needs the next slot");
+        check(QBConfirmedSearchPageMatches(@"post-a",nil,NO,@"post-a",YES),
+            "a confirmed block can advance the exact same native post even if author metadata was cleared");
+        check(!QBConfirmedSearchPageMatches(@"post-a",nil,NO,@"post-b",YES)&&
+            !QBConfirmedSearchPageMatches(@"post-a",nil,NO,@"post-a",NO),
+            "a new native post or recycled cell cannot inherit a prior advance");
+        check(QBSearchMayRetryAdvance(YES,YES,NO,2,2,@"post-a",@"post-a"),
+            "a declined or unsettled Search advance can retry on the same confirmed item");
+        check(!QBSearchMayRetryAdvance(YES,YES,NO,2,3,@"post-a",@"post-a")&&
+            !QBSearchMayRetryAdvance(YES,YES,NO,2,2,@"post-a",@"post-b")&&
+            !QBSearchMayRetryAdvance(YES,NO,NO,2,2,@"post-a",@"post-a"),
+            "swiping, displayed item changes, or lost authorization cancel a deferred advance");
+        check(QBResolveSearchPageModels(@[otherPost],nil)==otherPost, "a registered Search page targets its own model before visiting a profile");
+        check(QBResolveSearchPageModels(@[visible,otherPost],nil)==nil, "conflicting live getters on the registered page fail closed");
+        check(QBResolveSearchPageModels(@[],visible)==nil, "a stale cached model alone cannot prove the new registered page");
+
         check(QBResolveSearchPlaybackModels(@[visible,otherPost])==nil, "two different visible search results are not actionable");
         check(QBResolveSearchPlaybackModels(@[])==nil, "search grid or empty playback cannot produce a target");
         check(QBMayAutoBlockDramaProfile(@"owner",@"owner",@"other",YES), "an exact categorized opened profile may qualify");
@@ -232,6 +324,22 @@ int main(void) {
         check(QBFeedbackPostMatches(@"1",@"1"), "native feedback remains on the original post");
         check(!QBFeedbackPostMatches(@"1",@"2"), "scrolling cancels feedback");
         check(!QBFeedbackPostMatches(@"",@"")&&!QBFeedbackPostMatches(@"1",nil), "missing post IDs cannot send feedback");
+        NSDictionary *retryTarget=QBDirectTarget(a);
+        check(QBShopEvidenceRetryMatches(@"actor",@"actor",@"post",@"post",retryTarget,retryTarget,3,3),
+              "late proof may only retry observation of the same settled post and account");
+        check(!QBShopEvidenceRetryMatches(@"actor",@"actor",@"post",@"new",retryTarget,retryTarget,3,3)&&
+              !QBShopEvidenceRetryMatches(@"actor",@"actor",@"post",@"post",retryTarget,QBDirectTarget(different),3,3)&&
+              !QBShopEvidenceRetryMatches(@"actor",@"new",@"post",@"post",retryTarget,retryTarget,3,3)&&
+              !QBShopEvidenceRetryMatches(@"actor",@"actor",@"post",@"post",retryTarget,retryTarget,3,4),
+              "late proof cannot move between posts, creators, accounts or playback generations");
+        NSDictionary *shopDiagnostics=QBRedactedReport(@[
+            @[@1,@"Search · Shop",@"#1 | Type: skipped | Diag: Shop anchor owner mismatch",@6],
+            @[@2,@"For You · Shop",@"#2 | Type: skipped | Diag: Shop proof not first-party",@7]
+        ],@[],@"1.3.0",@"48.1.0",@"27.2.1");
+        NSArray *shopRows=shopDiagnostics[@"events"];
+        check(shopRows.count==2&&[shopRows[0][4] isEqual:@[@"Shop anchor owner mismatch",@"Search"]]&&
+              [shopRows[1][4] isEqual:@[@"Shop proof not first-party",@"For You"]],
+              "the public report distinguishes surface and rejection reason without exposing content or account identifiers");
         NSDictionary *rendererProof=@{@"renderer":@YES,@"post":@"1",@"target":QBDirectTarget(a),@"products":@[@"123"]};
         check(QBKeepShopRendererBinding(rendererProof,@"1",QBDirectTarget(a)), "weaker callback cannot discard exact renderer proof");
         check(!QBKeepShopRendererBinding(rendererProof,@"2",QBDirectTarget(a)), "different post cannot reuse renderer proof");
@@ -440,6 +548,27 @@ int main(void) {
         check(QBSeparateShopSaved(reopened,@"account-a",NO)&&QBSeparateShopSaved(reopened,@"account-a",YES),"carry the explicit combined choice into the two switches");
         QBSaveSeparateShop(defaults,@"account-a",NO,NO);
         check(!QBSeparateShopSaved(reopened,@"account-a",NO)&&QBSeparateShopSaved(reopened,@"account-a",YES),"turning off For You Shop does not change LIVE");
+        QBSaveSeparateShop(defaults,@"account-a",NO,YES);
+        NSArray *diagnosticKeys=@[@"com.itschase.blocktok.deep-diagnostics.v1",
+            @"com.itschase.blocktok.show-flag.v1",@"com.itschase.blocktok.show-quick-send.v1",
+            @"com.itschase.blocktok.automatic-public-reporting.v1"];
+        for(NSUInteger toggles=0;toggles<16;toggles++){
+            for(NSUInteger i=0;i<3;i++)[defaults setBool:(toggles&(1u<<i))!=0 forKey:diagnosticKeys[i]];
+            [defaults setObject:(toggles&8)?@"allow":@"deny" forKey:diagnosticKeys[3]];
+            check(QBSeparateShopSaved(reopened,@"account-a",NO)&&QBFeedShopMayRun(reopened,@"account-a"),
+                "all four diagnostic switches are independent of the For You Shop setting and runtime");
+        }
+        QBSetFeedShopPaused(defaults,@"account-a",YES);
+        check(QBSeparateShopSaved(reopened,@"account-a",NO)&&QBFeedShopPaused(reopened,@"account-a")&&
+            !QBFeedShopMayRun(reopened,@"account-a"),"unconfirmed block pauses runtime while preserving saved preference across reopen");
+        check(QBSeparateShopSaved(reopened,@"account-a",YES)&&QBFeedShopMayRun(reopened,@"account-b"),
+            "a pause does not affect LIVE or another account");
+        QBSetFeedShopPaused(defaults,@"account-a",NO);
+        check(QBFeedShopMayRun(reopened,@"account-a"),"explicit resume clears transport pause");
+        QBSaveSeparateShop(defaults,@"account-a",NO,NO);
+        QBSetFeedShopPaused(defaults,@"account-a",NO);
+        check(!QBFeedShopMayRun(reopened,@"account-a")&&!QBFeedShopMayRun(reopened,nil),
+            "clearing a pause cannot enable an opted-out or signed-out account");
         [defaults removePersistentDomainForName:domain];
         NSMutableSet *shopAttempts=[NSMutableSet set];
         for(NSUInteger i=0;i<12;i++)[shopAttempts addObject:@[@"actor",[@(i) stringValue]]];

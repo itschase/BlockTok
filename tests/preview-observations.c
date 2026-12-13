@@ -16,10 +16,10 @@ int main(void) {
     QBUploadBegin(&upload,10);
     assert(QBUploadCurrentPhase(upload,11)==QBUploadSending);
     // Reading presentation state after reappearance cannot restage the upload.
-    assert(QBUploadCurrentPhase(upload,24)==QBUploadSending);
-    assert(upload.pending==1 && upload.sendingUntil==25);
-    QBUploadFinish(&upload,24,1);
-    assert(QBUploadCurrentPhase(upload,25)==QBUploadReceived);
-    assert(QBUploadCurrentPhase(upload,32)==QBUploadIdle);
+    assert(QBUploadCurrentPhase(upload,14)==QBUploadSending);
+    assert(upload.pending==1 && upload.sendingUntil==15);
+    QBUploadFinish(&upload,14,1);
+    assert(QBUploadCurrentPhase(upload,15)==QBUploadReceived);
+    assert(QBUploadCurrentPhase(upload,22)==QBUploadIdle);
     return 0;
 }

@@ -132,6 +132,70 @@ static void QBRecordStructure(QBVisibleVisit *visit, NSString *surface, NSString
         @{@"kind":@"ui",@"surface":surface,@"coverage":coverage,@"nodes":nodes},CACurrentMediaTime());
 }
 
+// An explicit Flag can take a deeper one-shot sample than the periodic delta.
+// Record only runtime symbols, roles, and coarse positions. No label values,
+// accessibility descriptions, images, identifiers, frame coordinates or input.
+static void QBFlagScreenSnapshot(UIView *root, NSString *surface, NSUInteger visit, NSUInteger operation) {
+    UIWindow *window=root.window;
+    if(!operation||!QBDeepDiagnostics()||!window.isKeyWindow||
+       UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||!QBVisible(root))return;
+    if([QBStructureClass(root) hasPrefix:@"OECTuring"])return;
+    CFTimeInterval deadline=CACurrentMediaTime()+0.007;
+    NSMutableArray<UIView *> *queue=[NSMutableArray arrayWithObject:root];
+    NSMutableArray<NSValue *> *clips=[NSMutableArray arrayWithObject:[NSValue valueWithCGRect:window.bounds]];
+    NSMutableArray *high=[NSMutableArray array],*normal=[NSMutableArray array];
+    NSMutableSet *seen=[NSMutableSet set];
+    BOOL truncated=NO,opaque=NO,auction=NO;
+    for(NSUInteger i=0;i<queue.count;i++){
+        if(CACurrentMediaTime()>deadline){truncated=YES;break;}
+        UIView *view=queue[i];
+        if(view.hidden||view.alpha<0.05||view.window!=window)continue;
+        CGRect clip=clips[i].CGRectValue,frame=[view convertRect:view.bounds toView:window];
+        CGRect visible=CGRectIntersection(frame,clip);
+        if(CGRectIsNull(visible)||CGRectIsEmpty(visible))continue;
+        NSString *kind=QBStructureClass(view);
+        NSString *role=QBStructureRole(view,kind,view==root);
+        if([kind hasPrefix:@"OECTuring"]){opaque=YES;continue;}
+        if([kind hasPrefix:@"BlockTok"]||[kind hasPrefix:@"QB"])continue;
+        BOOL live=[kind containsString:@"IESLive"]||[kind containsString:@"TTKLive"]||[kind containsString:@"Lyrax"];
+        if(live&&([kind containsString:@"Bid"]||[kind containsString:@"Auction"]))role=@"auction_candidate";
+        else if(live&&!role)role=@"overlay";
+        if(role){
+            NSString *parent=QBStructureClass(view.superview),*region=QBStructureRegion(visible,window.bounds);
+            NSString *key=[NSString stringWithFormat:@"%@/%@/%@",kind,parent,region];
+            if(![seen containsObject:key]){
+                [seen addObject:key];
+                NSArray *row=@[@"add",kind,parent,role,region,@"visible",QBStructureAttachmentFlag(YES)];
+                BOOL distinctive=live||[role isEqual:@"auction_candidate"]||[role isEqual:@"commerce"]||
+                    [role isEqual:@"player"]||view==root;
+                NSMutableArray *bucket=distinctive?high:normal;
+                if(bucket.count<24)[bucket addObject:row];else truncated=YES;
+                if([role isEqual:@"auction_candidate"])auction=YES;
+            }
+        }
+        if([kind hasPrefix:@"WK"]){opaque=YES;continue;}
+        CGRect childClip=view.clipsToBounds?visible:clip;
+        for(UIView *child in [view.subviews reverseObjectEnumerator]){
+            if(queue.count>=288){truncated=YES;break;}
+            [queue addObject:child];
+            [clips addObject:[NSValue valueWithCGRect:childClip]];
+        }
+    }
+    NSArray *all=[high arrayByAddingObjectsFromArray:normal];
+    NSUInteger limit=MIN(all.count,24);
+    NSString *coverage=(truncated||all.count>limit)?@"truncated":(opaque?@"container_only":@"baseline");
+    for(NSUInteger offset=0;offset<MAX(limit,(NSUInteger)1);offset+=12){
+        NSArray *nodes=limit?[all subarrayWithRange:NSMakeRange(offset,MIN((NSUInteger)12,limit-offset))]:@[];
+        NSString *entry=[NSString stringWithFormat:@"#%lu | Type: observed | %@ %@",(unsigned long)operation,surface,coverage];
+        QBTraceRecordAt(@"Flag screen snapshot",entry,nil,visit,
+            @{@"kind":@"ui",@"surface":surface,@"coverage":coverage,@"nodes":nodes},CACurrentMediaTime());
+    }
+    if(auction){
+        NSString *lane=[surface isEqual:@"live"]?@"LIVE":([surface isEqual:@"search"]?@"Search":@"For You");
+        QBFlowAt(lane,@"not_verified",@"Auction structure observed; proof unavailable",visit,operation,CACurrentMediaTime());
+    }
+}
+
 static void QBSampleStructure(QBVisibleVisit *visit, UIView *root, NSString *surface, NSUInteger operation) {
     if(!root||!root.window||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive){
         if(![visit.coverage isEqual:@"not_inspected"])QBRecordStructure(visit,surface,@"not_inspected",@[],operation);
