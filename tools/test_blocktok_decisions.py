@@ -29,7 +29,7 @@ FUNCTIONS = (
     + between("static NSString *QBLivePositiveInteger(", "static char QBLiveAppearanceKey;")
     + between("static NSString *const QBLiveShoppingPreferenceKey", "static NSString *const QBUnifiedShopPreferenceKey")
     + between("static NSString *const QBUnifiedShopPreferenceKey", "static BOOL QBLiveShoppingConfigured(")
-    + between("static BOOL QBHasFeedShopAttempt(", "static NSMutableOrderedSet<NSArray<NSString *> *> *QBConfirmedManualFeedBlocks")
+    + between("static BOOL QBHasFeedShopAttempt(", "static BOOL QBConfirmedRepeatMayPage(")
     + between("static BOOL QBConfirmedRepeatMayPage(", "// Session-scoped:")
     + between("static BOOL QBExplicitStatus(", "static BOOL QBSubmitBlock(")
     + between("static NSString *QBDecimalID(", "static void QBSetLiveCheck(")

@@ -10,6 +10,8 @@ This is the permanent release history. Dates are UTC. Version numbers marked **d
 - Separate Search diagnostics visibility from account verification so a LIVE preview can still be inspected while its host loads.
 - Recheck Search Shop entries using same-post, first-party product evidence.
 - Use the native Search pager after a confirmed block when available; do not partially scroll unsupported players.
+- Skip repeat posts from a creator whose block was confirmed in the current session, without sending another block request.
+- Check the next settled video sooner and retain the existing cooldown for new blocks.
 
 ## BlockTok 1.2.0–1.2.75
 
