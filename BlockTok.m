@@ -4597,6 +4597,9 @@ static NSString *QBDiagTransition(NSDictionary *before,NSDictionary *after) {
     return [before[@"id"] isEqual:after[@"id"]]?@"same post or room":@"post or room changed";
 }
 static NSUInteger QBInteractionSequence,QBFeedbackSequence,QBPresentationSequence;
+static NSString *QBLastNativeLiveChoice;
+static NSUInteger QBLastNativeLiveChoiceOperation;
+static CFTimeInterval QBLastNativeLiveChoiceAt;
 #import "BlockTokFeedbackObservation.h"
 
 static void QBTraceLiveFeedbackSample(NSUInteger ticket, NSDictionary *before, BOOL finalSample) {
@@ -4616,6 +4619,18 @@ static void QBTraceFeedbackStage(NSString *stage, id model, BOOL sampleOutcome, 
     if(!NSThread.isMainThread||!QBDeepDiagnostics())return;
     QBController *control=QBDiagPlayback(nil);
     NSDictionary *before=sampleOutcome?QBDiagPlaybackState(control):nil;
+    NSString *selector=nil;
+    if(liveHint&&QBLastNativeLiveChoice&&CACurrentMediaTime()-QBLastNativeLiveChoiceAt<=1.25){
+        if([stage hasPrefix:@"IESLiveMTDislikeApi.dislikeRoomWithEnterFrom:"])
+            selector=@"dislikeRoomWithEnterFrom:enterMethod:completion:";
+        else if([stage hasPrefix:@"IESLiveRoomSlideViewModel.clickDislikeActionInRoom:"])
+            selector=@"clickDislikeActionInRoom:";
+        else if([stage hasPrefix:@"IESLiveRoomSlideViewModel.clickDislikeActionInSharePanel:"])
+            selector=@"clickDislikeActionInSharePanel:";
+        if(selector)QBIncident(@"Native feedback",[NSString stringWithFormat:
+            @"#%lu LIVE | Type: requested | Diag: %@ | Native selector: %@",
+            (unsigned long)QBLastNativeLiveChoiceOperation,QBLastNativeLiveChoice,selector],nil);
+    }
     NSUInteger ticket=sampleOutcome?++QBFeedbackSequence:0;
     NSString *scope=liveHint?@"LIVE":QBDiagSurface(control);
     NSString *post=QBDecimalID(QBPostID(model));
@@ -5118,8 +5133,11 @@ static void QBObserveNativeLiveMenuTouch(UIView *view, UIWindow *window) {
     if(choices.count!=1)return;
     // Observed user touch on the exact native option; a dismissal is not a
     // server receipt. No native callback, user identity or arbitrary UI text.
+    QBLastNativeLiveChoice=choices.anyObject;
+    QBLastNativeLiveChoiceOperation=++QBFeedbackSequence;
+    QBLastNativeLiveChoiceAt=CACurrentMediaTime();
     QBIncident(@"Native feedback",[NSString stringWithFormat:
-        @"#%lu LIVE | Type: observed | Diag: %@",(unsigned long)++QBFeedbackSequence,choices.anyObject],nil);
+        @"#%lu LIVE | Type: observed | Diag: %@",(unsigned long)QBLastNativeLiveChoiceOperation,QBLastNativeLiveChoice],nil);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{
         if(QBDeepDiagnostics())QBQuickAppendSessionReport(); // existing explicit opt-in and rate limits
     });
