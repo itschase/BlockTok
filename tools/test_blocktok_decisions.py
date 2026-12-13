@@ -267,6 +267,12 @@ int main(void) {
             "real LIVE playback without a room never targets the video author");
         check(QBChooseSearchContent(YES,NO,NO,YES,YES)==QBSearchContentUnknown,
             "a cached room and generic live flag alone cannot select a host");
+        check(QBResolveDisplayedSearchPost(YES,otherPost,nil)==otherPost,
+            "TikTok's current displaying post identifies the author even without a populated cell-model getter");
+        check(QBResolveDisplayedSearchPost(NO,otherPost,nil)==nil,
+            "a model without the registered displaying cell never authorizes a Search action");
+        check(QBResolveDisplayedSearchPost(YES,otherPost,visible)==nil,
+            "a different post on the live cell invalidates the controller target");
         check(QBResolveSearchPageModels(@[otherPost],nil)==otherPost, "a registered Search page targets its own model before visiting a profile");
         check(QBResolveSearchPageModels(@[visible,otherPost],nil)==nil, "conflicting live getters on the registered page fail closed");
         check(QBResolveSearchPageModels(@[],visible)==nil, "a stale cached model alone cannot prove the new registered page");

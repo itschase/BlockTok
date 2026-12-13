@@ -152,6 +152,10 @@ static QBSearchContent QBChooseSearchContent(BOOL post, BOOL recordedPlayer, BOO
     if(room||liveHint)return QBSearchContentUnknown;
     return post?QBSearchContentPost:QBSearchContentUnknown;
 }
+static id QBResolveDisplayedSearchPost(BOOL boundCell,id displayed,id cellPost) {
+    if(!boundCell||!QBPostID(displayed).length||!QBAuthor(displayed))return nil;
+    return !cellPost||QBModelsMatch(displayed,cellPost)?displayed:nil;
+}
 static id QBResolveSearchPageModels(NSArray *pageModels, id cachedWhenUnconfigured) {
     // Search cells can recycle before a cached configure hook is refreshed.
     // If the actual registered cell has live model getters, only those can
@@ -186,11 +190,42 @@ static UIView *QBSearchCenteredPlaybackCell(UIScrollView *list) {
     }
     return QBCenter(page,list)?page:nil;
 }
+static UIView *QBSearchDisplayedPlaybackCell(UIViewController *feed, UIScrollView *pager) {
+    UIView *centered=QBSearchCenteredPlaybackCell(pager);
+    Class ownerClass=NSClassFromString(@"AWENewAwemeDetailTableViewController");
+    if(![feed isKindOfClass:ownerClass]||![pager isKindOfClass:UITableView.class])return centered;
+    // In TikTok 48.1 the detail presenter exposes the actual playing cell
+    // separately from its initial result and preload. Require UIKit to
+    // still own that exact cell and require visible playback geometry.
+    id displayed=QBGet(feed,@"currentDisplayingCell");
+    if(![displayed isKindOfClass:UITableViewCell.class])return centered;
+    UITableView *table=(UITableView *)pager;
+    NSIndexPath *index=[table indexPathForCell:displayed];
+    if(!index||[table cellForRowAtIndexPath:index]!=displayed||
+        ![(UIView *)displayed isDescendantOfView:table]||!QBCenter(displayed,table))return nil;
+    return displayed;
+}
 static id QBCurrentSearchPageModel(UIViewController *feed, UIView *page, BOOL *hasEvidence) {
     *hasEvidence=NO;
     if(!page)return nil;
     Class postClass=NSClassFromString(@"AWEAwemeModel");
     if(!postClass)return nil;
+    Class ownerClass=NSClassFromString(@"AWENewAwemeDetailTableViewController");
+    if([feed isKindOfClass:ownerClass]&&QBGet(feed,@"currentDisplayingCell")==page){
+        id native=QBGet(feed,@"currentDisplayingAweme");
+        if([native isKindOfClass:postClass]&&QBPostID(native).length){
+            *hasEvidence=YES;
+            id cellOwner=QBGet(page,@"viewController");
+            Class cellOwnerClass=NSClassFromString(@"AWEAwemeDetailCellViewController");
+            id bound=[cellOwner isKindOfClass:cellOwnerClass]?QBGet(cellOwner,@"model"):nil;
+            if(![bound isKindOfClass:postClass]||!QBPostID(bound).length||!QBAuthor(bound))bound=nil;
+            id agreed=QBResolveDisplayedSearchPost(YES,native,bound);
+            // Prefer the same verified post's complete author record, whichever
+            // of the two fresh native paths supplied it. Never use a profile.
+            if(agreed&&!QBDirectTarget(QBAuthor(agreed))&&QBDirectTarget(QBAuthor(bound)))return bound;
+            return agreed;
+        }
+    }
     NSMutableArray *sources=[NSMutableArray arrayWithObject:page];
     for(NSString *key in @[@"viewController",@"yy_viewController"]){
         id owner=QBGet(page,key);
@@ -264,6 +299,10 @@ static id QBCurrentSearchPageModel(UIViewController *feed, UIView *page, BOOL *h
 static QBSearchContent QBSearchPlaybackKind(UIView *page,id post,BOOL room) {
     BOOL recorded=NO,authorControl=NO,liveUI=NO;
     if(page){
+        id origin=QBGet(page,@"parentVC");
+        Class ownerClass=NSClassFromString(@"AWENewAwemeDetailTableViewController");
+        if([origin isKindOfClass:ownerClass]&&QBGet(origin,@"currentDisplayingCell")==page&&
+           QBGet(origin,@"p_currentLivePreviewPageCell")==page)liveUI=YES;
         NSMutableArray<UIView *> *nodes=[NSMutableArray arrayWithObject:page];
         for(NSUInteger i=0;i<nodes.count&&i<224;i++){
             UIView *v=nodes[i];
@@ -288,7 +327,7 @@ static QBSearchContent QBSearchPlaybackKind(UIView *page,id post,BOOL room) {
 static id QBCurrentPost(UIViewController *feed, BOOL search){
     if(!feed.isViewLoaded||!QBVisible(feed.view))return nil;
     if(search){
-        UIView *page=QBSearchCenteredPlaybackCell(QBSearchPlaybackScroll(feed,feed.viewIfLoaded));
+        UIView *page=QBSearchDisplayedPlaybackCell(feed,QBSearchPlaybackScroll(feed,feed.viewIfLoaded));
         BOOL hasEvidence=NO;
         id model=QBCurrentSearchPageModel(feed,page,&hasEvidence);
         if(hasEvidence)return model; // including a conflict, never fall back after conflicting live page evidence
@@ -1859,7 +1898,7 @@ static BOOL QBVerifiedShopSignalDetail(id post, UIView *root, BOOL search, NSStr
     BOOL recordedSearchPost=NO;
     if(search){
         UIViewController *owner=[root.nextResponder isKindOfClass:UIViewController.class]?(UIViewController *)root.nextResponder:nil;
-        UIView *page=owner?QBSearchCenteredPlaybackCell(QBSearchPlaybackScroll(owner,root)):nil;
+        UIView *page=owner?QBSearchDisplayedPlaybackCell(owner,QBSearchPlaybackScroll(owner,root)):nil;
         // Do not use a For You commerce binding to override a visible LIVE player.
         if(page){
             BOOL typedRoom=NO;
@@ -2932,7 +2971,7 @@ static __weak QBController *QBActiveSearchPlayback;
     if(!self.searchPlayback||self.busy||![self stableSearchPlayback])return QBSearchContentUnknown;
     id post=QBCurrentPost(self.feed,YES);
     BOOL room=QBSearchInlineLiveRooms(self.feed,self.searchScroll).count>0;
-    QBSearchContent kind=QBSearchPlaybackKind(QBSearchCenteredPlaybackCell(self.searchScroll),post,room);
+    QBSearchContent kind=QBSearchPlaybackKind(QBSearchDisplayedPlaybackCell(self.feed,self.searchScroll),post,room);
     self.searchInlineLive=kind==QBSearchContentRoom;
     self.liveHostPlayback=self.searchInlineLive;
     return kind;
@@ -2943,7 +2982,7 @@ static __weak QBController *QBActiveSearchPlayback;
     if(self!=QBActiveSearchPlayback||!self.searchDiagnosticSurface||![self stableSearchPlayback])return nil;
     NSArray *rooms=QBSearchInlineLiveRooms(self.feed,self.searchScroll);
     id post=QBCurrentPost(self.feed,YES);
-    if(QBSearchPlaybackKind(QBSearchCenteredPlaybackCell(self.searchScroll),post,rooms.count>0)!=QBSearchContentRoom)return nil;
+    if(QBSearchPlaybackKind(QBSearchDisplayedPlaybackCell(self.feed,self.searchScroll),post,rooms.count>0)!=QBSearchContentRoom)return nil;
     return QBMatchingTypedRoom(rooms);
 }
 static void QBRecordFlagScreen(UIView *root, NSString *surface, NSUInteger visit, NSUInteger operation) {
@@ -3141,7 +3180,7 @@ static void QBRecordFlagScreen(UIView *root, NSString *surface, NSUInteger visit
         return;
     }
     id post=QBCurrentPost(self.feed,self.searchPlayback);
-    if(self.searchPlayback&&QBSearchPlaybackKind(QBSearchCenteredPlaybackCell(self.searchScroll),post,
+    if(self.searchPlayback&&QBSearchPlaybackKind(QBSearchDisplayedPlaybackCell(self.feed,self.searchScroll),post,
         QBSearchInlineLiveRooms(self.feed,self.searchScroll).count>0)!=QBSearchContentPost){
         QBTraceStage(@"Search",@"Target no longer matches",self.feed);
         [self feedbackNotice:@"Could not verify the current Search result. No block was sent."];
@@ -3151,7 +3190,7 @@ static void QBRecordFlagScreen(UIView *root, NSString *surface, NSUInteger visit
     NSString *postID=QBPostID(post);
     if(!target||!postID.length){
         if(self.searchPlayback){
-            QBTraceStage(@"Search",QBSearchCenteredPlaybackCell(self.searchScroll)?@"Target no longer matches":@"Playback not centered",self.feed);
+            QBTraceStage(@"Search",QBSearchDisplayedPlaybackCell(self.feed,self.searchScroll)?@"Target no longer matches":@"Playback not centered",self.feed);
             [self feedbackNotice:@"TikTok hasn’t provided a verified creator for this video. No block was sent."];
         }else [self status:@"This post did not expose a verifiable account ID and username. No block was sent."];
         return;
@@ -3243,7 +3282,7 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
             UIView *pageNow=weakPage;
             if(!c||c!=QBActiveSearchPlayback||!pageNow||epoch!=c.searchBindingEpoch||gesture!=c.searchUserGesture||
                 !c.searchDiagnosticSurface||![c stableSearchPlayback]||
-                QBSearchCenteredPlaybackCell(c.searchScroll)!=pageNow)return;
+                QBSearchDisplayedPlaybackCell(c.feed,c.searchScroll)!=pageNow)return;
             QBRefreshSearchOverlay(c.feed);
         });
     }
@@ -3346,7 +3385,7 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
     if(self.searchPlayback){
         if(self!=QBActiveSearchPlayback||self.searchInlineLive||!self.searchDiagnosticSurface||![self stableSearchPlayback])return NO;
         id post=QBCurrentPost(self.feed,YES);
-        return QBSearchPlaybackKind(QBSearchCenteredPlaybackCell(self.searchScroll),post,
+        return QBSearchPlaybackKind(QBSearchDisplayedPlaybackCell(self.feed,self.searchScroll),post,
             QBSearchInlineLiveRooms(self.feed,self.searchScroll).count>0)==QBSearchContentPost;
     }
     if(self!=QBActiveFeed||!QBVerifiedForYou(self.feed))return NO;
@@ -4143,7 +4182,7 @@ static BOOL QBSearchContext(UIViewController *vc){
     return NO;
 }
 static UIScrollView *QBSearchPlaybackScroll(UIViewController *vc, UIView *root) {
-    for(NSString *key in @[@"tableView",@"collectionView",@"scrollView"]){
+    for(NSString *key in @[@"tableView",@"wrapper_tableView",@"collectionView",@"scrollView"]){
         id candidate=QBGet(vc,key);
         if(([candidate isKindOfClass:UITableView.class]||[candidate isKindOfClass:UICollectionView.class])&&
             [(UIView *)candidate isDescendantOfView:root]&&QBCenter(candidate,root))return candidate;
@@ -4199,7 +4238,7 @@ static void QBRefreshSearchOverlay(UIViewController *vc){
         NSArray *rooms=stable?QBSearchInlineLiveRooms(vc,scroll):nil;
         NSDictionary *inlineHost=QBMatchingTypedRoom(rooms);
         id opened=stable?QBCurrentPost(vc,YES):nil;
-        QBSearchContent kind=stable?QBSearchPlaybackKind(QBSearchCenteredPlaybackCell(scroll),opened,rooms.count>0):QBSearchContentUnknown;
+        QBSearchContent kind=stable?QBSearchPlaybackKind(QBSearchDisplayedPlaybackCell(vc,scroll),opened,rooms.count>0):QBSearchContentUnknown;
         eligible=(kind==QBSearchContentRoom&&inlineHost[@"target"])||
             (kind==QBSearchContentPost&&QBDirectTarget(QBAuthor(opened))!=nil);
         QBController *winner=QBActiveSearchPlayback;
@@ -4207,7 +4246,7 @@ static void QBRefreshSearchOverlay(UIViewController *vc){
         if(winner&&winner!=existing&&winner.button.window==root.window&&winner.searchDiagnosticSurface&&
            QBVisible(winnerRoot)&&QBSearchNavigationOnTop(winner.feed)&&[winnerRoot isDescendantOfView:presenter.viewIfLoaded]&&
            ([winnerRoot isDescendantOfView:root]||
-            ([winner stableSearchPlayback]&&QBSearchCenteredPlaybackCell(winner.searchScroll)&&
+            ([winner stableSearchPlayback]&&QBSearchDisplayedPlaybackCell(winner.feed,winner.searchScroll)&&
              (!eligible||![root isDescendantOfView:winnerRoot])))){
             eligible=NO;browsing=NO;
         }
@@ -4234,7 +4273,7 @@ static void QBRefreshSearchOverlay(UIViewController *vc){
             @"Checks whether TikTok has identified the current creator before blocking.";
         if(browsing){
             [existing updatePlacement];
-            if(stable)[existing watchSearchPageBinding:QBSearchCenteredPlaybackCell(existing.searchScroll)];
+            if(stable)[existing watchSearchPageBinding:QBSearchDisplayedPlaybackCell(vc,existing.searchScroll)];
         }else [existing updateDiagnosticPair];
         if(eligible){
             if(existing.searchInlineLive)[existing considerSearchInlineLive];
@@ -4408,16 +4447,7 @@ static NSArray *QBSearchInlineLiveRooms(UIViewController *vc, UIScrollView *page
     if(!window.isKeyWindow||!QBSearchContext(vc)||![pager isDescendantOfView:root]||
        !QBCenter(pager,root)||pager.dragging||pager.tracking||pager.decelerating)return nil;
     CGPoint mid=CGPointMake(CGRectGetMidX(pager.bounds),CGRectGetMidY(pager.bounds));
-    UIView *cell=nil;
-    if([pager isKindOfClass:UICollectionView.class]){
-        UICollectionView *list=(UICollectionView *)pager;
-        NSIndexPath *path=[list indexPathForItemAtPoint:mid];
-        if(path)cell=[list cellForItemAtIndexPath:path];
-    }else if([pager isKindOfClass:UITableView.class]){
-        UITableView *list=(UITableView *)pager;
-        NSIndexPath *path=[list indexPathForRowAtPoint:mid];
-        if(path)cell=[list cellForRowAtIndexPath:path];
-    }
+    UIView *cell=QBSearchDisplayedPlaybackCell(vc,pager);
     CGPoint point=[pager convertPoint:mid toView:window];
     if(!QBCenter(cell,pager)||![[window hitTest:point withEvent:nil] isDescendantOfView:cell])return nil;
     return QBTypedRoomsForSearchCell(cell);
