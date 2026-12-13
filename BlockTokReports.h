@@ -145,8 +145,17 @@ static BOOL QBReportKnownStage(NSString *stage) {
             @"Auction structure observed; proof unavailable",
             @"LIVE feed teaser",
             @"Search Shop unsupported",
+            @"Search Shop proof observed",
+            @"Search Shop proof missing",
+            @"Search Shop recheck did not authorize send",
+            @"Search Shop block not confirmed",
             @"Search pager skipped after item or gesture changed",
             @"BlockTok feedback",
+            @"LIVE-marked feed item: native feedback eligible",
+            @"LIVE-marked feed item: native feedback unavailable",
+            @"Feed video: native feedback eligible",
+            @"Feed video: using native feedback fallback",
+            @"Feed item: native feedback unavailable",
             @"Not interested",
             @"Native feedback source",
             @"TikTok verification visible",
@@ -620,7 +629,7 @@ static void QBDiscardAcknowledgedRows(NSArray *sources) {
     if(!sources.count)return;
     NSMutableOrderedSet *flagTimeline=[QBManualFlagTimeline mutableCopy]?:[NSMutableOrderedSet orderedSet];
     for(NSArray *row in sources){
-        if([@[@"Block timing",@"Search",@"For You · Shop",@"For You · Short Drama",@"Search · Short Drama",@"LIVE"] containsObject:row[1]]&&
+        if([@[@"Block timing",@"Search",@"For You · Shop",@"For You · Short Drama",@"Search · Short Drama",@"Search · Shop",@"LIVE"] containsObject:row[1]]&&
            QBFlagEvidence[@(QBRawReportOperation(row))]) [flagTimeline addObject:row];
     }
     if(flagTimeline.count>80)[flagTimeline removeObjectsInRange:NSMakeRange(0,flagTimeline.count-80)];
