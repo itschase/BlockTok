@@ -144,6 +144,12 @@ static id QBResolveVisibleModels(NSArray *visible, id direct, BOOL visibleRequir
     for(id model in visible)if(!QBModelsMatch(first,model))return nil;
     return direct&&!QBModelsMatch(first,direct)?nil:first;
 }
+static id QBResolveSearchPageModels(NSArray *pageModels, id cachedWhenUnconfigured) {
+    // Search cells can recycle before a cached configure hook is refreshed.
+    // If the actual registered cell has live model getters, only those can
+    // select the target. Disagreement between live getters always fails closed.
+    return QBResolveVisibleModels(pageModels,cachedWhenUnconfigured,YES);
+}
 static id QBResolveSearchPlaybackModels(NSArray *centered) {
     // The search launcher can retain the first result after playback has advanced.
     // Only an unambiguous model on the currently centered surface may be targeted.
@@ -154,8 +160,64 @@ static BOOL QBCenter(UIView *v,UIView *root){
     CGRect r=[v convertRect:v.bounds toView:root];
     return CGRectContainsPoint(r,CGPointMake(CGRectGetMidX(root.bounds),CGRectGetMidY(root.bounds)))&&CGRectGetHeight(r)>=CGRectGetHeight(root.bounds)*0.4&&CGRectGetWidth(r)>=CGRectGetWidth(root.bounds)*0.55;
 }
+static NSDictionary *QBDirectTarget(id user);
+static UIScrollView *QBSearchPlaybackScroll(UIViewController *vc, UIView *root);
+static UIView *QBSearchCenteredPlaybackCell(UIScrollView *list) {
+    if(!list.window)return nil;
+    CGPoint point=CGPointMake(CGRectGetMidX(list.bounds),CGRectGetMidY(list.bounds));
+    UIView *page=nil;
+    if([list isKindOfClass:UITableView.class]){
+        UITableView *table=(UITableView *)list;
+        NSIndexPath *index=[table indexPathForRowAtPoint:point];
+        if(index)page=[table cellForRowAtIndexPath:index];
+    }else if([list isKindOfClass:UICollectionView.class]){
+        UICollectionView *grid=(UICollectionView *)list;
+        NSIndexPath *index=[grid indexPathForItemAtPoint:point];
+        if(index)page=[grid cellForItemAtIndexPath:index];
+    }
+    return QBCenter(page,list)?page:nil;
+}
+static id QBCurrentSearchPageModel(UIViewController *feed, UIView *page, BOOL *hasEvidence) {
+    *hasEvidence=NO;
+    if(!page)return nil;
+    Class postClass=NSClassFromString(@"AWEAwemeModel");
+    if(!postClass)return nil;
+    NSMutableArray *sources=[NSMutableArray arrayWithObject:page];
+    for(NSString *key in @[@"viewController",@"yy_viewController"]){
+        id owner=QBGet(page,key);
+        if([owner isKindOfClass:UIViewController.class]&&
+            QBCenter(((UIViewController *)owner).viewIfLoaded,page)&&
+            ![sources containsObject:owner])[sources addObject:owner];
+    }
+    Class detail=NSClassFromString(@"AWEAwemeDetailCellViewController");
+    NSMutableArray<UIViewController *> *children=[feed.childViewControllers mutableCopy];
+    for(NSUInteger i=0;i<children.count&&i<64;i++){
+        UIViewController *owner=children[i];
+        if(children.count<64)[children addObjectsFromArray:owner.childViewControllers];
+        UIView *view=owner.viewIfLoaded;
+        if(detail&&[owner isKindOfClass:detail]&&view&&[view isDescendantOfView:page]&&
+            QBCenter(view,page)&&![sources containsObject:owner])[sources addObject:owner];
+    }
+    NSMutableArray *models=[NSMutableArray array];
+    for(id source in sources){
+        id model=QBModel(source);
+        if([model isKindOfClass:postClass]&&QBPostID(model).length&&![models containsObject:model])
+            [models addObject:model];
+    }
+    *hasEvidence=models.count>0;
+    id agreed=QBResolveSearchPageModels(models,nil);
+    if(!agreed)return nil;
+    for(id model in models)if(QBDirectTarget(QBAuthor(model)))return model;
+    return agreed;
+}
 static id QBCurrentPost(UIViewController *feed, BOOL search){
     if(!feed.isViewLoaded||!QBVisible(feed.view))return nil;
+    if(search){
+        UIView *page=QBSearchCenteredPlaybackCell(QBSearchPlaybackScroll(feed,feed.viewIfLoaded));
+        BOOL hasEvidence=NO;
+        id model=QBCurrentSearchPageModel(feed,page,&hasEvidence);
+        if(hasEvidence)return model; // including a conflict, never fall back after conflicting live page evidence
+    }
     NSMutableArray *views=[NSMutableArray array],*models=[NSMutableArray array];QBViews(feed.view,views);
     for(UIView *v in views){
         NSString *name=NSStringFromClass(v.class);
@@ -2001,6 +2063,9 @@ static __weak QBController *QBActiveSearchPlayback;
 @property(nonatomic) BOOL liveProbeEnded;
 - (void)livePageSwiped:(UIPanGestureRecognizer *)pan;
 - (BOOL)stableSearchPlayback;
+- (void)watchSearchPageBinding:(UIView *)page;
+@property(nonatomic,weak) UIView *searchBindingPage;
+@property(nonatomic) NSUInteger searchBindingEpoch;
 - (BOOL)verifiedDramaSurface;
 @property(nonatomic) BOOL dragging;
 @property(nonatomic) BOOL dramaCheckQueued;
@@ -2779,8 +2844,10 @@ static __weak QBController *QBActiveSearchPlayback;
             sender.window!=window||presenter.isBeingDismissed||[presenter isKindOfClass:UIAlertController.class])return;
         if(self.busy||self.feedbackActive||![self stableSearchPlayback]||
             (self.searchInlineLive&&![self visibleLiveHost][@"target"])){
-            QBTraceRecordAt(@"Marked miss", [NSString stringWithFormat:@"#%lu Search | Target no longer matches",
-                (unsigned long)++QBTimelineSequence],nil,0,nil,CACurrentMediaTime());
+            NSString *reason=(self.busy||self.feedbackActive)?@"Another native action pending":
+                (![self stableSearchPlayback]?@"Playback moving":@"Target no longer matches");
+            QBTraceRecordAt(@"Marked miss", [NSString stringWithFormat:@"#%lu Search | Diag: %@",
+                (unsigned long)++QBTimelineSequence,reason],nil,0,nil,CACurrentMediaTime());
             [self feedbackNotice:@"Miss recorded. No verified account to block."];
             return;
         }
@@ -2973,6 +3040,8 @@ static __weak QBController *QBActiveSearchPlayback;
     if(pan.state==UIGestureRecognizerStateBegan){
         self.searchRefreshTicket++;
         self.searchUserGesture++;
+        self.searchBindingPage=nil;
+        self.searchBindingEpoch++;
         self.searchPagerPending=NO;
         self.button.enabled=NO;
         return;
@@ -2989,14 +3058,34 @@ static __weak QBController *QBActiveSearchPlayback;
         });
     }
 }
-- (BOOL)stableSearchPlayback {
-    if(!self.searchPlayback||!self.searchScroll||!QBSearchContext(self.feed))return NO;
-    UIScrollView *scroll=self.searchScroll;
-    if(!scroll.window||![scroll isDescendantOfView:self.feed.viewIfLoaded])return NO;
-    for(UIViewController *vc=self.feed;vc;vc=vc.parentViewController){
+static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
+    for(UIViewController *vc=feed;vc;vc=vc.parentViewController){
         UINavigationController *nav=vc.navigationController;
         if(nav&&[nav.viewControllers containsObject:vc]&&nav.topViewController!=vc)return NO;
     }
+    return feed!=nil;
+}
+- (void)watchSearchPageBinding:(UIView *)page {
+    if(!page||self.searchBindingPage==page)return;
+    self.searchBindingPage=page;
+    NSUInteger epoch=++self.searchBindingEpoch,gesture=self.searchUserGesture;
+    __weak QBController *weakSelf=self;
+    __weak UIView *weakPage=page;
+    for(NSNumber *delay in @[@0.30,@0.75,@1.55,@2.80]){
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(delay.doubleValue*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+            QBController *c=weakSelf;
+            UIView *pageNow=weakPage;
+            if(!c||c!=QBActiveSearchPlayback||!pageNow||epoch!=c.searchBindingEpoch||gesture!=c.searchUserGesture||
+                !c.searchDiagnosticSurface||![c stableSearchPlayback]||
+                QBSearchCenteredPlaybackCell(c.searchScroll)!=pageNow)return;
+            QBRefreshSearchOverlay(c.feed);
+        });
+    }
+}
+- (BOOL)stableSearchPlayback {
+    if(!self.searchPlayback||!self.searchScroll||!QBSearchContext(self.feed)||!QBSearchNavigationOnTop(self.feed))return NO;
+    UIScrollView *scroll=self.searchScroll;
+    if(!scroll.window||![scroll isDescendantOfView:self.feed.viewIfLoaded])return NO;
     if(scroll.tracking||scroll.dragging||scroll.decelerating)return NO;
     CALayer *shown=scroll.layer.presentationLayer;
     CGFloat pixel=1.0/MAX(1.0,scroll.window.screen.scale);
@@ -3875,8 +3964,8 @@ static BOOL QBSearchContext(UIViewController *vc){
 static UIScrollView *QBSearchPlaybackScroll(UIViewController *vc, UIView *root) {
     for(NSString *key in @[@"tableView",@"collectionView",@"scrollView"]){
         id candidate=QBGet(vc,key);
-        if([candidate isKindOfClass:UIScrollView.class]&&[(UIView *)candidate isDescendantOfView:root]&&QBCenter(candidate,root))
-            return candidate;
+        if(([candidate isKindOfClass:UITableView.class]||[candidate isKindOfClass:UICollectionView.class])&&
+            [(UIView *)candidate isDescendantOfView:root]&&QBCenter(candidate,root))return candidate;
     }
     NSMutableArray *views=[NSMutableArray array];QBViews(root,views);
     UIScrollView *match=nil;
@@ -3884,6 +3973,7 @@ static UIScrollView *QBSearchPlaybackScroll(UIViewController *vc, UIView *root) 
         if(![view isKindOfClass:UITableView.class]&&![view isKindOfClass:UICollectionView.class])continue;
         if(!QBCenter(view,root))continue;
         if(match&&![view isDescendantOfView:match]&&![match isDescendantOfView:view])return nil;
+        // Keep the outer paging list, not an inner horizontally scrolling album.
         if(!match||[match isDescendantOfView:view])match=(UIScrollView *)view;
     }
     return match;
@@ -3920,7 +4010,7 @@ static void QBRefreshSearchOverlay(UIViewController *vc){
     }
     if(existing.searchPlayback){
         UIViewController *presenter=QBPresenter(root.window);
-        BOOL browsing=surface&&root.window.isKeyWindow&&presenter.isViewLoaded&&!presenter.isBeingDismissed&&
+        BOOL browsing=surface&&QBSearchNavigationOnTop(vc)&&root.window.isKeyWindow&&presenter.isViewLoaded&&!presenter.isBeingDismissed&&
             ![presenter isKindOfClass:UIAlertController.class]&&[root isDescendantOfView:presenter.viewIfLoaded]&&
             UIApplication.sharedApplication.applicationState==UIApplicationStateActive&&
             !QBLiveOpenedSurface(QBActiveLiveHost.feed);
@@ -3931,9 +4021,12 @@ static void QBRefreshSearchOverlay(UIViewController *vc){
         BOOL liveMarked=QBGetTrue(opened,NSSelectorFromString(@"isLive"))||QBGetTrue(opened,NSSelectorFromString(@"isLiveRoom"));
         eligible=inlineHost[@"target"]||(!liveMarked&&QBDirectTarget(QBAuthor(opened))!=nil);
         QBController *winner=QBActiveSearchPlayback;
-        if(eligible&&winner&&winner!=existing&&winner.button.window==root.window&&
-           winner.searchDiagnosticSurface&&QBVisible(winner.feed.viewIfLoaded)&&
-           [winner stableSearchPlayback]&&![root isDescendantOfView:winner.feed.viewIfLoaded]){
+        UIView *winnerRoot=winner.feed.viewIfLoaded;
+        if(winner&&winner!=existing&&winner.button.window==root.window&&winner.searchDiagnosticSurface&&
+           QBVisible(winnerRoot)&&QBSearchNavigationOnTop(winner.feed)&&[winnerRoot isDescendantOfView:presenter.viewIfLoaded]&&
+           ([winnerRoot isDescendantOfView:root]||
+            ([winner stableSearchPlayback]&&QBSearchCenteredPlaybackCell(winner.searchScroll)&&
+             (!eligible||![root isDescendantOfView:winnerRoot])))){
             eligible=NO;browsing=NO;
         }
         if(browsing&&winner!=existing){
@@ -3954,8 +4047,10 @@ static void QBRefreshSearchOverlay(UIViewController *vc){
         existing.button.hidden=!browsing;
         existing.button.enabled=eligible&&!existing.busy&&
             (existing.searchInlineLive==(rooms.count>0));
-        if(browsing)[existing updatePlacement];
-        else [existing updateDiagnosticPair];
+        if(browsing){
+            [existing updatePlacement];
+            if(stable)[existing watchSearchPageBinding:QBSearchCenteredPlaybackCell(existing.searchScroll)];
+        }else [existing updateDiagnosticPair];
         if(eligible){
             if(existing.searchInlineLive)[existing considerSearchInlineLive];
             else if(!rooms.count){
@@ -4296,6 +4391,8 @@ static void QBHookSearchPlayback(void){
                 QBController *controller=objc_getAssociatedObject(vc,&QBKey);
                 if(!controller.searchPlayback)return;
                 controller.searchDiagnosticSurface=NO;
+                controller.searchBindingPage=nil;
+                controller.searchBindingEpoch++;
                 controller.button.hidden=YES;
                 controller.diagnosticPair.hidden=YES;
                 [controller.diagnosticPair removeFromSuperview];

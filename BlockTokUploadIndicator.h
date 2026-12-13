@@ -17,7 +17,7 @@ typedef struct {
     int acknowledged;
 } QBUploadIndicator;
 
-static const double QBUploadMinimumSeconds = 15.0;
+static const double QBUploadMinimumSeconds = 5.0;
 static const double QBUploadCheckmarkSeconds = 7.0;
 static const double QBUploadFailureSeconds = 5.0;
 
@@ -26,9 +26,9 @@ static inline void QBUploadBegin(QBUploadIndicator *status, double now) {
         status->acknowledged = 0;
         status->receivedUntil = 0;
         status->failedUntil = 0;
+        status->sendingUntil = now + QBUploadMinimumSeconds;
     }
     ++status->pending;
-    status->sendingUntil = now + QBUploadMinimumSeconds;
 }
 
 static inline void QBUploadFinish(QBUploadIndicator *status, double now, int acknowledged) {

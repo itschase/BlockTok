@@ -248,6 +248,10 @@ int main(void) {
         check(QBResolveVisibleModels(@[visible],nil,YES)==visible, "one corroborated search video is usable");
         check(QBResolveVisibleModels(@[visible],otherPost,YES)==nil, "a conflicting direct model is rejected by the strict resolver");
         check(QBResolveSearchPlaybackModels(@[otherPost])==otherPost, "settled search targets the new centered result independently of the launcher");
+        check(QBResolveSearchPageModels(@[otherPost],nil)==otherPost, "a registered Search page targets its own model before visiting a profile");
+        check(QBResolveSearchPageModels(@[visible,otherPost],nil)==nil, "conflicting live getters on the registered page fail closed");
+        check(QBResolveSearchPageModels(@[],visible)==nil, "a stale cached model alone cannot prove the new registered page");
+
         check(QBResolveSearchPlaybackModels(@[visible,otherPost])==nil, "two different visible search results are not actionable");
         check(QBResolveSearchPlaybackModels(@[])==nil, "search grid or empty playback cannot produce a target");
         check(QBMayAutoBlockDramaProfile(@"owner",@"owner",@"other",YES), "an exact categorized opened profile may qualify");
