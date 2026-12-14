@@ -3143,17 +3143,40 @@ static NSDictionary *QBForYouFeedbackRoom(id post) {
         QBLiveConsistentInteger(author,@[@"userID",@"userId",@"uid"],&conflict):nil;
     return !conflict&&uid.length&&[uid isEqual:room[@"owner"]]?room:nil;
 }
-static NSDictionary *QBOpenedFeedbackRoom(UIViewController *feed) {
-    if(!QBLiveOpenedSurface(feed)||QBLiveIsMoving(feed))return nil;
-    NSDictionary *room=QBLiveRoomSnapshot(QBGet(QBGet(feed,@"viewModel"),@"currentShowingRoom"));
-    if(![room[@"owner"] length])return QBCurrentLiveHost(feed);
-    for(id value in QBLiveRoomCandidates(feed)){
-        if(!QBLiveUnwrapRoom(value))continue;
-        NSDictionary *other=QBLiveRoomSnapshot(value);
+static id QBOpenedFeedbackCellRoom(UIViewController *feed, BOOL beneathKnownSheet) {
+    UIView *root=feed.viewIfLoaded;
+    Class controller=NSClassFromString(@"IESLiveRoomSlideViewController");
+    if(!controller||![feed isKindOfClass:controller]||!root.window||!QBCenter(root,root.window)||
+       (!beneathKnownSheet&&!QBLiveOpenedSurface(feed))||QBLiveIsMoving(feed))return nil;
+    UICollectionView *list=QBLiveCollection(feed);
+    if(!list)return nil;
+    NSIndexPath *index=[list indexPathForItemAtPoint:CGPointMake(CGRectGetMidX(list.bounds),CGRectGetMidY(list.bounds))];
+    UICollectionViewCell *cell=index?[list cellForItemAtIndexPath:index]:nil;
+    Class type=NSClassFromString(@"IESLiveMTRoomSlideCell");
+    if(!type||![cell isKindOfClass:type]||!QBVisible(cell)||!QBCenter(cell,list)||
+       ![[list indexPathForCell:cell] isEqual:index])return nil;
+    id nativeRoom=QBGet(cell,@"room");
+    NSDictionary *room=QBLiveRoomSnapshot(nativeRoom);
+    if(![room[@"owner"] length])return nil;
+    // The centered renderer is the anchor. Also require a matching active
+    // controller/model reading so a recycled cell cannot supply the target.
+    BOOL agrees=NO;
+    NSArray *candidates=@[QBGet(feed,@"currentRoom")?:NSNull.null,
+        QBGet(feed,@"currentLiveRoomModel")?:NSNull.null,QBGet(feed,@"currentLiveRoom")?:NSNull.null,
+        QBGet(QBGet(feed,@"viewModel"),@"currentShowingRoom")?:NSNull.null,
+        QBGet(QBGet(feed,@"gatedViewModel"),@"currentShowingRoom")?:NSNull.null];
+    for(id candidate in candidates){
+        NSDictionary *other=QBLiveRoomSnapshot(candidate);
+        if(!other)continue;
         if(![room[@"room"] isEqual:other[@"room"]]||
            ([other[@"owner"] length]&&![room[@"owner"] isEqual:other[@"owner"]]))return nil;
+        agrees=YES;
     }
-    return room;
+    return agrees?nativeRoom:nil;
+}
+static NSDictionary *QBOpenedFeedbackRoom(UIViewController *feed) {
+    NSDictionary *room=QBLiveRoomSnapshot(QBOpenedFeedbackCellRoom(feed,NO));
+    return room?:QBCurrentLiveHost(feed);
 }
 static id QBForYouLiveDefaultOwner(UIViewController *feed,id post,NSDictionary *room) {
     UITableViewCell *cell=QBVisibleForYouLivePreview(post,feed.viewIfLoaded);
@@ -3183,14 +3206,27 @@ static id QBOpenedLiveDefaultOwner(UIViewController *feed,NSDictionary *room) {
 static id QBOpenedLiveSlideActionOwner(UIViewController *feed,NSDictionary *expected,id *argument) {
     if(argument)*argument=nil;
     Class type=NSClassFromString(@"IESLiveRoomSlideViewModel");
-    id model=QBGet(feed,@"viewModel");
+    if(!type)return nil;
     SEL action=NSSelectorFromString(@"clickDislikeActionInRoom:");
-    if(!type||![model isKindOfClass:type]||
-       !QBTraceHookSignature([model methodSignatureForSelector:action],@[@"@"]))return nil;
-    id current=QBLiveUnwrapRoom(QBGet(model,@"currentShowingRoom"));
-    if(!QBFeedbackRoomMatches(expected,QBLiveRoomSnapshot(current)))return nil;
-    if(argument)*argument=current;
-    return model;
+    id cellRoom=QBOpenedFeedbackCellRoom(feed,NO);
+    id current=QBGet(feed,@"currentRoom");
+    NSArray *models=@[QBGet(feed,@"gatedViewModel")?:NSNull.null,QBGet(feed,@"viewModel")?:NSNull.null];
+    for(id model in models){
+        if(![model isKindOfClass:type]||!QBTraceHookSignature([model methodSignatureForSelector:action],@[@"@"]))continue;
+        id pager=QBGet(model,@"collectionView");
+        if(pager&&pager!=QBLiveCollection(feed))continue;
+        id shown=QBGet(model,@"currentShowingRoom");
+        NSDictionary *state=QBLiveRoomSnapshot(shown);
+        if(state&&!QBFeedbackRoomMatches(expected,state))continue;
+        // Keep the native room object intact. Do not replace a wrapper with
+        // its inner room or pass unverified data copied from another player.
+        id value=cellRoom?:current?:shown;
+        if(!QBFeedbackRoomMatches(expected,QBLiveRoomSnapshot(value)))continue;
+        if(!state&&!cellRoom)continue;
+        if(argument)*argument=value;
+        return model;
+    }
+    return nil;
 }
 static BOOL QBLiveOptionalReasonsVisible(UIView *root) {
     if(!root.window||!QBVisible(root))return NO;
@@ -3280,8 +3316,6 @@ static UIButton *QBExactLiveStreamFeedbackControl(UIView *root, BOOL verifiedIni
             if(dismissed||QBLiveFeedbackTouchGeneration!=touchGeneration||!window.isKeyWindow||control.feed!=feed||
                UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||
                ![account isEqual:QBCurrentDramaAccount()])return;
-            NSDictionary *current=preview?QBForYouFeedbackRoom(QBCurrentPost(feed,NO)):QBOpenedFeedbackRoom(feed);
-            if(!QBFeedbackRoomMatches(room,current))return;
             UIViewController *sheet=QBPresenter(window);
             Class feedSheet=NSClassFromString(@"AWEIMLongPressViewController");
             Class audienceSheet=NSClassFromString(@"AWEIMLongPressAudienceViewController");
@@ -3290,6 +3324,9 @@ static UIButton *QBExactLiveStreamFeedbackControl(UIView *root, BOOL verifiedIni
             if(!typedSheet||sheet==original||sheet.isBeingDismissed||
                sheet.viewIfLoaded.window!=window||!QBLiveOptionalReasonsVisible(sheet.viewIfLoaded)||
                !QBHasTypedAction(sheet,@"dismissViewController"))return;
+            NSDictionary *current=preview?QBForYouFeedbackRoom(QBCurrentPost(feed,NO)):
+                QBLiveRoomSnapshot(QBOpenedFeedbackCellRoom(feed,YES));
+            if(!QBFeedbackRoomMatches(room,current))return;
             dismissed=YES;
             ((void(*)(id,SEL))objc_msgSend)(sheet,NSSelectorFromString(@"dismissViewController"));
             QBTraceStage(@"Native feedback",@"Popup dismissal requested",sheet);
