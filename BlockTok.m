@@ -3126,10 +3126,34 @@ static BOOL QBHasTypedAction(id owner,NSString *name) {
     SEL action=NSSelectorFromString(name);
     return QBTraceHookSignature([owner methodSignatureForSelector:action],@[]);
 }
+// Feedback concerns the current stream, not an account block. The native
+// stream ID and owner ID must agree; a handle or secondary ID is not required.
+static BOOL QBFeedbackRoomMatches(NSDictionary *a,NSDictionary *b) {
+    NSString *aid=a[@"owner"]?:a[@"target"][@"user_id"];
+    NSString *bid=b[@"owner"]?:b[@"target"][@"user_id"];
+    return [a[@"room"] length]&&[b[@"room"] isEqual:a[@"room"]]&&aid.length&&[aid isEqual:bid]&&
+        (!a[@"target"]||!b[@"target"]||[a[@"target"] isEqual:b[@"target"]]);
+}
 static NSDictionary *QBForYouFeedbackRoom(id post) {
     NSDictionary *room=QBLiveRoomSnapshot(QBGet(post,@"liveRoomModel"));
-    NSString *author=QBDirectTarget(QBAuthor(post))[@"user_id"];
-    return author.length&&[author isEqual:room[@"owner"]]&&room[@"target"]?room:nil;
+    id author=QBAuthor(post);
+    Class authorType=NSClassFromString(@"AWEUserModel");
+    BOOL conflict=NO;
+    NSString *uid=authorType&&[author isKindOfClass:authorType]?
+        QBLiveConsistentInteger(author,@[@"userID",@"userId",@"uid"],&conflict):nil;
+    return !conflict&&uid.length&&[uid isEqual:room[@"owner"]]?room:nil;
+}
+static NSDictionary *QBOpenedFeedbackRoom(UIViewController *feed) {
+    if(!QBLiveOpenedSurface(feed)||QBLiveIsMoving(feed))return nil;
+    NSDictionary *room=QBLiveRoomSnapshot(QBGet(QBGet(feed,@"viewModel"),@"currentShowingRoom"));
+    if(![room[@"owner"] length])return QBCurrentLiveHost(feed);
+    for(id value in QBLiveRoomCandidates(feed)){
+        if(!QBLiveUnwrapRoom(value))continue;
+        NSDictionary *other=QBLiveRoomSnapshot(value);
+        if(![room[@"room"] isEqual:other[@"room"]]||
+           ([other[@"owner"] length]&&![room[@"owner"] isEqual:other[@"owner"]]))return nil;
+    }
+    return room;
 }
 static id QBForYouLiveDefaultOwner(UIViewController *feed,id post,NSDictionary *room) {
     UITableViewCell *cell=QBVisibleForYouLivePreview(post,feed.viewIfLoaded);
@@ -3140,8 +3164,10 @@ static id QBForYouLiveDefaultOwner(UIViewController *feed,id post,NSDictionary *
     id owner=QBGet(component,@"longPressViewModel");
     Class model=NSClassFromString(@"AWEMTLiveLongPressViewModel");
     if(!model||![owner isKindOfClass:model]||!QBGetTrue(owner,NSSelectorFromString(@"isFromHomepageHot")))return nil;
-    NSDictionary *bound=QBLiveRoomSnapshot(QBGet(owner,@"p_roomFromCellRoomRawData"));
-    return QBLiveSnapshotMatches(room,bound)&&QBHasTypedAction(owner,@"dislikeAction")?owner:nil;
+    NSDictionary *raw=QBLiveRoomSnapshot(QBGet(owner,@"p_roomFromCellRoomRawData"));
+    NSDictionary *modelRoom=QBLiveRoomSnapshot(QBGet(owner,@"model"));
+    if((raw&&!QBFeedbackRoomMatches(room,raw))||(modelRoom&&!QBFeedbackRoomMatches(room,modelRoom)))return nil;
+    return (raw||modelRoom)&&QBHasTypedAction(owner,@"dislikeAction")?owner:nil;
 }
 static id QBOpenedLiveDefaultOwner(UIViewController *feed,NSDictionary *room) {
     UICollectionView *list=QBLiveCollection(feed);
@@ -3150,7 +3176,21 @@ static id QBOpenedLiveDefaultOwner(UIViewController *feed,NSDictionary *room) {
     id mask=QBGet(manager,@"dislikeMaskView");
     if([mask isKindOfClass:UIView.class]&&QBVisible(mask))return nil;
     NSDictionary *bound=QBLiveRoomSnapshot(QBGet(manager,@"dislikeRoom"));
-    return QBLiveSnapshotMatches(room,bound)&&QBHasTypedAction(manager,@"dislikeAction")?manager:nil;
+    return QBFeedbackRoomMatches(room,bound)&&QBHasTypedAction(manager,@"dislikeAction")?manager:nil;
+}
+// The opened audience player also exposes the same native default action
+// used by the long-press row. Pass its own currently displayed room model.
+static id QBOpenedLiveSlideActionOwner(UIViewController *feed,NSDictionary *expected,id *argument) {
+    if(argument)*argument=nil;
+    Class type=NSClassFromString(@"IESLiveRoomSlideViewModel");
+    id model=QBGet(feed,@"viewModel");
+    SEL action=NSSelectorFromString(@"clickDislikeActionInRoom:");
+    if(!type||![model isKindOfClass:type]||
+       !QBTraceHookSignature([model methodSignatureForSelector:action],@[@"@"]))return nil;
+    id current=QBLiveUnwrapRoom(QBGet(model,@"currentShowingRoom"));
+    if(!QBFeedbackRoomMatches(expected,QBLiveRoomSnapshot(current)))return nil;
+    if(argument)*argument=current;
+    return model;
 }
 static BOOL QBLiveOptionalReasonsVisible(UIView *root) {
     if(!root.window||!QBVisible(root))return NO;
@@ -3211,21 +3251,23 @@ static UIButton *QBExactLiveStreamFeedbackControl(UIView *root, BOOL verifiedIni
     if(selectedChoice)*selectedChoice=matched;
     return found;
 }
-- (BOOL)submitDefaultLiveFeedback:(NSDictionary *)room owner:(id)owner preview:(BOOL)preview {
+- (BOOL)submitDefaultLiveFeedback:(NSDictionary *)room owner:(id)owner roomArgument:(id)argument preview:(BOOL)preview {
     UIViewController *feed=self.feed;
     UIWindow *window=feed.viewIfLoaded.window;
     NSString *account=QBCurrentDramaAccount();
     UIViewController *original=QBPresenter(window);
+    SEL action=NSSelectorFromString(argument?@"clickDislikeActionInRoom:":@"dislikeAction");
     if(!QBVerifiedDramaBuild()||!owner||!room||!account.length||!window.isKeyWindow||self.feedbackActive||self.busy||
        UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||
-       !QBHasTypedAction(owner,@"dislikeAction"))return NO;
+       !QBTraceHookSignature([owner methodSignatureForSelector:action],argument?@[@"@"]:@[]))return NO;
     self.feedbackActive=YES;
     NSInteger ticket=++self.feedbackTicket;
     NSUInteger touchGeneration=QBLiveFeedbackTouchGeneration;
     if(!preview)QBRecordExactNativeLiveChoice(@"Not interested",window);
     QBTraceEvent(@"Native feedback",preview?@"For You | Type: requested | Diag: Not interested":
         @"LIVE | Type: requested | Diag: Not interested",nil);
-    ((void(*)(id,SEL))objc_msgSend)(owner,NSSelectorFromString(@"dislikeAction"));
+    if(argument)((void(*)(id,SEL,id))objc_msgSend)(owner,action,argument);
+    else ((void(*)(id,SEL))objc_msgSend)(owner,action);
     // Never force a pager action or choose a reason. If the native action
     // presents a known optional sheet for this exact room, use its own dismissal.
     __weak QBController *weakSelf=self;
@@ -3238,11 +3280,14 @@ static UIButton *QBExactLiveStreamFeedbackControl(UIView *root, BOOL verifiedIni
             if(dismissed||QBLiveFeedbackTouchGeneration!=touchGeneration||!window.isKeyWindow||control.feed!=feed||
                UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||
                ![account isEqual:QBCurrentDramaAccount()])return;
-            NSDictionary *current=preview?QBForYouFeedbackRoom(QBCurrentPost(feed,NO)):QBCurrentLiveHost(feed);
-            if(!QBLiveSnapshotMatches(room,current))return;
+            NSDictionary *current=preview?QBForYouFeedbackRoom(QBCurrentPost(feed,NO)):QBOpenedFeedbackRoom(feed);
+            if(!QBFeedbackRoomMatches(room,current))return;
             UIViewController *sheet=QBPresenter(window);
-            Class nativeSheet=NSClassFromString(@"AWEIMLongPressViewController");
-            if(!nativeSheet||![sheet isKindOfClass:nativeSheet]||sheet==original||sheet.isBeingDismissed||
+            Class feedSheet=NSClassFromString(@"AWEIMLongPressViewController");
+            Class audienceSheet=NSClassFromString(@"AWEIMLongPressAudienceViewController");
+            BOOL typedSheet=(feedSheet&&[sheet isKindOfClass:feedSheet])||
+                (audienceSheet&&[sheet isKindOfClass:audienceSheet]);
+            if(!typedSheet||sheet==original||sheet.isBeingDismissed||
                sheet.viewIfLoaded.window!=window||!QBLiveOptionalReasonsVisible(sheet.viewIfLoaded)||
                !QBHasTypedAction(sheet,@"dismissViewController"))return;
             dismissed=YES;
@@ -3259,12 +3304,15 @@ static UIButton *QBExactLiveStreamFeedbackControl(UIView *root, BOOL verifiedIni
        self.searchPlayback||self.busy||self.feedbackActive||self.dragging||
        !window.isKeyWindow||!QBLiveOpenedSurface(vc)||QBLiveIsMoving(vc)||
        QBLivePlaybackCoverVisible(vc)||QBLivePendingExternalOpen())return;
-    NSDictionary *room=QBCurrentLiveHost(vc);
-    if([self submitDefaultLiveFeedback:room owner:QBOpenedLiveDefaultOwner(vc,room) preview:NO])return;
+    NSDictionary *room=QBOpenedFeedbackRoom(vc);
+    id argument=nil;
+    id audience=QBOpenedLiveSlideActionOwner(vc,room,&argument);
+    if(audience&&argument&&[self submitDefaultLiveFeedback:room owner:audience roomArgument:argument preview:NO])return;
+    if([self submitDefaultLiveFeedback:room owner:QBOpenedLiveDefaultOwner(vc,room) roomArgument:nil preview:NO])return;
     NSString *choice=nil;
     NSString *account=QBCurrentDramaAccount();
     UIButton *native=room&&account.length?QBExactLiveStreamFeedbackControl(vc.viewIfLoaded,NO,&choice):nil;
-    if(native&&[account isEqual:QBCurrentDramaAccount()]&&QBLiveSnapshotMatches(room,QBCurrentLiveHost(vc))){
+    if(native&&[account isEqual:QBCurrentDramaAccount()]&&QBFeedbackRoomMatches(room,QBOpenedFeedbackRoom(vc))){
         self.feedbackActive=YES;
         NSInteger ticket=++self.feedbackTicket;
         QBRecordExactNativeLiveChoice(choice,window);
@@ -3296,7 +3344,7 @@ static UIButton *QBExactLiveStreamFeedbackControl(UIView *root, BOOL verifiedIni
     BOOL nativePreview=QBVisibleForYouLivePreview(post,root)!=nil;
     if(nativePreview){
         NSDictionary *room=QBForYouFeedbackRoom(post);
-        if([self submitDefaultLiveFeedback:room owner:QBForYouLiveDefaultOwner(self.feed,post,room) preview:YES])return;
+        if([self submitDefaultLiveFeedback:room owner:QBForYouLiveDefaultOwner(self.feed,post,room) roomArgument:nil preview:YES])return;
         QBTraceEvent(@"Native feedback",@"For You | Type: skipped | Diag: Feedback choice unverified",nil);
         [self feedbackNotice:@"TikTok’s one-tap action wasn’t available for this LIVE preview."];
         return;
@@ -6133,8 +6181,18 @@ static void QBObserveLiveMenuOpener(void) {
             if([list isKindOfClass:UICollectionView.class])[QBLiveNativeMenuManagers setObject:owner forKey:list];
         }
     };
+    SEL mount=NSSelectorFromString(@"componentDidMount");
+    Method mounted=component?class_getInstanceMethod(component,mount):NULL;
+    if(mounted&&QBTraceHookSignature([NSMethodSignature signatureWithObjCTypes:method_getTypeEncoding(mounted)],@[])){
+        IMP original=method_getImplementation(mounted);
+        class_replaceMethod(component,mount,imp_implementationWithBlock(^(id owner){
+            ((void(*)(id,SEL))original)(owner,mount);
+            record(owner,YES);
+        }),method_getTypeEncoding(mounted));
+    }
     for(NSArray *row in @[@[manager?:NSNull.null,@"setDislikeRoom:",@NO],
                            @[component?:NSNull.null,@"setCurrentContainCell:",@YES],
+                           @[component?:NSNull.null,@"setLongPressViewModel:",@YES],
                            @[component?:NSNull.null,@"showLongPressMenuOnCard:",@YES]]){
         if(row[0]==NSNull.null)continue;
         Class ownerClass=row[0];
@@ -6392,7 +6450,11 @@ static void QBObserveNativeLiveMenuTouch(UIView *view, UIWindow *window) {
     UIViewController *feed=QBActiveFeed.feed;
     id post=QBCurrentPost(feed,NO);
     UIWindow *feedWindow=feed.viewIfLoaded.window;
-    BOOL liveRoom=QBActiveLiveHost&&QBActiveLiveHost.feed.viewIfLoaded.window==window&&QBLiveOpenedSurface(QBActiveLiveHost.feed);
+    UIWindow *roomWindow=QBActiveLiveHost.feed.viewIfLoaded.window;
+    Class audience=NSClassFromString(@"AWEIMLongPressAudienceViewController");
+    BOOL liveRoom=QBActiveLiveHost&&QBLiveOpenedSurface(QBActiveLiveHost.feed)&&
+        (roomWindow==window||(audience&&[menu isKindOfClass:audience]&&
+            roomWindow.windowScene&&roomWindow.windowScene==window.windowScene));
     BOOL preview=QBActiveFeed&&!liveRoom&&feedWindow.windowScene&&feedWindow.windowScene==window.windowScene&&
         ((inTypedMenu&&previewMenuClass&&[nativeMenu isKindOfClass:previewMenuClass])||
          [menu isKindOfClass:NSClassFromString(@"AWEIMLongPressViewController")])&&

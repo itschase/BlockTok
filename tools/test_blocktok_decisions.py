@@ -40,6 +40,7 @@ FUNCTIONS = (
     + "static BOOL QBOutboxDirty; static BOOL QBOutboxSave(void) { return QBOutboxDirty; }\n"
     + between("static NSDictionary *QBOutboxBatch(", "static BOOL QBSessionUploadDenied(", OUTBOX)
     + between("static BOOL QBSeriesPlaybackMayMatch(", "static BOOL QBNativeDramaAnchor(")
+    + between("static BOOL QBFeedbackRoomMatches(", "static NSDictionary *QBForYouFeedbackRoom(")
     + between("static BOOL QBPreviewAuctionMayBlock(", "static UITableViewCell *QBVisibleForYouLivePreview(")
 )
 
@@ -96,6 +97,13 @@ static void checkOutboxReplay(void) {
 }
 static void checkPublicFlagProjection(void) {
     checkOutboxReplay();
+    NSDictionary *liveSubject=@{@"room":@"1",@"owner":@"20"};
+    check(QBFeedbackRoomMatches(liveSubject,@{@"room":@"1",@"owner":@"20"}),
+          "stream feedback can use matching typed native room and owner IDs without a handle");
+    check(!QBFeedbackRoomMatches(liveSubject,@{@"room":@"1",@"owner":@"99"})&&
+          !QBFeedbackRoomMatches(liveSubject,@{@"room":@"2",@"owner":@"20"})&&
+          !QBFeedbackRoomMatches(liveSubject,@{@"room":@"1"}),
+          "a different room or creator or missing evidence cannot receive feedback");
     check(QBSeriesPlaybackMayMatch(YES,YES,YES,YES),"typed visible Series playback with matching post and creator is proof");
     check(!QBSeriesPlaybackMayMatch(NO,YES,YES,YES)&&!QBSeriesPlaybackMayMatch(YES,NO,YES,YES)&&
           !QBSeriesPlaybackMayMatch(YES,YES,NO,YES)&&!QBSeriesPlaybackMayMatch(YES,YES,YES,NO),
