@@ -25,7 +25,7 @@
 | Control | Action |
 | --- | --- |
 | **Red Block** | Blocks the visible creator on For You or in opened Search playback, or the host inside an opened LIVE. Confirmation is on by default. |
-| **Gray × Not interested** | Sends TikTok’s native recommendation feedback on For You without opening Share or blocking the creator. It requests the next post only after matching native feedback confirmation. |
+| **Gray × Not interested** | Uses TikTok’s recommendation feedback on supported For You posts, LIVE previews, and opened LIVE rooms without blocking the creator. |
 | **Orange Flag** | Marks the current item as a missed detection and records what BlockTok saw before attempting any eligible manual block. Get the [setup and reporting steps](#report-a-missed-block). |
 | **Quick Send (paper plane)** | Requests a redacted batch during an eligible, opted-in session. Otherwise it opens a [report preview](#optional-flag-and-quick-send-buttons); it does not upload on tap. |
 
@@ -103,7 +103,7 @@ A new host normally gets a **10-second** load window. After four consecutive con
 
 Before sending an automatic request, BlockTok rechecks the signed-in account, enabled mode, visible post or room, exact target, and follow state. In supported flows it can request the next item after the block request starts, without waiting for the reply, as long as it is still on the original item. If not already advanced, it can try after confirmation while the original item is still eligible. A pager accepting an advance, an item disappearing, and a successful block are **three separate outcomes**. An uncertain request is not counted as success and doesn’t automatically replay against the same LIVE host.
 
-The gray **×** uses the recommendation-feedback path, not the account-block path. If a matching reply can’t be verified, the shortcut doesn’t claim success or advance on that basis. In an opened LIVE, the experimental **×** tries only an exact, visible native **Not interested in this LIVE** control. If that control is unavailable, BlockTok points you to TikTok’s menu instead. BlockTok never blocks the host or forces an advance on this path.
+The gray **×** uses the recommendation-feedback path, not the account-block path. If a matching reply can’t be verified, the shortcut doesn’t claim success or advance on that basis. On supported For You LIVE previews and opened LIVE rooms, the gray **×** can use TikTok’s default LIVE feedback action without opening the first menu. If a recognized optional reasons sheet appears, BlockTok tries to dismiss it without selecting a reason and lets TikTok handle the advance. An unverified room is left alone.
 
 <details>
 <summary>Source map and what the tests cover</summary>
@@ -162,7 +162,7 @@ Both are hidden by default. Hold the gray **×** on For You for **five seconds**
 
 ### When automatic batches go out
 
-Starting in **1.3.2**, the first eligible attempt is after about **15 seconds**. Later automatic sends are due about **every five minutes**, or sooner when there are **more than 1,000 unsent diagnostic rows**. Early sends and Quick Send are subject to pacing and retries. Flagging or backgrounding saves evidence without making a separate early upload.
+In **1.3.3**, the first eligible attempt is after about **15 seconds**. Later automatic sends are due after **five minutes** or **3,000 unsent diagnostic rows**, whichever comes first. Early sends and Quick Send are subject to pacing and retries. Flagging or backgrounding saves evidence without making a separate early upload.
 
 Pending redacted batches are saved locally. When you relaunch the same build, previously saved events resume in their original issue, or open a separate issue for that earlier session if it had never uploaded. A fresh session gets its own issue; returning from the background isn’t a new session. A force-quit can interrupt the last local save, and opt-out prevents future replay.
 

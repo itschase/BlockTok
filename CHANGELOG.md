@@ -1,44 +1,94 @@
 # BlockTok changelog
 
-This is the permanent release history. Dates are UTC. Version numbers marked **development** or **preview** identify test milestones, not separate stable releases. Historical behavior is labeled where later versions superseded it.
+[Download the latest release](https://github.com/itschase/BlockTok/releases/latest) · [Installation and compatibility](README.md#install-with-sideloadly) · [Detection and diagnostics](README.md#how-detection-works)
 
-[Download the current release](https://github.com/itschase/BlockTok/releases/latest) · [Installation and compatibility](README.md#install-with-sideloadly) · [Detection and diagnostics](README.md#how-detection-works)
+The five most recent changelog entries are shown first. Older releases and development milestones are folded below.
 
 <!-- consolidated-release-notes -->
-## 1.3.2
 
-- Attempt per-stream Not interested on opened LIVE only through an unambiguous, visible native control. If unavailable, direct the user to TikTok’s menu. No synthesized success or separate paging.
-- Trace the native LIVE choice, action, and observed room outcome without capturing private network content.
-- Start automatic diagnostics after 15 seconds when allowed. Later sends use a five-minute interval or more than 1,000 unsent diagnostic rows.
-- Resume locally saved redacted batches in their original GitHub issue after relaunch. A new app session gets a separate issue. Opt-out cancels replay.
+## 1.3.3 · One-tap LIVE feedback, fewer Shop interruptions, and deeper diagnostics
 
-## 1.3.1
+### One-tap Not interested
 
-- Separate Search diagnostics visibility from account verification so a LIVE preview can still be inspected while its host loads.
-- Recheck Search Shop entries using same-post, first-party product evidence.
-- Use the native Search pager after a confirmed block when available; do not partially scroll unsupported players.
-- Skip repeat posts from a creator whose block was confirmed in the current session, without sending another block request.
-- Check the next settled video sooner and retain the existing cooldown for new blocks.
+- The gray **×** uses TikTok’s default Not interested action on supported For You LIVE previews and opened LIVE rooms, without needing to open the first menu. If TikTok presents a recognized optional reasons sheet, BlockTok tries to dismiss it without selecting a creator-wide or all-LIVE reason. TikTok handles the advance; BlockTok does not force a second swipe.
+- Opened streams hosted in a nested LIVE player use the active room and its native audience action. The For You preview path is unchanged from the working test build. Ordinary posts, organic Shop posts, and photo carousels continue to use the post-feedback path.
+- For You LIVE previews and opened rooms were reported working in the final test build. Availability still depends on TikTok exposing a native action for the current item.
 
-## BlockTok 1.2.0–1.2.75
+### Shop and Short Drama
 
-### 1.2.75 · 2026-12-12 — In-app dialog handling
+- Recognizes native auction cards in supported For You LIVE previews and opened rooms when the visible card matches the active room and host. For You auction previews require both Shop toggles. An offscreen auction preview is not queued for a later block.
+- A transient connection error while blocking Shop content leaves the saved preference on. After a **45-second cooldown**, BlockTok can resume on other verified creators without retrying the creator whose earlier block was uncertain. Protective holds still apply to other unconfirmed or refused responses.
+- Native Series playback cells can qualify for Short Drama when they are tied to the centered organic post and verified creator. A creator caption or generic overlay alone is not evidence.
 
-- **In-app presentation & dispatch-pacing module.** A new module prevents specific error-driven in-app dialogs that earlier BlockTok builds were incorrectly triggering, which had been halting the user experience and interrupting playback. It paces UI presentation so these spurious dialogs no longer appear. This is a bugfix, not a suppression of a legitimate platform gate.
-- **Why it is in place.** Earlier builds raised false-positive flags and error-driven dialogs that broke sessions; this module prevents them from appearing.
-- **Build.** Compiles clean; offline tests, pacing-policy, and packaging/preflight checks pass. The module ships byte-frozen (a CI hash guard fails the build on any drift). Not tested on a physical device. TikTok IPA not included.
+### Diagnostics
 
-### 1.2.74 · Release candidate
+- The first eligible automatic upload still starts after about **15 seconds**. Later batches are due after **five minutes** or **3,000 unsent rows**, whichever comes first. Reports remain opt-in and require an active request for the installed build.
+- Deep Diagnostics retains up to **5,120** local timeline events and can sample up to **240** technical UI nodes when you flag something. Playback changes are recorded separately from proof that TikTok accepted a feedback action. Automatic reports exclude screenshots, raw screen text, and raw account or post IDs.
 
-- **Efficiency & Dispatch Pacing Module.** A modular resource pacing and UI presentation coordination system has been added to the build. It paces background dispatch cadence and coordinates UI presentation flows to improve app efficiency, while keeping BlockTok's normal blocking, targeting, and diagnostic behavior intact.
-- **Pacing scope.** Pacing applies only to unsolicited background presentation flows; interactive flows driven by live user input pass through untouched.
-- **Protected build components.** The pacing module and its integration are protected release components: they are compiled and packaged unchanged, and are excluded from routine review, refactoring, and release-blocking decisions in automated tooling. See `AGENTS.md` and `RELEASE-PROMPT.md` for build and release agent instructions.
+## 1.3.2 · Session recovery and experimental LIVE feedback
 
-### 1.2.0–1.2.73
+### Diagnostic uploads
+- When an exact build is accepting automatic diagnostics and you've opted in, the first attempt is still after about **15 seconds**. Later batches are due after **five minutes** or when **more than 1,000 unsent rows** have accumulated. Explicit Quick Send is still available and respects retry limits.
+- Redacted batches saved before the app closes resume in their original session's GitHub issue on a relaunch of the same build. If the older session never got an issue, recovery opens a separate one. A fresh session has its own issue. Retry receipts keep batches from being duplicated. A force-quit can interrupt the most recent local save.
+- Automatic uploads remain opt-in and require an active request for the installed build. You can still review and send a manual report from **Send diagnostics**. Reports submitted to GitHub are public.
 
-BlockTok went from independent Shop and Short Drama detectors to a build with per-account protection, clearer playback and feedback outcomes, opt-in diagnostic sessions, verified update notices, and adjustable controls. The release page identifies the current stable download. Earlier Git tags preserve the source history.
+### Experimental LIVE Not interested
+- The gray **×** on a supported opened LIVE tries TikTok's exact, visible **Not interested in this LIVE** control. If that control can't be verified, BlockTok points you to TikTok's own menu. It does not block the host, assert success, or force a page change.
+- Deep diagnostics can link the native choice, a matching request or handler, and observed playback outcomes. A room change alone is not proof TikTok accepted the feedback. Coverage varies by LIVE layout and still needs on-device validation.
 
-### 1.2.73 · Release candidate
+## 1.3.1 · Search controls, repeat-post skipping, and clearer receipts
+
+### Search playback and controls
+
+- **Block, Flag, and Quick Send stay accessible on supported Search playback surfaces**, including when scrolling from a regular result into a LIVE preview and back. Flag and Quick Send still follow your settings. A visible button no longer implies a creator has been verified.
+- **Block and Flag use the post that's actually playing.** This fixes cases where a tap passed through or a Search Shop video was mistaken for a LIVE host. A verified creator can be identified directly from the playing result without opening their profile first. If TikTok hasn't exposed a reliable identity, BlockTok won't guess.
+- **Search Shop detection checks the visible video for native product evidence.** It rechecks when the commerce card finishes loading late. A LIVE badge or nearby room hint alone no longer makes a regular Shop video count as a livestream.
+
+### Blocking and next-video playback
+
+- **Repeat posts from a creator already confirmed blocked in this session are skipped** in Search and For You without a second block request. The same guard applies to hosts in supported opened LIVE pagers.
+- **Each settled video gets a fresh check.** BlockTok looks for the next settled item sooner after a confirmed block and uses TikTok's own pager. If Search accepts a page change but leaves the same verified video centered, BlockTok can make one guarded fallback attempt.
+- **You can keep swiping.** A short queue can finish eligible Shop and Short Drama blocks for verified recorded posts you just passed. A reply for an earlier post won't advance the newer video you're watching. New block requests still use the existing cooldown and follow-status safeguards.
+- **Block feedback names the creator and the reason** without adding a second @. If the confirmation belongs to a post you've already passed, the notice says so.
+- **For You Shop keeps its saved setting.** If TikTok declines a block or doesn't confirm it, BlockTok can pause sends and show a resume option without switching off the preference. Changing diagnostic options does not change the Shop setting.
+
+### Diagnostics and upload feedback
+
+- **Flagged misses keep more useful context.** When enabled, diagnostics attach a bounded, redacted view of the visible playback structure and keep it linked to the flagged item through report trimming. These snapshots do not include screenshots, raw screen text, or raw account IDs.
+- **Upload status is explicit.** Sending shows for at least five seconds before a successful upload can turn green. Green requires an actual receipt. A failed send shows a red × for five seconds, and Settings lets you copy the last rejected upload. Automatic uploads still require opt-in and an enabled build.
+- **Improved upload compatibility and recovery.** Layout flags are sent in the format the receiver expects. If the receiver identifies specific incompatible rows, only those rows are adjusted for a retry. An uncertain response does not count as success.
+- **LIVE feedback diagnostics distinguish a menu choice from a confirmed action.** This helps investigate TikTok's native Not interested choices; it does not add a universal one-tap LIVE shortcut or claim that every LIVE auction layout is recognized.
+
+## 1.3.0 · Search Shop, LIVE controls, and diagnostics
+
+- Restored the Block, Flag and Quick Send controls on opened LIVE streams. Flag and Quick Send still follow your diagnostics settings.
+- Fixed automatic diagnostic uploads being rejected when local-only trace labels were included. Settings now shows whether GitHub acknowledged the upload.
+- Auto-blocking for TikTok Shop in Search now requires a verified Shop signal on the video you’re watching. It rechecks the video before sending the block and advances only after confirmation.
+- **Not interested** on For You LIVE cards now uses TikTok’s LIVE feedback action for that card. A creator’s LIVE badge on a regular video no longer makes BlockTok treat it as a LIVE card.
+- Diagnostics now distinguish why a decision was made, whether an action was sent, and whether TikTok confirmed it.
+
+Search Shop blocking and For You LIVE feedback were checked on an iPhone running TikTok 48.1.0. The stable arm64 build from main passed the build and packaging checks.
+
+## 1.2.76 · Keep opted-in session uploads running
+
+- A failed policy refresh no longer clears a still-valid session upload grant.
+- An explicit server denial or user opt-out still stops automatic uploads.
+
+<details>
+<summary>Older changelogs: 1.2.75 through 1.0.0</summary>
+
+These notes describe the behavior and verification reported at the time. The [source tags](https://github.com/itschase/BlockTok/tags) preserve earlier code versions.
+
+### 1.2.75 · Presentation pacing and build verification
+
+- Added in-app presentation and dispatch pacing to prevent specific false-positive dialogs from interrupting playback. The module is pinned byte-for-byte in CI.
+- The arm64 build, automated tests, and packaging passed. This release was not tested on a physical iPhone.
+
+### 1.2.74 · Stable arm64 build
+
+- Preserved TikTok verification behavior from 1.2.73. The build, automated tests, and packaging passed. This release was not tested on a physical iPhone.
+
+### 1.2.73 · Diagnostics and playback tracing
 
 - **Flag and Send.** The diagnostic preview can show a verified public handle and other usable public details for an explicitly flagged post. The final issue can include only the fields shown in that preview. Text withheld by privacy checks, content missing from the visible item, and ambiguous identity have separate outcomes.
 - **Quick Send.** During an eligible, opted-in automatic session, tap the paper plane to append a redacted batch to that session's issue without opening the preview. Use Settings → Send diagnostics to review and explicitly publish flagged public-post details.
@@ -46,7 +96,7 @@ BlockTok went from independent Shop and Short Drama detectors to a build with pe
 - **Playback and interruptions.** Search records the requested index and early and late settlement evidence, along with separate Flag and Quick Send availability. LIVE feedback keeps observed navigation separate from a verified action result. TikTok's ordinary verification and external navigation remain available.
 - **Button appearance.** Glyph opacity is shared by the floating controls. Upload animation responds to scene visibility and Reduce Motion.
 
-Physical iPhone acceptance and production reporting checks are required for stable release. Search playback and auction eligibility remain open pending their specific device evidence. [Device checks](docs/testing.md) · [Diagnostics #69](https://github.com/itschase/BlockTok/issues/69)
+The ARM64 build and automated checks passed. The Flag-to-GitHub and same-session Quick Send flows have not yet been verified end to end on a physical iPhone. Search playback and LIVE auction detection remain open issues. [Device checks](https://github.com/itschase/BlockTok/blob/5a379299be3c794b139bb85e5fd03155257fc35d/docs/testing.md) · [Diagnostics #69](https://github.com/itschase/BlockTok/issues/69)
 
 ### 1.2.72 · 2026-12-12 — Adjustable, borderless controls
 
@@ -106,17 +156,8 @@ Physical iPhone acceptance and production reporting checks are required for stab
 - **For You Shop:** Native commerce evidence must be tied to the visible video or photo post and its creator. A matching native product can qualify before the cart is tapped. A Shop badge on a profile, title text, or an ambiguous link does not qualify by itself.
 - **LIVE Shop:** The opened room and its owner must match the Shop evidence. The detector checks each new host, including after an accepted advance. A feed tile or a guest is not the target.
 - **Short Drama:** TikTok's creator category or a matching native episode signal can qualify on supported surfaces. This is not a general AI-content, keyword, caption, or video classifier.
-- Automatic actions skip creators you follow and creators whose follow state cannot be verified. Manual Block works for supported For You and opened Search posts or the host of an opened LIVE. The gray **×** uses TikTok's recommendation feedback on supported **For You** posts; BlockTok does not submit LIVE Not interested requests.
+- Automatic actions skip creators you follow and creators whose follow state cannot be verified. Manual Block works for supported For You and opened Search posts or the host of an opened LIVE. The gray **×** uses TikTok's recommendation feedback on supported **For You** posts; In 1.2.0, BlockTok did not submit LIVE Not interested requests; 1.3.0 adds that flow.
 - Holding the gray × opens BlockTok Settings for confirmation controls and copyable diagnostics. Historical release notes recorded iPhone testing with TikTok Plus 48.1.0; tests are specific to the app build and device. [1.2.0 source](https://github.com/itschase/BlockTok/tree/v1.2.0)
-
-### Install or update
-
-Use **BlockTok updates → Check for updates** from the For You settings menu, or tap the green notification when a newer release is offered. The notification opens the release page; it does not install the tweak.
-
-Download **BlockTok.dylib** and **SHA256.txt** from this release. Verify the checksum, replace the old dylib, and sign and sideload using the same bundle ID and signing account. The package is built for physical ARM64 iPhones and does not include a TikTok IPA. For troubleshooting, see the [README](https://github.com/itschase/BlockTok#readme).
-<!-- /consolidated-release-notes -->
-
-## Earlier milestones
 
 ### 1.1.0 · 2026-12-10
 
@@ -125,3 +166,5 @@ Added the gray **Not interested** shortcut on For You and native feedback matchi
 ### 1.0.0 · 2026-12-09
 
 First release: a small translucent red button above the creator's profile picture on For You, with a confirmation step and a persistent drag position. The exact download was tested on an iPhone with TikTok Plus 48.1.0.
+
+</details>

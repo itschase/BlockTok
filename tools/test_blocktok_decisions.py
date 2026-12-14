@@ -24,6 +24,8 @@ FUNCTIONS = (
     between("static id QBGet(", "static NSString *QBNorm(")
     + between("static NSString *QBNorm(", "static BOOL QBVisible(")
     + between("static NSString *QBPostID(", "static char QBCellModelKey;")
+    + between("static BOOL QBHasBooleanGetter(", "static BOOL QBHasFeedDislike(")
+    + between("static BOOL QBPostIsRegularVideo(", "// This documented-in-binary")
     + between("static BOOL QBModelsMatch(", "static BOOL QBCenter(")
     + between("static NSString *QBConsistentID(", "static const char *QBType(")
     + between("static const char *QBType(", "static QBFollowState QBFeedFollowState(")
@@ -39,9 +41,24 @@ FUNCTIONS = (
     + between("static NSDictionary *QBMakePublicationBatch(", "static NSURLSessionDataTask *QBMakePublicationTask(", REPORTS)
     + "static BOOL QBOutboxDirty; static BOOL QBOutboxSave(void) { return QBOutboxDirty; }\n"
     + between("static NSDictionary *QBOutboxBatch(", "static BOOL QBSessionUploadDenied(", OUTBOX)
+    + between("static BOOL QBSeriesPlaybackMayMatch(", "static BOOL QBNativeDramaAnchor(")
+    + between("static BOOL QBFeedbackRoomMatches(", "static NSDictionary *QBForYouFeedbackRoom(")
+    + between("static BOOL QBPreviewAuctionMayBlock(", "static UITableViewCell *QBVisibleForYouLivePreview(")
 )
 
 CASES = r"""
+@interface AWEAwemeModel : NSObject
+@property(nonatomic,copy) NSString *awemeId;
+@property(nonatomic,copy) NSDictionary *author;
+@property(nonatomic,copy) NSArray *imagePostInfo;
+@property(nonatomic,copy) NSArray *commerceAnchors;
+@property(nonatomic) BOOL isAd;
+@property(nonatomic) BOOL isLive;
+@property(nonatomic) BOOL isLiveRoom;
+@end
+@implementation AWEAwemeModel
+@end
+
 @interface LiveNumericFixture : NSObject
 @property(nonatomic) unsigned long long roomID;
 @property(nonatomic) int rank;
@@ -94,6 +111,36 @@ static void checkOutboxReplay(void) {
 }
 static void checkPublicFlagProjection(void) {
     checkOutboxReplay();
+    AWEAwemeModel *post=[AWEAwemeModel new];
+    post.awemeId=@"video-1";
+    post.author=@{@"userID":@"20",@"secUid":@"creator-sec",@"uniqueID":@"fixture.creator"};
+    check(QBPostIsRegularVideo(post),"ordinary native content uses post feedback");
+    post.commerceAnchors=@[@"native product anchor fixture"];
+    check(QBPostIsRegularVideo(post),"organic Shop posts use the same post feedback");
+    post.imagePostInfo=@[@"first image fixture",@"second image fixture"];
+    check(QBPostIsRegularVideo(post),"organic photo carousels use the same post feedback");
+    post.isLiveRoom=YES;
+    check(!QBPostIsRegularVideo(post),"LIVE must never fall through to generic post feedback");
+    post.isLiveRoom=NO;
+    post.isAd=YES;
+    check(!QBPostIsRegularVideo(post),"paid posts cannot use the organic direct fallback");
+    NSDictionary *liveSubject=@{@"room":@"1",@"owner":@"20"};
+    check(QBFeedbackRoomMatches(liveSubject,@{@"room":@"1",@"owner":@"20"}),
+          "stream feedback can use matching typed native room and owner IDs without a handle");
+    check(!QBFeedbackRoomMatches(liveSubject,@{@"room":@"1",@"owner":@"99"})&&
+          !QBFeedbackRoomMatches(liveSubject,@{@"room":@"2",@"owner":@"20"})&&
+          !QBFeedbackRoomMatches(liveSubject,@{@"room":@"1"}),
+          "a different room or creator or missing evidence cannot receive feedback");
+    check(QBSeriesPlaybackMayMatch(YES,YES,YES,YES),"typed visible Series playback with matching post and creator is proof");
+    check(!QBSeriesPlaybackMayMatch(NO,YES,YES,YES)&&!QBSeriesPlaybackMayMatch(YES,NO,YES,YES)&&
+          !QBSeriesPlaybackMayMatch(YES,YES,NO,YES)&&!QBSeriesPlaybackMayMatch(YES,YES,YES,NO),
+          "ordinary, offscreen, recycled, or wrong-creator Series evidence does not match");
+    check(QBPreviewAuctionMayBlock(YES,YES,YES,NO,@"room", @"host", @"host"),"same-room typed preview may match");
+    check(!QBPreviewAuctionMayBlock(YES,NO,YES,NO,@"room",@"host",@"host"),"generic LIVE preview is not auction proof");
+    check(!QBPreviewAuctionMayBlock(YES,YES,YES,NO,@"room",@"guest",@"host"),"guest or wrong creator cannot inherit auction proof");
+    check(!QBPreviewAuctionMayBlock(YES,YES,NO,NO,@"room",@"host",@"host"),"LIVE toggle stays authoritative");
+    check(!QBPreviewAuctionMayBlock(YES,YES,YES,YES,@"room",@"host",@"host"),"known paid placements cannot inherit auction proof");
+    check(!QBPreviewAuctionMayBlock(NO,YES,YES,NO,@"room",@"host",@"host"),"offscreen or ordinary post cannot inherit auction proof");
     NSDictionary *creator=QBDirectTarget(@{@"userID":@"4321",@"secUid":@"creator-A",@"uniqueID":@"artist.a"});
     NSOrderedSet *confirmed=[NSOrderedSet orderedSetWithObject:@[@"actor-A",@"4321"]];
     check(QBConfirmedRepeatMayPage(confirmed,@"actor-A",@"4321",@"next-post",@[@"actor-A",@"4321",@"first-post"]),
@@ -245,6 +292,12 @@ int main(void) {
               !QBLiveChoiceForExactLabel(@"Not interested")&&
               !QBLiveChoiceForExactLabel(@"Not interested in this LIVE - other text"),
               "native options are distinguished without guessing from generic buttons or copying UI text");
+        check([QBLiveShortcutChoice(@"Not interested",YES) isEqual:@"Not interested"]&&
+              !QBLiveShortcutChoice(@"Not interested",NO)&&
+              [QBLiveShortcutChoice(@"Not interested in this LIVE",NO) isEqual:@"LIVE choice: this stream"]&&
+              !QBLiveShortcutChoice(@"Not interested in this LIVE creator",YES)&&
+              !QBLiveShortcutChoice(@"Not interested in any LIVE streams",YES),
+              "initial row requires a verified menu and broader choices are never dispatched");
 
         NSArray *layoutFlags=@[QBStructureAttachmentFlag(YES),QBStructureAttachmentFlag(NO)];
         NSArray *wireFlags=[NSJSONSerialization JSONObjectWithData:fixtureJSON(layoutFlags) options:0 error:NULL];
@@ -595,6 +648,19 @@ int main(void) {
             "a pause does not affect LIVE or another account");
         QBSetFeedShopPaused(defaults,@"account-a",NO);
         check(QBFeedShopMayRun(reopened,@"account-a"),"explicit resume clears transport pause");
+        NSError *timeout=[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorTimedOut userInfo:nil];
+        NSError *refusal=[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorUserAuthenticationRequired userInfo:nil];
+        check(QBShopTransientNetworkError(timeout)&&!QBShopTransientNetworkError(refusal)&&!QBShopTransientNetworkError(nil),
+            "only recognized transient connection errors qualify for timed resume");
+        check(QBShopRecordNetworkCooldown(defaults,@"account-a",@"creator-a",100),
+            "record transport cooldown and uncertain creator together");
+        check(QBShopNetworkCooling(reopened,@"account-a",144.99)&&!QBShopNetworkCooling(reopened,@"account-a",145)&&
+            !QBShopNetworkCooling(reopened,@"account-b",105),
+            "cooldown expires after 45 seconds and only applies to the acting account");
+        check(QBFeedShopMayRun(reopened,@"account-a")&&QBShopUnconfirmedCreator(reopened,@"account-a",@"creator-a")&&
+            !QBShopUnconfirmedCreator(reopened,@"account-a",@"creator-b")&&
+            !QBShopUnconfirmedCreator(reopened,@"account-b",@"creator-a"),
+            "relaunch preserves the setting and skips only the uncertain creator after cooldown");
         QBSaveSeparateShop(defaults,@"account-a",NO,NO);
         QBSetFeedShopPaused(defaults,@"account-a",NO);
         check(!QBFeedShopMayRun(reopened,@"account-a")&&!QBFeedShopMayRun(reopened,nil),

@@ -19,11 +19,11 @@ int main(void) {
         }
     }
     assert(batches == 6);
-    assert(!QBSessionStartFlush(114,115,0,false,false,1200));
-    assert(QBSessionStartFlush(115,115,0,false,false,1200));
-    assert(!QBSessionStartFlush(145,415,115,true,false,1000));
-    assert(QBSessionStartFlush(145,415,115,true,false,1001));
-    assert(!QBSessionStartFlush(144,415,115,true,false,1001));
+    assert(!QBSessionStartFlush(114,115,0,false,false,3200));
+    assert(QBSessionStartFlush(115,115,0,false,false,3200));
+    assert(!QBSessionStartFlush(145,415,115,true,false,2999));
+    assert(QBSessionStartFlush(145,415,115,true,false,3000));
+    assert(!QBSessionStartFlush(144,415,115,true,false,3000));
     assert(QBSessionStartFlush(415,415,115,true,false,3));
     assert(!QBSessionGrantAllows(true, true, grant, 1900));
     assert(QBSessionGrantDeadline(grant, 1899, QBSessionGrantConfirmed) == 3699);

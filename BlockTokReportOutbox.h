@@ -8,7 +8,7 @@ static NSMutableDictionary *QBOutboxCurrent;
 static NSMutableArray<NSArray *> *QBOutboxStaged;
 static BOOL QBOutboxLoaded,QBOutboxCheckpointQueued,QBOutboxDirty;
 static CFTimeInterval QBOutboxNextWake;
-enum { QBOutboxMaxSessions=8, QBOutboxMaxRows=2600, QBOutboxMaxBytes=20*1024*1024 };
+enum { QBOutboxMaxSessions=8, QBOutboxMaxRows=4200, QBOutboxMaxBytes=20*1024*1024 };
 
 static NSURL *QBOutboxURL(void) {
     NSURL *support=[NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory
@@ -277,7 +277,7 @@ static void QBUpdateSessionReporting(void) {
     }
     if(QBOutboxDue(now)||(backlog&&[QBOutboxCurrent[@"issue"] integerValue]>0))due=now;
     else if([QBOutboxCurrent[@"issue"] integerValue]>0&&
-            (QBQuickAppendRequested||[QBOutboxCurrent[@"rows"] count]>QBSessionEarlyUploadRows))
+            (QBQuickAppendRequested||[QBOutboxCurrent[@"rows"] count]>=QBSessionEarlyUploadRows))
         due=MIN(due,QBSessionReportLastAttemptAt+QBSessionIncidentUploadSeconds);
     CFTimeInterval wait=MAX(QBSessionReportBusy?1.0:0.05,
         MAX(MAX(due,QBSessionReportRetryAfterAt),QBOutboxNextWake)-now);

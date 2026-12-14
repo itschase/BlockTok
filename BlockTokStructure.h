@@ -75,7 +75,10 @@ static NSString *QBStructureClass(UIView *view) {
 
 static NSString *QBStructureRole(UIView *view, NSString *name, BOOL root) {
     if(root)return @"surface";
-    if([name containsString:@"Auction"])return @"auction_candidate";
+    if([name containsString:@"Auction"]||([name containsString:@"Live"]&&[name containsString:@"Bid"]))
+        return @"auction_candidate";
+    if([name containsString:@"LivePreviewPage"]||[name containsString:@"LongPressMenu"]||
+       [name containsString:@"LiveShare"]||[name containsString:@"LiveDislike"])return @"overlay";
     if([name hasPrefix:@"WK"]||[name containsString:@"Metal"]||[name isEqual:@"MTKView"]||
        [name containsString:@"Canvas"])return @"container";
     if([name containsString:@"PlayerView"])return @"player";
@@ -140,10 +143,13 @@ static void QBFlagScreenSnapshot(UIView *root, NSString *surface, NSUInteger vis
     if(!operation||!QBDeepDiagnostics()||!window.isKeyWindow||
        UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||!QBVisible(root))return;
     if([QBStructureClass(root) hasPrefix:@"OECTuring"])return;
-    CFTimeInterval deadline=CACurrentMediaTime()+0.007;
+    // Explicit Flag has a deeper but bounded snapshot budget. Each wire row
+    // still holds at most 12 structural nodes for the existing receiver.
+    const NSUInteger nodeLimit=240, scanLimit=1280;
+    CFTimeInterval deadline=CACurrentMediaTime()+0.012;
     NSMutableArray<UIView *> *queue=[NSMutableArray arrayWithObject:root];
     NSMutableArray<NSValue *> *clips=[NSMutableArray arrayWithObject:[NSValue valueWithCGRect:window.bounds]];
-    NSMutableArray *high=[NSMutableArray array],*normal=[NSMutableArray array];
+    NSMutableArray *critical=[NSMutableArray array],*high=[NSMutableArray array],*normal=[NSMutableArray array];
     NSMutableSet *seen=[NSMutableSet set];
     BOOL truncated=NO,opaque=NO,auction=NO;
     for(NSUInteger i=0;i<queue.count;i++){
@@ -168,21 +174,24 @@ static void QBFlagScreenSnapshot(UIView *root, NSString *surface, NSUInteger vis
                 NSArray *row=@[@"add",kind,parent,role,region,@"visible",QBStructureAttachmentFlag(YES)];
                 BOOL distinctive=live||[role isEqual:@"auction_candidate"]||[role isEqual:@"commerce"]||
                     [role isEqual:@"player"]||view==root;
-                NSMutableArray *bucket=distinctive?high:normal;
-                if(bucket.count<24)[bucket addObject:row];else truncated=YES;
+                BOOL keyControl=[role isEqual:@"auction_candidate"]||[role isEqual:@"commerce"]||
+                    [kind containsString:@"LongPressMenu"]||[kind containsString:@"LiveDislike"];
+                NSMutableArray *bucket=keyControl?critical:(distinctive?high:normal);
+                if(bucket.count<nodeLimit)[bucket addObject:row];else truncated=YES;
                 if([role isEqual:@"auction_candidate"])auction=YES;
             }
         }
-        if([kind hasPrefix:@"WK"]){opaque=YES;continue;}
+        if([kind hasPrefix:@"WK"]||[view conformsToProtocol:@protocol(UITextInput)]||
+           [view isKindOfClass:UISearchBar.class]){opaque=YES;continue;}
         CGRect childClip=view.clipsToBounds?visible:clip;
         for(UIView *child in [view.subviews reverseObjectEnumerator]){
-            if(queue.count>=288){truncated=YES;break;}
+            if(queue.count>=scanLimit){truncated=YES;break;}
             [queue addObject:child];
             [clips addObject:[NSValue valueWithCGRect:childClip]];
         }
     }
-    NSArray *all=[high arrayByAddingObjectsFromArray:normal];
-    NSUInteger limit=MIN(all.count,24);
+    NSArray *all=[[critical arrayByAddingObjectsFromArray:high] arrayByAddingObjectsFromArray:normal];
+    NSUInteger limit=MIN(all.count,nodeLimit);
     NSString *coverage=(truncated||all.count>limit)?@"truncated":(opaque?@"container_only":@"baseline");
     for(NSUInteger offset=0;offset<MAX(limit,(NSUInteger)1);offset+=12){
         NSArray *nodes=limit?[all subarrayWithRange:NSMakeRange(offset,MIN((NSUInteger)12,limit-offset))]:@[];
@@ -213,7 +222,12 @@ static void QBSampleStructure(QBVisibleVisit *visit, UIView *root, NSString *sur
         return;
     }
     UIWindow *window=root.window;
-    CFTimeInterval deadline=CACurrentMediaTime()+0.002;
+    BOOL detailed=[surface isEqual:@"live"]||[surface isEqual:@"teaser"]||
+        [surface isEqual:@"foryou"]||[surface isEqual:@"search"];
+    // Expand bounded, technical inspection only on recognized playback
+    // surfaces. It never saves labels, values, pixels, or editable content.
+    CFTimeInterval deadline=CACurrentMediaTime()+(detailed?0.004:0.002);
+    NSUInteger nodeLimit=detailed?168:96,depthLimit=detailed?12:8;
     NSMutableArray<UIView *> *views=[NSMutableArray arrayWithObject:root];
     NSMutableArray<NSNumber *> *depths=[NSMutableArray arrayWithObject:@0];
     NSMutableDictionary<NSString *,NSArray *> *current=[NSMutableDictionary dictionary];
@@ -242,11 +256,14 @@ static void QBSampleStructure(QBVisibleVisit *visit, UIView *root, NSString *sur
                 hidden?@"hidden":(CGRectIntersectsRect(frame,window.bounds)?@"visible":@"unknown"),QBStructureAttachmentFlag(view.window==window)];
             [ordered addObject:recordKey];
         }
-        if([role isEqual:@"container"]||[kind hasPrefix:@"OECTuring"]){container=YES;continue;}
+        if([role isEqual:@"container"]||[kind hasPrefix:@"OECTuring"]||
+           [view conformsToProtocol:@protocol(UITextInput)]||[view isKindOfClass:UISearchBar.class]){
+            container=YES;continue;
+        }
         if(hidden||!CGRectIntersectsRect(frame,window.bounds))continue;
-        if(depth>=8){if(view.subviews.count)truncated=YES;continue;}
-        for(UIView *child in view.subviews){
-            if(views.count>=96){truncated=YES;break;}
+        if(depth>=depthLimit){if(view.subviews.count)truncated=YES;continue;}
+        for(UIView *child in [view.subviews reverseObjectEnumerator]){
+            if(views.count>=nodeLimit){truncated=YES;break;}
             [views addObject:child];
             [depths addObject:@(depth+1)];
         }

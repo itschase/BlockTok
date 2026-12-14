@@ -31,11 +31,11 @@ static inline bool QBSessionUploadDue(double now, double nextAt, bool busy,
     return !busy && (QBSessionBatchDue(now,nextAt,false) ||
                     (incident && (lastAttempt<=0 || now-lastAttempt>=QBSessionIncidentUploadSeconds)));
 }
-enum { QBSessionEarlyUploadRows = 1000 };
+enum { QBSessionEarlyUploadRows = 3000 };
 static inline bool QBSessionStartFlush(double now,double nextAt,double lastAttempt,bool opened,
                                        bool manual,size_t unsent) {
     return QBSessionBatchDue(now,nextAt,false) ||
-        (opened && (manual || unsent>QBSessionEarlyUploadRows) &&
+        (opened && (manual || unsent>=QBSessionEarlyUploadRows) &&
          now-lastAttempt>=QBSessionIncidentUploadSeconds);
 }
 enum { QBFlagControlMask=1, QBQuickSendControlMask=2 };
