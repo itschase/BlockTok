@@ -41,6 +41,7 @@ See the [changelog](CHANGELOG.md) for release history and validation notes.
 
 [![Install with Sideloadly](https://img.shields.io/badge/Install%20with-Sideloadly-315CA8?style=for-the-badge&labelColor=24283B)](https://sideloadly.io/)
 [![iOS ARM64 DYLIB](https://img.shields.io/badge/iOS-ARM64%20DYLIB-6D4292?style=for-the-badge&labelColor=24283B&logo=apple&logoColor=white)](https://github.com/itschase/BlockTok/releases/latest)
+[![Latest stable BlockTok release](https://img.shields.io/github/v/release/itschase/BlockTok?style=for-the-badge&label=Stable%20release&logo=github&logoColor=white&labelColor=24283B&color=315CA8)](https://github.com/itschase/BlockTok/releases/latest)
 
 BlockTok is a **dylib**, not an app or a TikTok download. You need [Sideloadly](https://sideloadly.io/), an iPhone, an Apple Account, and a compatible TikTok IPA you’re authorized to modify. BlockTok was tested on iPhone with **TikTok Plus 48.1.0**, a pre-modified TikTok IPA. BlockTok does not distribute the IPA.
 
