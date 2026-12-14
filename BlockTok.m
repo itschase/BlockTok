@@ -3905,8 +3905,10 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
         }
         NSString *evidence=nil;
         BOOL dramaProof=QBVerifiedDramaSignalDetail(post,controller.feed.viewIfLoaded,&evidence);
-        if(dramaProof)QBFlow(visit,lane,@"signal",[evidence isEqual:@"Native Series cell matched"]?
-            evidence:@"Drama proof observed");
+        if(dramaProof){
+            QBFlow(visit,lane,@"signal",@"Drama proof observed");
+            if([evidence isEqual:@"Native Series cell matched"])QBTraceStage(scope,evidence,controller.feed);
+        }
         QBFlow(visit,lane,@"evaluated",dramaProof?@"Drama proof observed":@"Native evidence missing");
         QBTraceAction(scope,dramaProof?@"Native drama evidence detected.":
             [NSString stringWithFormat:@"No qualifying native drama signal: %@.",evidence],target);
@@ -4391,7 +4393,8 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
                         if(shop&&QBShopTransientNetworkError(error)&&
                            QBShopRecordNetworkCooldown(NSUserDefaults.standardUserDefaults,feedActor,
                                target[@"user_id"],NSDate.date.timeIntervalSince1970)){
-                            QBFlowAt(lane,@"state",@"Shop network cooldown",visitAtSend,traceID,CACurrentMediaTime());
+                            QBFlowAt(lane,@"state",@"Native reply transport error",visitAtSend,traceID,CACurrentMediaTime());
+                            QBTraceStage(traceScope,@"Shop network cooldown",self.feed);
                             [self feedbackNotice:@"Shop blocking will retry on other creators after a short connection cooldown."];
                         }else pauseAutomatic(@"Check Blocked accounts before retrying.");
                     }else [self finish:message];
