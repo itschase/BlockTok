@@ -24,6 +24,8 @@ FUNCTIONS = (
     between("static id QBGet(", "static NSString *QBNorm(")
     + between("static NSString *QBNorm(", "static BOOL QBVisible(")
     + between("static NSString *QBPostID(", "static char QBCellModelKey;")
+    + between("static BOOL QBHasBooleanGetter(", "static BOOL QBHasFeedDislike(")
+    + between("static BOOL QBPostIsRegularVideo(", "// This documented-in-binary")
     + between("static BOOL QBModelsMatch(", "static BOOL QBCenter(")
     + between("static NSString *QBConsistentID(", "static const char *QBType(")
     + between("static const char *QBType(", "static QBFollowState QBFeedFollowState(")
@@ -45,6 +47,18 @@ FUNCTIONS = (
 )
 
 CASES = r"""
+@interface AWEAwemeModel : NSObject
+@property(nonatomic,copy) NSString *awemeId;
+@property(nonatomic,copy) NSDictionary *author;
+@property(nonatomic,copy) NSArray *imagePostInfo;
+@property(nonatomic,copy) NSArray *commerceAnchors;
+@property(nonatomic) BOOL isAd;
+@property(nonatomic) BOOL isLive;
+@property(nonatomic) BOOL isLiveRoom;
+@end
+@implementation AWEAwemeModel
+@end
+
 @interface LiveNumericFixture : NSObject
 @property(nonatomic) unsigned long long roomID;
 @property(nonatomic) int rank;
@@ -97,6 +111,19 @@ static void checkOutboxReplay(void) {
 }
 static void checkPublicFlagProjection(void) {
     checkOutboxReplay();
+    AWEAwemeModel *post=[AWEAwemeModel new];
+    post.awemeId=@"video-1";
+    post.author=@{@"userID":@"20",@"secUid":@"creator-sec",@"uniqueID":@"fixture.creator"};
+    check(QBPostIsRegularVideo(post),"ordinary native content uses post feedback");
+    post.commerceAnchors=@[@"native product anchor fixture"];
+    check(QBPostIsRegularVideo(post),"organic Shop posts use the same post feedback");
+    post.imagePostInfo=@[@"first image fixture",@"second image fixture"];
+    check(QBPostIsRegularVideo(post),"organic photo carousels use the same post feedback");
+    post.isLiveRoom=YES;
+    check(!QBPostIsRegularVideo(post),"LIVE must never fall through to generic post feedback");
+    post.isLiveRoom=NO;
+    post.isAd=YES;
+    check(!QBPostIsRegularVideo(post),"paid posts cannot use the organic direct fallback");
     NSDictionary *liveSubject=@{@"room":@"1",@"owner":@"20"};
     check(QBFeedbackRoomMatches(liveSubject,@{@"room":@"1",@"owner":@"20"}),
           "stream feedback can use matching typed native room and owner IDs without a handle");
