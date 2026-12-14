@@ -3120,18 +3120,53 @@ static __weak QBController *QBActiveSearchPlayback;
 // infer the scope from a generic LIVE dislike action or from a creator label.
 static void QBRecordExactNativeLiveChoice(NSString *choice, UIWindow *window);
 static NSMapTable<UICollectionView *,id> *QBLiveNativeMenuManagers;
-static BOOL QBLiveOpenObservedNativeMenu(UIViewController *vc, NSDictionary *room) {
-    UICollectionView *list=QBLiveCollection(vc);
+static NSMapTable<UITableViewCell *,id> *QBLivePreviewMenuComponents;
+static NSUInteger QBLiveFeedbackTouchGeneration;
+static BOOL QBHasTypedAction(id owner,NSString *name) {
+    SEL action=NSSelectorFromString(name);
+    return QBTraceHookSignature([owner methodSignatureForSelector:action],@[]);
+}
+static NSDictionary *QBForYouFeedbackRoom(id post) {
+    NSDictionary *room=QBLiveRoomSnapshot(QBGet(post,@"liveRoomModel"));
+    NSString *author=QBDirectTarget(QBAuthor(post))[@"user_id"];
+    return author.length&&[author isEqual:room[@"owner"]]&&room[@"target"]?room:nil;
+}
+static id QBForYouLiveDefaultOwner(UIViewController *feed,id post,NSDictionary *room) {
+    UITableViewCell *cell=QBVisibleForYouLivePreview(post,feed.viewIfLoaded);
+    id component=cell?[QBLivePreviewMenuComponents objectForKey:cell]:nil;
+    if(!component||QBGet(component,@"currentContainCell")!=cell||
+       QBGetTrue(component,NSSelectorFromString(@"isLongPressMenuShowing"))||
+       QBGetTrue(component,NSSelectorFromString(@"isShowingNewSurvey")))return nil;
+    id owner=QBGet(component,@"longPressViewModel");
+    Class model=NSClassFromString(@"AWEMTLiveLongPressViewModel");
+    if(!model||![owner isKindOfClass:model]||!QBGetTrue(owner,NSSelectorFromString(@"isFromHomepageHot")))return nil;
+    NSDictionary *bound=QBLiveRoomSnapshot(QBGet(owner,@"p_roomFromCellRoomRawData"));
+    return QBLiveSnapshotMatches(room,bound)&&QBHasTypedAction(owner,@"dislikeAction")?owner:nil;
+}
+static id QBOpenedLiveDefaultOwner(UIViewController *feed,NSDictionary *room) {
+    UICollectionView *list=QBLiveCollection(feed);
     id manager=list?[QBLiveNativeMenuManagers objectForKey:list]:nil;
-    SEL open=NSSelectorFromString(@"showDislikeViewForCell:atIndexPath:");
-    NSMethodSignature *sig=[manager methodSignatureForSelector:open];
-    if(!QBTraceHookSignature(sig,@[@"@",@"@"])||QBGet(manager,@"collectionView")!=list||
-       !QBLiveSnapshotMatches(room,QBCurrentLiveHost(vc)))return NO;
-    NSIndexPath *index=[list indexPathForItemAtPoint:CGPointMake(CGRectGetMidX(list.bounds),CGRectGetMidY(list.bounds))];
-    UICollectionViewCell *cell=index?[list cellForItemAtIndexPath:index]:nil;
-    if(!cell||!QBVisible(cell)||!QBCenter(cell,list.window)||[list indexPathForCell:cell]==nil)return NO;
-    ((void(*)(id,SEL,id,id))objc_msgSend)(manager,open,cell,index);
-    return YES;
+    if(!manager||QBGet(manager,@"collectionView")!=list)return nil;
+    id mask=QBGet(manager,@"dislikeMaskView");
+    if([mask isKindOfClass:UIView.class]&&QBVisible(mask))return nil;
+    NSDictionary *bound=QBLiveRoomSnapshot(QBGet(manager,@"dislikeRoom"));
+    return QBLiveSnapshotMatches(room,bound)&&QBHasTypedAction(manager,@"dislikeAction")?manager:nil;
+}
+static BOOL QBLiveOptionalReasonsVisible(UIView *root) {
+    if(!root.window||!QBVisible(root))return NO;
+    NSMutableArray<UIView *> *views=[NSMutableArray arrayWithObject:root];
+    BOOL stream=NO,creator=NO;
+    for(NSUInteger i=0;i<views.count&&i<200;i++){
+        UIView *v=views[i];
+        if(!QBVisible(v))continue;
+        NSString *label=[v isKindOfClass:UILabel.class]?[(UILabel *)v text]:v.accessibilityLabel;
+        NSString *choice=QBLiveChoiceForExactLabel(label);
+        stream|=[choice isEqual:@"LIVE choice: this stream"];
+        creator|=[choice isEqual:@"LIVE choice: this creator"];
+        if(stream&&creator)return YES;
+        for(UIView *child in v.subviews){if(views.count>=200)break;[views addObject:child];}
+    }
+    return NO;
 }
 static UIButton *QBExactLiveStreamFeedbackControl(UIView *root, BOOL verifiedInitialMenu, NSString **selectedChoice) {
     if(selectedChoice)*selectedChoice=nil;
@@ -3176,6 +3211,47 @@ static UIButton *QBExactLiveStreamFeedbackControl(UIView *root, BOOL verifiedIni
     if(selectedChoice)*selectedChoice=matched;
     return found;
 }
+- (BOOL)submitDefaultLiveFeedback:(NSDictionary *)room owner:(id)owner preview:(BOOL)preview {
+    UIViewController *feed=self.feed;
+    UIWindow *window=feed.viewIfLoaded.window;
+    NSString *account=QBCurrentDramaAccount();
+    UIViewController *original=QBPresenter(window);
+    if(!QBVerifiedDramaBuild()||!owner||!room||!account.length||!window.isKeyWindow||self.feedbackActive||self.busy||
+       UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||
+       !QBHasTypedAction(owner,@"dislikeAction"))return NO;
+    self.feedbackActive=YES;
+    NSInteger ticket=++self.feedbackTicket;
+    NSUInteger touchGeneration=QBLiveFeedbackTouchGeneration;
+    if(!preview)QBRecordExactNativeLiveChoice(@"Not interested",window);
+    QBTraceEvent(@"Native feedback",preview?@"For You | Type: requested | Diag: Not interested":
+        @"LIVE | Type: requested | Diag: Not interested",nil);
+    ((void(*)(id,SEL))objc_msgSend)(owner,NSSelectorFromString(@"dislikeAction"));
+    // Never force a pager action or choose a reason. If the native action
+    // presents a known optional sheet for this exact room, use its own dismissal.
+    __weak QBController *weakSelf=self;
+    __block BOOL dismissed=NO;
+    for(NSNumber *sample in @[@0,@80,@180,@350,@600,@950,@1400]){
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,sample.longLongValue*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+            QBController *control=weakSelf;
+            if(!control||control.feedbackTicket!=ticket||!control.feedbackActive)return;
+            if(sample.integerValue==1400){control.feedbackActive=NO;return;}
+            if(dismissed||QBLiveFeedbackTouchGeneration!=touchGeneration||!window.isKeyWindow||control.feed!=feed||
+               UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||
+               ![account isEqual:QBCurrentDramaAccount()])return;
+            NSDictionary *current=preview?QBForYouFeedbackRoom(QBCurrentPost(feed,NO)):QBCurrentLiveHost(feed);
+            if(!QBLiveSnapshotMatches(room,current))return;
+            UIViewController *sheet=QBPresenter(window);
+            Class nativeSheet=NSClassFromString(@"AWEIMLongPressViewController");
+            if(!nativeSheet||![sheet isKindOfClass:nativeSheet]||sheet==original||sheet.isBeingDismissed||
+               sheet.viewIfLoaded.window!=window||!QBLiveOptionalReasonsVisible(sheet.viewIfLoaded)||
+               !QBHasTypedAction(sheet,@"dismissViewController"))return;
+            dismissed=YES;
+            ((void(*)(id,SEL))objc_msgSend)(sheet,NSSelectorFromString(@"dismissViewController"));
+            QBTraceStage(@"Native feedback",@"Popup dismissal requested",sheet);
+        });
+    }
+    return YES;
+}
 - (void)tapLiveStreamFeedback:(UIButton *)sender {
     UIViewController *vc=self.feed;
     UIWindow *window=vc.viewIfLoaded.window;
@@ -3184,57 +3260,24 @@ static UIButton *QBExactLiveStreamFeedbackControl(UIView *root, BOOL verifiedIni
        !window.isKeyWindow||!QBLiveOpenedSurface(vc)||QBLiveIsMoving(vc)||
        QBLivePlaybackCoverVisible(vc)||QBLivePendingExternalOpen())return;
     NSDictionary *room=QBCurrentLiveHost(vc);
+    if([self submitDefaultLiveFeedback:room owner:QBOpenedLiveDefaultOwner(vc,room) preview:NO])return;
+    NSString *choice=nil;
     NSString *account=QBCurrentDramaAccount();
-    NSString *directChoice=nil;
-    UIButton *native=room&&account.length?QBExactLiveStreamFeedbackControl(vc.viewIfLoaded,NO,&directChoice):nil;
-    if(!account.length||![account isEqual:QBCurrentDramaAccount()]||
-       !QBLiveSnapshotMatches(room,QBCurrentLiveHost(vc)))return;
-    if(!native&&!QBLiveOpenObservedNativeMenu(vc,room)){
-        QBTraceEvent(@"Native feedback",@"LIVE | Type: skipped | Diag: Feedback choice unverified",nil);
-        [self feedbackNotice:@"Open TikTok's LIVE menu and choose Not interested in this LIVE."];
+    UIButton *native=room&&account.length?QBExactLiveStreamFeedbackControl(vc.viewIfLoaded,NO,&choice):nil;
+    if(native&&[account isEqual:QBCurrentDramaAccount()]&&QBLiveSnapshotMatches(room,QBCurrentLiveHost(vc))){
+        self.feedbackActive=YES;
+        NSInteger ticket=++self.feedbackTicket;
+        QBRecordExactNativeLiveChoice(choice,window);
+        [native sendActionsForControlEvents:UIControlEventTouchUpInside];
+        __weak QBController *weakSelf=self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,1400*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+            QBController *control=weakSelf;
+            if(control.feedbackTicket==ticket)control.feedbackActive=NO;
+        });
         return;
     }
-    self.feedbackActive=YES;
-    NSInteger ticket=++self.feedbackTicket;
-    __weak QBController *weakSelf=self;
-    void (^choose)(UIButton *,NSString *)=^(UIButton *choice,NSString *name){
-        QBTraceEvent(@"Native feedback",[NSString stringWithFormat:@"LIVE | Type: requested | Diag: %@",name],nil);
-        QBRecordExactNativeLiveChoice(name,window);
-        [choice sendActionsForControlEvents:UIControlEventTouchUpInside];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,1200*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-            QBController *controller=weakSelf;
-            if(controller.feedbackTicket==ticket)controller.feedbackActive=NO;
-        });
-    };
-    if(native){choose(native,directChoice);return;}
-    UICollectionView *list=QBLiveCollection(vc);
-    __weak id menuOwner=[QBLiveNativeMenuManagers objectForKey:list];
-    Class menuClass=NSClassFromString(@"IESLiveMTLongPressMenuView");
-    __block BOOL sent=NO;
-    // A user tap may open TikTok's own menu and choose the exact per-stream
-    // control once it becomes hittable. Never choose a creator/all-stream action.
-    for(NSNumber *sample in @[@120,@260,@460,@650]){
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,sample.longLongValue*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-            QBController *controller=weakSelf;
-            if(!controller||sent||!controller.feedbackActive||controller.feedbackTicket!=ticket)return;
-            if(controller!=QBActiveLiveHost||controller.feed!=vc||!window.isKeyWindow||
-               UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||
-               ![account isEqual:QBCurrentDramaAccount()]||!QBLiveSnapshotMatches(room,QBCurrentLiveHost(vc))||
-               !list||QBLiveCollection(vc)!=list||!menuOwner||[QBLiveNativeMenuManagers objectForKey:list]!=menuOwner){
-                controller.feedbackActive=NO;return;
-            }
-            UIView *mask=QBGet(menuOwner,@"dislikeMaskView");
-            NSString *choiceName=nil;
-            UIButton *choice=menuClass&&[mask isKindOfClass:menuClass]&&mask.window==window&&QBVisible(mask)?
-                QBExactLiveStreamFeedbackControl(mask,YES,&choiceName):nil;
-            if(choice){sent=YES;choose(choice,choiceName);return;}
-            if(sample.integerValue==650){
-                controller.feedbackActive=NO;
-                QBTraceEvent(@"Native feedback",@"LIVE | Type: skipped | Diag: Feedback choice unverified",nil);
-            }
-        });
-    }
-    // Dispatch is not a receipt and never triggers a separate pager command.
+    QBTraceEvent(@"Native feedback",@"LIVE | Type: skipped | Diag: Feedback choice unverified",nil);
+    [self feedbackNotice:@"TikTok’s one-tap action wasn’t available for this LIVE."];
 }
 - (void)tapFeedback:(UIButton *)sender{
     if(self.liveHostPlayback){[self tapLiveStreamFeedback:sender];return;}
@@ -3250,6 +3293,14 @@ static UIButton *QBExactLiveStreamFeedbackControl(UIView *root, BOOL verifiedIni
     }
     id post=QBCurrentPost(self.feed,NO);
     NSString *postID=[QBPostID(post) copy];
+    BOOL nativePreview=QBVisibleForYouLivePreview(post,root)!=nil;
+    if(nativePreview){
+        NSDictionary *room=QBForYouFeedbackRoom(post);
+        if([self submitDefaultLiveFeedback:room owner:QBForYouLiveDefaultOwner(self.feed,post,room) preview:YES])return;
+        QBTraceEvent(@"Native feedback",@"For You | Type: skipped | Diag: Feedback choice unverified",nil);
+        [self feedbackNotice:@"TikTok’s one-tap action wasn’t available for this LIVE preview."];
+        return;
+    }
     if(!postID.length||!QBFeedbackSignalInstalled){
         QBTraceAction(@"Not interested",@"Could not verify native feedback for this post.",nil);
         [self feedbackNotice:@"Could not verify native feedback for this post."];
@@ -3258,10 +3309,14 @@ static UIButton *QBExactLiveStreamFeedbackControl(UIView *root, BOOL verifiedIni
     // A creator badge is not proof that the current feed item is an opened LIVE.
     // For non-regular items, require TikTok's own eligible action bound to this
     // exact model. Never use the regular video transport as a LIVE fallback.
-    BOOL nativePreview=QBVisibleForYouLivePreview(post,root)!=nil;
-    BOOL liveMarked=nativePreview||QBGetTrue(post,NSSelectorFromString(@"isLive"))||
+    BOOL liveMarked=QBGetTrue(post,NSSelectorFromString(@"isLive"))||
         QBGetTrue(post,NSSelectorFromString(@"isLiveRoom"));
-    BOOL regular=!liveMarked&&QBPostIsRegularVideo(post);
+    if(liveMarked){
+        QBTraceEvent(@"Native feedback",@"For You | Type: skipped | Diag: Feedback choice unverified",nil);
+        [self feedbackNotice:@"TikTok’s one-tap action wasn’t available for this LIVE preview."];
+        return;
+    }
+    BOOL regular=QBPostIsRegularVideo(post);
     id owner=QBFeedbackOwner(post,!regular);
     NSString *path=owner?(liveMarked?@"LIVE-marked feed item: native feedback eligible":@"Feed video: native feedback eligible"):
         (regular?@"Feed video: using native feedback fallback":(liveMarked?
@@ -6061,22 +6116,38 @@ static void QBUpdateInterruptionMonitor(void) {
 }
 // These are observational hooks. The original implementation gets the original arguments once.
 static void QBObserveLiveMenuOpener(void) {
-    Class manager=NSClassFromString(@"IESLiveMTLongPressManager");
-    Class menu=NSClassFromString(@"IESLiveMTLongPressMenuView");
-    SEL open=NSSelectorFromString(@"showDislikeViewForCell:atIndexPath:");
-    Method method=manager?class_getInstanceMethod(manager,open):NULL;
-    if(!method||!menu||!QBTraceHookSignature([NSMethodSignature signatureWithObjCTypes:method_getTypeEncoding(method)],@[@"@",@"@"]))return;
     QBLiveNativeMenuManagers=[NSMapTable weakToWeakObjectsMapTable];
-    IMP original=method_getImplementation(method);
-    class_replaceMethod(manager,open,imp_implementationWithBlock(^(id owner,id cell,id index){
-        ((void(*)(id,SEL,id,id))original)(owner,open,cell,index);
+    QBLivePreviewMenuComponents=[NSMapTable weakToWeakObjectsMapTable];
+    Class manager=NSClassFromString(@"IESLiveMTLongPressManager");
+    Class component=NSClassFromString(@"TTKLivePreviewPageLongPressComponent");
+    Class preview=NSClassFromString(@"TTKLivePreviewPageTableViewCell");
+    // Use only the native owner's existing bindings. Never create a gesture
+    // recognizer or modify the manager's selected room.
+    void (^record)(id,BOOL)=^(id owner,BOOL forPreview){
         if(!NSThread.isMainThread)return;
-        UIView *mask=QBGet(owner,@"dislikeMaskView");
-        UICollectionView *list=QBGet(owner,@"collectionView");
-        if([mask isKindOfClass:menu]&&QBVisible(mask)&&[list isKindOfClass:UICollectionView.class]&&
-           [cell isKindOfClass:UICollectionViewCell.class]&&[[list indexPathForCell:cell] isEqual:index])
-            [QBLiveNativeMenuManagers setObject:owner forKey:list];
-    }),method_getTypeEncoding(method));
+        if(forPreview){
+            id cell=QBGet(owner,@"currentContainCell");
+            if(preview&&[cell isKindOfClass:preview])[QBLivePreviewMenuComponents setObject:owner forKey:cell];
+        }else{
+            id list=QBGet(owner,@"collectionView");
+            if([list isKindOfClass:UICollectionView.class])[QBLiveNativeMenuManagers setObject:owner forKey:list];
+        }
+    };
+    for(NSArray *row in @[@[manager?:NSNull.null,@"setDislikeRoom:",@NO],
+                           @[component?:NSNull.null,@"setCurrentContainCell:",@YES],
+                           @[component?:NSNull.null,@"showLongPressMenuOnCard:",@YES]]){
+        if(row[0]==NSNull.null)continue;
+        Class ownerClass=row[0];
+        SEL selector=NSSelectorFromString(row[1]);
+        Method method=class_getInstanceMethod(ownerClass,selector);
+        if(!method||!QBTraceHookSignature([NSMethodSignature signatureWithObjCTypes:method_getTypeEncoding(method)],@[@"@"]))continue;
+        IMP original=method_getImplementation(method);
+        BOOL forPreview=[row[2] boolValue];
+        class_replaceMethod(ownerClass,selector,imp_implementationWithBlock(^(id owner,id value){
+            ((void(*)(id,SEL,id))original)(owner,selector,value);
+            record(owner,forPreview);
+        }),method_getTypeEncoding(method));
+    }
 }
 static void QBObserveFeedbackSelectors(void) {
     QBObserveLiveMenuOpener();
@@ -6429,6 +6500,11 @@ static void QBObservePlaybackActions(void) {
         IMP orig=method_getImplementation(em);
         IMP observer=imp_implementationWithBlock(^(UIWindow *window,UIEvent *event){
             NSString *dispatchContext=nil;
+            if(NSThread.isMainThread&&event.type==UIEventTypeTouches){
+                for(UITouch *touch in [event touchesForWindow:window]){
+                    if(touch.phase==UITouchPhaseBegan){++QBLiveFeedbackTouchGeneration;break;}
+                }
+            }
             if(NSThread.isMainThread&&QBDeepDiagnostics()&&event.type==UIEventTypeTouches){
                 NSSet<UITouch *> *touches=[event touchesForWindow:window];
                 UITouch *touch=touches.count==1?touches.anyObject:nil;
