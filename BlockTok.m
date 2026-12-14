@@ -5420,6 +5420,7 @@ static NSUInteger QBInteractionSequence,QBFeedbackSequence,QBPresentationSequenc
 static NSString *QBLastNativeLiveChoice;
 static NSUInteger QBLastNativeLiveChoiceOperation;
 static CFTimeInterval QBLastNativeLiveChoiceAt;
+static NSDictionary *QBLastNativeLiveChoiceBefore;
 #import "BlockTokFeedbackObservation.h"
 
 static void QBTraceLiveFeedbackSample(NSUInteger ticket, NSDictionary *before, BOOL finalSample) {
@@ -5435,22 +5436,50 @@ static void QBTraceLiveFeedbackSample(NSUInteger ticket, NSDictionary *before, B
         @"#%lu LIVE | Type: observed | Diag: %@%@",
         (unsigned long)ticket,nav,finalSample?@" | Diag: Feedback acceptance unconfirmed at timeout":@""],nil);
 }
+static NSUInteger QBRecentLiveFeedbackOperation(NSDictionary *before) {
+    CFTimeInterval age=CACurrentMediaTime()-QBLastNativeLiveChoiceAt;
+    NSString *room=before[@"id"],*startingRoom=QBLastNativeLiveChoiceBefore[@"id"];
+    BOOL activeRoom=[before[@"surface"] isEqual:@"LIVE"]&&[before[@"state"] isEqual:@(UIApplicationStateActive)];
+    if(!QBFeedbackCouldLinkNativeStage(QBLastNativeLiveChoiceOperation!=0,age,activeRoom,
+        room.length>0&&startingRoom.length>0&&[room isEqual:startingRoom]))return 0;
+    return QBLastNativeLiveChoiceOperation;
+}
+static void QBObserveLiveFeedbackAfterCall(NSUInteger operation, NSString *selector, BOOL hasCompletion, BOOL isRequest) {
+    if(!operation||!QBDeepDiagnostics())return;
+    // A returned method or local pager deletion does not prove the server
+    // accepted an action. Do not inspect or substitute the completion block.
+    QBTraceEvent(@"Native feedback",[NSString stringWithFormat:
+        @"#%lu LIVE | Type: observed | Native selector: %@ | %@",
+        (unsigned long)operation,selector,isRequest?(hasCompletion?
+           @"Request API returned; completion supplied, result not observed":
+           @"Request API returned; no completion supplied"):@"Native handler returned; acceptance not established"],nil);
+}
 static void QBTraceFeedbackStage(NSString *stage, id model, BOOL sampleOutcome, BOOL liveHint) {
     if(!NSThread.isMainThread||!QBDeepDiagnostics())return;
     QBController *control=QBDiagPlayback(nil);
-    NSDictionary *before=sampleOutcome?QBDiagPlaybackState(control):nil;
+    NSDictionary *before=(sampleOutcome||liveHint)?QBDiagPlaybackState(control):nil;
+    NSUInteger linked=liveHint?QBRecentLiveFeedbackOperation(before):0;
     NSString *selector=nil;
-    if(liveHint&&QBLastNativeLiveChoice&&CACurrentMediaTime()-QBLastNativeLiveChoiceAt<=1.25){
-        if([stage hasPrefix:@"IESLiveMTDislikeApi.dislikeRoomWithEnterFrom:"])
+    BOOL request=NO;
+    if(linked){
+        if([stage hasPrefix:@"IESLiveMTDislikeApi.dislikeRoomWithEnterFrom:"]){
             selector=@"dislikeRoomWithEnterFrom:enterMethod:completion:";
-        else if([stage hasPrefix:@"IESLiveRoomSlideViewModel.clickDislikeActionInRoom:"])
+            request=YES;
+        }else if([stage hasPrefix:@"IESLiveRoomSlideViewModel.clickDislikeActionInRoom:"])
             selector=@"clickDislikeActionInRoom:";
         else if([stage hasPrefix:@"IESLiveRoomSlideViewModel.clickDislikeActionInSharePanel:"])
             selector=@"clickDislikeActionInSharePanel:";
-        if(selector)QBIncident(@"Native feedback",[NSString stringWithFormat:
-            @"#%lu LIVE | Type: requested | Diag: %@ | Native selector: %@",
-            (unsigned long)QBLastNativeLiveChoiceOperation,QBLastNativeLiveChoice,selector],nil);
+        else if([stage hasPrefix:@"IESLiveRoomSlideViewController.dislikeService:didDeleteIndexPath:"])
+            selector=@"dislikeService:didDeleteIndexPath:";
+        else if([stage hasPrefix:@"IESLiveMTLongPressManager.dislikeAction"])
+            selector=@"dislikeAction";
+        else if([stage hasPrefix:@"IESLiveMTLongPressFragment.trackLongPressDislikeClick"])
+            selector=@"trackLongPressDislikeClick";
+        if(selector)QBTraceEvent(@"Native feedback",[NSString stringWithFormat:
+            @"#%lu LIVE | Type: %@ | Diag: %@ | Native selector: %@",
+            (unsigned long)linked,request?@"requested":@"observed",QBLastNativeLiveChoice,selector],nil);
     }
+    if(liveHint&&linked)return;
     NSUInteger ticket=sampleOutcome?++QBFeedbackSequence:0;
     NSString *scope=liveHint?@"LIVE":QBDiagSurface(control);
     NSString *post=QBDecimalID(QBPostID(model));
@@ -5778,14 +5807,25 @@ static void QBObserveFeedbackSelectors(void) {
             });
         else if(sig.numberOfArguments==4&&[sig getArgumentTypeAtIndex:2][0]=='@'&&[sig getArgumentTypeAtIndex:3][0]=='@')
             observe=imp_implementationWithBlock(^(id owner,id service,id index){
+                NSUInteger operation=NSThread.isMainThread&&QBDeepDiagnostics()?
+                    QBRecentLiveFeedbackOperation(QBDiagPlaybackState(QBDiagPlayback(nil))):0;
                 QBTraceFeedbackStage(stage,nil,sample,YES);
                 ((void(*)(id,SEL,id,id))original)(owner,sel,service,index);
+                if(operation)QBObserveLiveFeedbackAfterCall(operation,NSStringFromSelector(sel),NO,NO);
             });
         else if(sig.numberOfArguments==5&&[sig getArgumentTypeAtIndex:2][0]=='@'&&
                 [sig getArgumentTypeAtIndex:3][0]=='@'&&!strcmp([sig getArgumentTypeAtIndex:4],"@?"))
             observe=imp_implementationWithBlock(^(id owner,id from,id enterMethod,id completion){
+                NSUInteger operation=NSThread.isMainThread&&QBDeepDiagnostics()?
+                    QBRecentLiveFeedbackOperation(QBDiagPlaybackState(QBDiagPlayback(nil))):0;
                 QBTraceFeedbackStage(stage,nil,sample,YES);
                 ((void(*)(id,SEL,id,id,id))original)(owner,sel,from,enterMethod,completion);
+                if(operation)QBObserveLiveFeedbackAfterCall(operation,NSStringFromSelector(sel),completion!=nil,YES);
+                else if(!NSThread.isMainThread)dispatch_async(dispatch_get_main_queue(),^{
+                    if(QBDeepDiagnostics())QBTraceEvent(@"Native feedback",[NSString stringWithFormat:
+                        @"LIVE | Type: observed | Native selector: %@ | Request API returned off main thread; no room attribution",
+                        NSStringFromSelector(sel)],nil);
+                });
             });
         if(observe)class_replaceMethod(cls,sel,observe,method_getTypeEncoding(method));
     }
@@ -5954,10 +5994,23 @@ static void QBObserveNativeLiveMenuTouch(UIView *view, UIWindow *window) {
     // Observed user touch on the exact native option; a dismissal is not a
     // server receipt. No native callback, user identity or arbitrary UI text.
     QBLastNativeLiveChoice=choices.anyObject;
-    QBLastNativeLiveChoiceOperation=++QBFeedbackSequence;
+    NSUInteger operation=++QBFeedbackSequence;
+    QBLastNativeLiveChoiceOperation=operation;
     QBLastNativeLiveChoiceAt=CACurrentMediaTime();
+    NSDictionary *before=QBDiagPlaybackState(QBDiagPlayback(window));
+    QBLastNativeLiveChoiceBefore=before;
+    BOOL bound=[before[@"surface"] isEqual:@"LIVE"]&&[before[@"id"] length]>0&&
+        [before[@"state"] isEqual:@(UIApplicationStateActive)];
     QBIncident(@"Native feedback",[NSString stringWithFormat:
-        @"#%lu LIVE | Type: observed | Diag: %@",(unsigned long)QBLastNativeLiveChoiceOperation,QBLastNativeLiveChoice],nil);
+        @"#%lu LIVE | Type: observed | Diag: %@ | Diag: %@",
+        (unsigned long)operation,QBLastNativeLiveChoice,bound?@"Feedback starting LIVE room observed":
+            @"Feedback starting LIVE room unverified"],nil);
+    if(bound)for(NSNumber *delay in @[@0.12,@0.45,@1.2,@2.0]){
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(delay.doubleValue*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+            if(QBDeepDiagnostics()&&QBLastNativeLiveChoiceOperation==operation)
+                QBTraceLiveFeedbackSample(operation,before,delay.doubleValue==2.0);
+        });
+    }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{
         if(QBDeepDiagnostics())QBQuickAppendSessionReport(); // existing explicit opt-in and rate limits
     });

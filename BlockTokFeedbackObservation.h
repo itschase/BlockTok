@@ -10,4 +10,8 @@ static inline QBFeedbackRoomObservation QBFeedbackCompareRoom(int knownBefore,in
     if(!knownBefore||!knownAfter)return QBFeedbackRoomUnknown;
     return same?QBFeedbackRoomSame:QBFeedbackRoomChanged;
 }
+// Timing alone cannot attribute a native call to an earlier menu touch.
+static inline int QBFeedbackCouldLinkNativeStage(int exactChoice,double elapsed,int liveActive,int sameRoom) {
+    return exactChoice&&elapsed>=0&&elapsed<=2.0&&liveActive&&sameRoom;
+}
 #endif

@@ -8,6 +8,13 @@ int main(void) {
     assert(QBFeedbackCompareRoom(1,1,0)==QBFeedbackRoomChanged);
     assert(QBFeedbackCompareRoom(1,0,1)==QBFeedbackRoomUnknown);
     assert(QBFeedbackCompareRoom(0,1,0)==QBFeedbackRoomUnknown);
+    assert(QBFeedbackCouldLinkNativeStage(1,0.1,1,1));
+    assert(QBFeedbackCouldLinkNativeStage(1,2.0,1,1));
+    assert(!QBFeedbackCouldLinkNativeStage(1,2.001,1,1));
+    assert(!QBFeedbackCouldLinkNativeStage(1,-0.01,1,1));
+    assert(!QBFeedbackCouldLinkNativeStage(0,0.1,1,1));
+    assert(!QBFeedbackCouldLinkNativeStage(1,0.1,0,1));
+    assert(!QBFeedbackCouldLinkNativeStage(1,0.1,1,0));
     assert(QBClampGlyphOpacityPercent(0)==30);
     assert(QBClampGlyphOpacityPercent(NAN)==50);
     for(int i=30;i<=70;i+=20)assert(QBClampGlyphOpacityPercent(i)==i);
