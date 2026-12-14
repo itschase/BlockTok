@@ -103,7 +103,7 @@ A new host normally gets a **10-second** load window. After four consecutive con
 
 Before sending an automatic request, BlockTok rechecks the signed-in account, enabled mode, visible post or room, exact target, and follow state. In supported flows it can request the next item after the block request starts, without waiting for the reply, as long as it is still on the original item. If not already advanced, it can try after confirmation while the original item is still eligible. A pager accepting an advance, an item disappearing, and a successful block are **three separate outcomes**. An uncertain request is not counted as success and doesn’t automatically replay against the same LIVE host.
 
-The gray **×** uses the recommendation-feedback path, not the account-block path. If a matching reply can’t be verified, the shortcut doesn’t claim success or advance on that basis. The gray **×** is not a universal shortcut for opened LIVEs. Where TikTok offers its own **Not interested** menu, use that menu; diagnostics can distinguish a choice from a confirmed result.
+The gray **×** uses the recommendation-feedback path, not the account-block path. If a matching reply can’t be verified, the shortcut doesn’t claim success or advance on that basis. In an opened LIVE, the experimental **×** tries only an exact, visible native **Not interested in this LIVE** control. If that control is unavailable, BlockTok points you to TikTok’s menu instead. BlockTok never blocks the host or forces an advance on this path.
 
 <details>
 <summary>Source map and what the tests cover</summary>
@@ -162,7 +162,9 @@ Both are hidden by default. Hold the gray **×** on For You for **five seconds**
 
 ### When automatic batches go out
 
-The first eligible batch is normally attempted after about **15 seconds**. Routine batches are attempted about **every two minutes** while active, when there is new evidence. A Flag or an interruption can request an earlier checkpoint, and backgrounding can attempt to send work already buffered. Early attempts are spaced by at least **30 seconds** and may be delayed by network or server retry limits. Active use gives BlockTok more events to share; it doesn’t upload on every swipe. Force-quitting isn’t guaranteed to send what’s pending.
+Starting in **1.3.2**, the first eligible attempt is after about **15 seconds**. Later automatic sends are due about **every five minutes**, or sooner when there are **more than 1,000 unsent diagnostic rows**. Early sends and Quick Send are subject to pacing and retries. Flagging or backgrounding saves evidence without making a separate early upload.
+
+Pending redacted batches are saved locally. When you relaunch the same build, previously saved events resume in their original issue, or open a separate issue for that earlier session if it had never uploaded. A fresh session gets its own issue; returning from the background isn’t a new session. A force-quit can interrupt the last local save, and opt-out prevents future replay.
 
 The first acknowledged batch creates a public [diagnostic issue](https://github.com/itschase/BlockTok/issues); later batches for that session append to it. If automatic uploads aren’t active, you can still use **Send diagnostics** in Settings to review a report and send it yourself.
 

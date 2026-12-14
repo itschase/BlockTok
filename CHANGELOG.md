@@ -5,7 +5,7 @@ This is the permanent release history. Dates are UTC. Version numbers marked **d
 [Download the current release](https://github.com/itschase/BlockTok/releases/latest) · [Installation and compatibility](README.md#install-with-sideloadly) · [Detection and diagnostics](README.md#how-detection-works)
 
 <!-- consolidated-release-notes -->
-## 1.3.2 (test candidate)
+## 1.3.2
 
 - Attempt per-stream Not interested on opened LIVE only through an unambiguous, visible native control. If unavailable, direct the user to TikTok’s menu. No synthesized success or separate paging.
 - Trace the native LIVE choice, action, and observed room outcome without capturing private network content.
