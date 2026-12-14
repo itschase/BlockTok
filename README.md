@@ -1,10 +1,11 @@
 # BlockTok
 
-**Block a creator or mark a post Not interested without opening their profile.** BlockTok adds shortcuts to TikTok on iPhone and can automatically block creators posting TikTok Shop content or native Short Drama.
+**Block a creator or tell TikTok you’re not interested without leaving the feed.** BlockTok is an unofficial iPhone dylib with in-feed shortcuts and optional account-level blocking for supported TikTok Shop posts, Shop LIVE rooms, and native Short Drama.
 
-[![Latest stable release](https://img.shields.io/github/v/release/itschase/BlockTok?style=flat&label=Release&logo=github&logoColor=white&color=007ec6)](https://github.com/itschase/BlockTok/releases/latest)
-[![Tested with TikTok Plus 48.1.0](https://img.shields.io/badge/Tested%20with-TikTok%20Plus%2048.1.0-282828?style=flat&logo=tiktok&logoColor=white)](#compatibility-and-troubleshooting)
-[![Report an issue](https://img.shields.io/badge/GitHub-Report%20an%20issue-6f42c1?style=flat&logo=github&logoColor=white)](https://github.com/itschase/BlockTok/issues/new)
+[![Latest stable BlockTok release](https://img.shields.io/github/v/release/itschase/BlockTok?style=for-the-badge&label=Stable%20release&logo=github&logoColor=white&labelColor=24283B&color=315CA8)](https://github.com/itschase/BlockTok/releases/latest)
+[![ARM64 dylib for iPhone](https://img.shields.io/badge/iPhone-ARM64%20dylib-6D4292?style=for-the-badge&logo=apple&logoColor=white&labelColor=24283B)](#install-with-sideloadly)
+[![Tested with TikTok Plus 48.1.0](https://img.shields.io/badge/Tested%20with-TikTok%20Plus%2048.1.0-176B70?style=for-the-badge&logo=tiktok&logoColor=white&labelColor=24283B)](#compatibility-and-troubleshooting)
+[![BSD Zero Clause license (0BSD)](https://img.shields.io/badge/License-0BSD-49566D?style=for-the-badge&labelColor=24283B)](LICENSE)
 
 [**Download for iPhone**](https://github.com/itschase/BlockTok/releases/latest) · [Install](#install-with-sideloadly) · [Update](#how-to-update) · [Diagnostics and privacy](#diagnostics-and-privacy) · [Report a missed block](#report-a-missed-block)
 
@@ -116,6 +117,8 @@ The gray **×** uses the recommendation-feedback path, not the account-block pat
 | [BlockTokUpdates.h](BlockTokUpdates.h) | Update-channel selection, release metadata, and notice behavior. |
 | [BlockTokPlacement.h](BlockTokPlacement.h) | Safe-area bounds, drag placement, and positioning the diagnostic controls. |
 
+[![GitHub Actions state for the Build BlockTok iOS dylib workflow on main](https://img.shields.io/github/actions/workflow/status/itschase/BlockTok/build.yml?branch=main&style=for-the-badge&label=Build%20%2B%20offline%20checks&logo=githubactions&logoColor=white&labelColor=24283B)](https://github.com/itschase/BlockTok/actions/workflows/build.yml?query=branch%3Amain)
+
 [GitHub Actions](https://github.com/itschase/BlockTok/actions/workflows/build.yml) builds an ARM64 dylib for physical iPhones, packages it with **SHA256.txt**, and runs offline checks for identity, native replies, paging, placement, reports and update policy. It doesn’t sign an IPA, launch TikTok, or verify a real account action. Use the [device acceptance checklist](docs/testing.md) for hardware and account-level tests.
 
 </details>
@@ -124,6 +127,9 @@ The gray **×** uses the recommendation-feedback path, not the account-block pat
 
 > [!IMPORTANT]
 > Uploading a diagnostic report publishes it to the **public GitHub Issues tab**. Anyone can read it. You can use BlockTok without sharing reports, and turning uploads off does not remove issues already published.
+
+[![Diagnostics are opt-in and redacted](https://img.shields.io/badge/Diagnostics-Opt--in%20%2B%20redacted-176B70?style=for-the-badge&labelColor=24283B)](#when-blocktok-asks-for-logs)
+[![Diagnostic uploads are published to public GitHub Issues](https://img.shields.io/badge/Uploads-Public%20GitHub%20Issues-9A4C17?style=for-the-badge&logo=github&logoColor=white&labelColor=24283B)](#what-gets-shared)
 
 ### When BlockTok asks for logs
 
@@ -162,13 +168,15 @@ Both are hidden by default. Hold the gray **×** on For You for **five seconds**
 
 ### When automatic batches go out
 
-In **1.3.3**, the first eligible attempt is after about **15 seconds**. Later automatic sends are due after **five minutes** or **3,000 unsent diagnostic rows**, whichever comes first. Early sends and Quick Send are subject to pacing and retries. Flagging or backgrounding saves evidence without making a separate early upload.
+In **1.3.3**, the first eligible attempt is after about **15 seconds**. Later automatic sends become eligible after **five minutes** or **3,000 unsent diagnostic rows**, whichever comes first. That cadence schedules an attempt; it doesn’t guarantee a successful upload. Early sends and Quick Send are subject to pacing and retries. Flagging or backgrounding saves evidence without making a separate early upload.
 
 Pending redacted batches are saved locally. When you relaunch the same build, previously saved events resume in their original issue, or open a separate issue for that earlier session if it had never uploaded. A fresh session gets its own issue; returning from the background isn’t a new session. A force-quit can interrupt the last local save, and opt-out prevents future replay.
 
-The first acknowledged batch creates a public [diagnostic issue](https://github.com/itschase/BlockTok/issues); later batches for that session append to it. If automatic uploads aren’t active, you can still use **Send diagnostics** in Settings to review a report and send it yourself.
+The first published batch opens a public [diagnostic issue](https://github.com/itschase/BlockTok/issues); later batches for that session append to it. For a multipart batch, an issue or early comment can be visible before all parts arrive. BlockTok waits for a receipt confirming the whole batch before showing green. If a send is unconfirmed, leave **Automatic uploads** enabled and bring TikTok back to the foreground so any saved batch can retry. If automatic uploads aren’t active, use **Send diagnostics** in Settings to review a report and send it yourself.
 
 ## Report a missed block
+
+[![Report a bug on GitHub](https://img.shields.io/badge/GitHub-Report%20a%20bug-315CA8?style=for-the-badge&logo=github&logoColor=white&labelColor=24283B)](https://github.com/itschase/BlockTok/issues/new)
 
 1. Turn on **Deep diagnostics** and **Show Flag button** as [described above](#optional-flag-and-quick-send-buttons).
 2. Tap **Flag** while the affected video or LIVE is still visible, before swiping or opening the profile. For a playback interruption, keep the same app session open so the lead-up is retained.
