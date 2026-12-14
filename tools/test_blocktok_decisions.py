@@ -257,6 +257,12 @@ int main(void) {
               !QBLiveChoiceForExactLabel(@"Not interested")&&
               !QBLiveChoiceForExactLabel(@"Not interested in this LIVE - other text"),
               "native options are distinguished without guessing from generic buttons or copying UI text");
+        check([QBLiveShortcutChoice(@"Not interested",YES) isEqual:@"Not interested"]&&
+              !QBLiveShortcutChoice(@"Not interested",NO)&&
+              [QBLiveShortcutChoice(@"Not interested in this LIVE",NO) isEqual:@"LIVE choice: this stream"]&&
+              !QBLiveShortcutChoice(@"Not interested in this LIVE creator",YES)&&
+              !QBLiveShortcutChoice(@"Not interested in any LIVE streams",YES),
+              "initial row requires a verified menu and broader choices are never dispatched");
 
         NSArray *layoutFlags=@[QBStructureAttachmentFlag(YES),QBStructureAttachmentFlag(NO)];
         NSArray *wireFlags=[NSJSONSerialization JSONObjectWithData:fixtureJSON(layoutFlags) options:0 error:NULL];
