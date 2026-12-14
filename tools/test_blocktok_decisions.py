@@ -40,7 +40,7 @@ FUNCTIONS = (
     + "static BOOL QBOutboxDirty; static BOOL QBOutboxSave(void) { return QBOutboxDirty; }\n"
     + between("static NSDictionary *QBOutboxBatch(", "static BOOL QBSessionUploadDenied(", OUTBOX)
     + between("static BOOL QBSeriesPlaybackMayMatch(", "static BOOL QBNativeDramaAnchor(")
-    + between("static BOOL QBPreviewAuctionMayBlock(", "static BOOL QBForYouAuctionPreviewMatches(")
+    + between("static BOOL QBPreviewAuctionMayBlock(", "static UITableViewCell *QBVisibleForYouLivePreview(")
 )
 
 CASES = r"""
