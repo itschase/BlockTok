@@ -3331,8 +3331,12 @@ static UIButton *QBExactLiveStreamFeedbackControl(UIView *root, BOOL verifiedIni
     if(!preview)QBRecordExactNativeLiveChoice(@"Not interested",window);
     QBTraceEvent(@"Native feedback",preview?@"For You | Type: requested | Diag: Not interested":
         @"LIVE | Type: requested | Diag: Not interested",nil);
-    if(argument)((void(*)(id,SEL,id))objc_msgSend)(owner,action,argument);
-    else ((void(*)(id,SEL))objc_msgSend)(owner,action);
+    if(argument){
+        QBTraceEvent(@"Native feedback",[NSString stringWithFormat:
+            @"LIVE | Type: requested | Diag: Not interested | UI class: %@ | UI class: %@ | Native selector: %@",
+            QBDiagClass(owner),QBDiagClass(argument),NSStringFromSelector(action)],nil);
+        ((void(*)(id,SEL,id))objc_msgSend)(owner,action,argument);
+    }else ((void(*)(id,SEL))objc_msgSend)(owner,action);
     // Never force a pager action or choose a reason. If the native action
     // presents a known optional sheet for this exact room, use its own dismissal.
     __weak QBController *weakSelf=self;
@@ -6334,6 +6338,9 @@ static void QBObserveFeedbackSelectors(void) {
                     // neither its arguments nor identifiers. A popup can cover
                     // the viewport as the action fires, so use the owned pager.
                     id pager=QBGet(owner,@"collectionView");
+                    if(feed)QBTraceEvent(@"Native feedback",[NSString stringWithFormat:
+                        @"LIVE | Type: observed | Diag: Native feedback source | UI class: %@ | UI class: %@ | Native selector: %@",
+                        QBDiagClass(owner),QBDiagClass(value),NSStringFromSelector(sel)],nil);
                     if(feed&&[pager isKindOfClass:UICollectionView.class]&&
                        [(UIView *)pager isDescendantOfView:feed.viewIfLoaded])
                         [QBObservedOpenLiveSlideModels setObject:owner forKey:feed];
