@@ -2052,6 +2052,7 @@ static BOOL QBForYouAuctionPreviewMatches(id post, UIView *root, NSDictionary *t
     if(!root.window.isKeyWindow||!QBLiveShoppingConsentMatches()||QBLivePendingExternalOpen())return NO;
     UITableViewCell *cell=QBVisibleForYouLivePreview(post,root);
     if(!cell)return NO;
+    UIViewController *vc=(UIViewController *)root.nextResponder; // Verified by QBVisibleForYouLivePreview.
     // Do not infer Shop from generic LIVE structure, labels, a paid mask,
     // or a broad auction-name substring. Require the exact rendered card.
     Class auction=NSClassFromString(@"TTKECUSLivePreviewAuctionCardView");
@@ -6302,22 +6303,39 @@ static void QBObserveExternalOpenRequests(void) {
 }
 static void QBObserveNativeLiveMenuTouch(UIView *view, UIWindow *window) {
     UIViewController *menu=QBPresenter(window);
-    if(!menu.isViewLoaded||![view isDescendantOfView:menu.viewIfLoaded])return;
-    UIView *row=nil;
-    for(UIView *v=view;v&&v!=menu.viewIfLoaded;v=v.superview){
-        if([v isKindOfClass:UITableViewCell.class]||[v isKindOfClass:UIControl.class]){row=v;break;}
+    Class previewMenuClass=NSClassFromString(@"IESLiveMTFeedLongPressMenuView");
+    Class previewRowClass=NSClassFromString(@"IESLiveMTFeedLongPressMenuItemView");
+    Class roomMenuClass=NSClassFromString(@"IESLiveMTLongPressMenuView");
+    Class roomRowClass=NSClassFromString(@"IESLiveMTLongPressMenuItem");
+    UIView *nativeMenu=nil,*nativeRow=nil,*standardRow=nil;
+    for(UIView *v=view;v&&v!=window;v=v.superview){
+        if(!nativeRow&&((previewRowClass&&[v isKindOfClass:previewRowClass])||
+                        (roomRowClass&&[v isKindOfClass:roomRowClass])))nativeRow=v;
+        if(!standardRow&&([v isKindOfClass:UITableViewCell.class]||[v isKindOfClass:UIControl.class]))standardRow=v;
+        if((previewMenuClass&&[v isKindOfClass:previewMenuClass])||
+           (roomMenuClass&&[v isKindOfClass:roomMenuClass])){nativeMenu=v;break;}
     }
-    if(!row)return;
+    BOOL inTypedMenu=nativeRow&&nativeMenu&&[nativeRow isDescendantOfView:nativeMenu];
+    UIView *row=inTypedMenu?nativeRow:standardRow;
+    if(!row||(!inTypedMenu&&(!menu.isViewLoaded||![row isDescendantOfView:menu.viewIfLoaded])))return;
     UIViewController *feed=QBActiveFeed.feed;
     id post=QBCurrentPost(feed,NO);
     UIWindow *feedWindow=feed.viewIfLoaded.window;
     BOOL liveRoom=QBActiveLiveHost&&QBActiveLiveHost.feed.viewIfLoaded.window==window&&QBLiveOpenedSurface(QBActiveLiveHost.feed);
     BOOL preview=QBActiveFeed&&!liveRoom&&feedWindow.windowScene&&feedWindow.windowScene==window.windowScene&&
-        [menu isKindOfClass:NSClassFromString(@"AWEIMLongPressViewController")]&&
+        ((inTypedMenu&&previewMenuClass&&[nativeMenu isKindOfClass:previewMenuClass])||
+         [menu isKindOfClass:NSClassFromString(@"AWEIMLongPressViewController")])&&
         QBVisibleForYouLivePreview(post,feed.viewIfLoaded)!=nil;
     if(!liveRoom&&!preview)return;
     NSMutableArray<UIView *> *queue=[NSMutableArray arrayWithObject:row];
     NSMutableSet<NSString *> *choices=[NSMutableSet set];
+    if(inTypedMenu){
+        Class itemClass=NSClassFromString(@"IESLiveMTFeedLongPressMenuItem");
+        id item=previewRowClass&&[nativeRow isKindOfClass:previewRowClass]?QBGet(nativeRow,@"item"):nil;
+        NSString *label=itemClass&&[item isKindOfClass:itemClass]?QBString(item,@"itemTitle"):nil;
+        NSString *choice=QBLiveChoiceForExactLabel(label)?:QBLiveShortcutChoice(label,YES);
+        if(choice)[choices addObject:choice];
+    }
     for(NSUInteger i=0;i<queue.count&&i<36;i++){
         UIView *v=queue[i];
         if(!QBVisible(v))continue;
