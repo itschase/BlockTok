@@ -1316,6 +1316,36 @@ static NSMapTable<UIView *,NSDictionary *> *QBLiveShoppingBagViews;
 static QBFollowState QBLiveFollowState(UIViewController *vc, NSDictionary *host) {
     return QBLiveFollowStateForRooms(QBLiveRoomCandidates(vc),host);
 }
+// TikTok 48.1.0 exports these exact auction-card types and their typed
+// liveRoomModel getter. Require a visible card bound to the same room AND host.
+static BOOL QBOpenedLiveAuctionCardMatches(UIView *root, NSDictionary *host) {
+    if(!root.window||![host[@"room"] length]||![host[@"target"][@"user_id"] length])return NO;
+    Class international=NSClassFromString(@"TTKECLivePopAuctionCardView");
+    Class us=NSClassFromString(@"TTKECUSLivePopAuctionCardView");
+    if(!international&&!us)return NO;
+    NSMutableArray<UIView *> *views=[NSMutableArray arrayWithObject:root];
+    for(NSUInteger i=0;i<views.count;i++){
+        UIView *view=views[i];
+        if(!QBVisible(view))continue;
+        if((international&&[view isKindOfClass:international])||(us&&[view isKindOfClass:us])){
+            CGRect r=[view convertRect:view.bounds toView:root.window];
+            CGPoint center=CGPointMake(CGRectGetMidX(r),CGRectGetMidY(r));
+            UIView *hit=[root.window hitTest:center withEvent:nil];
+            NSDictionary *binding=QBLiveRoomSnapshot(QBGet(view,@"liveRoomModel"));
+            if((hit==view||[hit isDescendantOfView:view])&&
+               [host[@"room"] isEqual:binding[@"room"]]&&
+               [host[@"target"][@"user_id"] isEqual:binding[@"owner"]]){
+                QBTraceLive(@"Shop signal: visible native LIVE auction card matches the room and host.");
+                return YES;
+            }
+        }
+        for(UIView *child in [view.subviews reverseObjectEnumerator]){
+            if(views.count>=420)break;
+            [views addObject:child];
+        }
+    }
+    return NO;
+}
 static BOOL QBLiveShoppingEvidenceForRooms(UIView *root, NSArray *rooms, NSDictionary *host) {
     for(UIView *bag in QBLiveShoppingBagViews.keyEnumerator){
         NSDictionary *binding=[QBLiveShoppingBagViews objectForKey:bag];
@@ -1371,7 +1401,8 @@ static BOOL QBLiveShoppingEvidenceForRooms(UIView *root, NSArray *rooms, NSDicti
     return NO;
 }
 static BOOL QBLiveShoppingEvidence(UIViewController *vc, NSDictionary *host) {
-    return QBLiveShoppingEvidenceForRooms(vc.viewIfLoaded,QBLiveRoomCandidates(vc),host);
+    return QBLiveShoppingEvidenceForRooms(vc.viewIfLoaded,QBLiveRoomCandidates(vc),host)||
+        (QBLiveSnapshotMatches(host,QBCurrentLiveHost(vc))&&QBOpenedLiveAuctionCardMatches(vc.viewIfLoaded,host));
 }
 
 static NSString *QBCurrentDramaAccount(void) {
@@ -2967,6 +2998,20 @@ static __weak QBController *QBActiveSearchPlayback;
 // Dispatch only a single visible, exact per-stream native control. Do not
 // infer the scope from a generic LIVE dislike action or from a creator label.
 static void QBRecordExactNativeLiveChoice(NSString *choice, UIWindow *window);
+static NSMapTable<UICollectionView *,id> *QBLiveNativeMenuManagers;
+static BOOL QBLiveOpenObservedNativeMenu(UIViewController *vc, NSDictionary *room) {
+    UICollectionView *list=QBLiveCollection(vc);
+    id manager=list?[QBLiveNativeMenuManagers objectForKey:list]:nil;
+    SEL open=NSSelectorFromString(@"showDislikeViewForCell:atIndexPath:");
+    NSMethodSignature *sig=[manager methodSignatureForSelector:open];
+    if(!QBTraceHookSignature(sig,@[@"@",@"@"])||QBGet(manager,@"collectionView")!=list||
+       !QBLiveSnapshotMatches(room,QBCurrentLiveHost(vc)))return NO;
+    NSIndexPath *index=[list indexPathForItemAtPoint:CGPointMake(CGRectGetMidX(list.bounds),CGRectGetMidY(list.bounds))];
+    UICollectionViewCell *cell=index?[list cellForItemAtIndexPath:index]:nil;
+    if(!cell||!QBVisible(cell)||!QBCenter(cell,list.window)||[list indexPathForCell:cell]==nil)return NO;
+    ((void(*)(id,SEL,id,id))objc_msgSend)(manager,open,cell,index);
+    return YES;
+}
 static UIButton *QBExactLiveStreamFeedbackControl(UIView *root) {
     if(!root.window)return nil;
     UIButton *found=nil;
@@ -3017,6 +3062,7 @@ static UIButton *QBExactLiveStreamFeedbackControl(UIView *root) {
     NSString *account=QBCurrentDramaAccount();
     UIButton *native=room&&account.length?QBExactLiveStreamFeedbackControl(vc.viewIfLoaded):nil;
     if(!native||![account isEqual:QBCurrentDramaAccount()]||!QBLiveSnapshotMatches(room,QBCurrentLiveHost(vc))){
+        if([account isEqual:QBCurrentDramaAccount()]&&QBLiveOpenObservedNativeMenu(vc,room))return;
         QBTraceEvent(@"Native feedback",@"LIVE | Type: skipped | Diag: Feedback choice unverified",nil);
         [self feedbackNotice:@"Open TikTok’s LIVE menu and choose Not interested in this LIVE."];
         return;
@@ -5825,7 +5871,26 @@ static void QBUpdateInterruptionMonitor(void) {
     [NSRunLoop.mainRunLoop addTimer:QBInterruptionTimer forMode:NSDefaultRunLoopMode];
 }
 // These are observational hooks. The original implementation gets the original arguments once.
+static void QBObserveLiveMenuOpener(void) {
+    Class manager=NSClassFromString(@"IESLiveMTLongPressManager");
+    Class menu=NSClassFromString(@"IESLiveMTLongPressMenuView");
+    SEL open=NSSelectorFromString(@"showDislikeViewForCell:atIndexPath:");
+    Method method=manager?class_getInstanceMethod(manager,open):NULL;
+    if(!method||!menu||!QBTraceHookSignature([NSMethodSignature signatureWithObjCTypes:method_getTypeEncoding(method)],@[@"@",@"@"]))return;
+    QBLiveNativeMenuManagers=[NSMapTable weakToWeakObjectsMapTable];
+    IMP original=method_getImplementation(method);
+    class_replaceMethod(manager,open,imp_implementationWithBlock(^(id owner,id cell,id index){
+        ((void(*)(id,SEL,id,id))original)(owner,open,cell,index);
+        if(!NSThread.isMainThread)return;
+        UIView *mask=QBGet(owner,@"dislikeMaskView");
+        UICollectionView *list=QBGet(owner,@"collectionView");
+        if([mask isKindOfClass:menu]&&QBVisible(mask)&&[list isKindOfClass:UICollectionView.class]&&
+           [cell isKindOfClass:UICollectionViewCell.class]&&[[list indexPathForCell:cell] isEqual:index])
+            [QBLiveNativeMenuManagers setObject:owner forKey:list];
+    }),method_getTypeEncoding(method));
+}
 static void QBObserveFeedbackSelectors(void) {
+    QBObserveLiveMenuOpener();
     Class interaction=NSClassFromString(@"AWEAwemeInteractionManager");
     SEL dislike=NSSelectorFromString(@"dislikeAweme:withMethodType:enterFrom:enterMethod:completion:");
     Method dm=interaction?class_getClassMethod(interaction,dislike):NULL;
