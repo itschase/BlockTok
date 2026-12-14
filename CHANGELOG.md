@@ -5,6 +5,13 @@ This is the permanent release history. Dates are UTC. Version numbers marked **d
 [Download the current release](https://github.com/itschase/BlockTok/releases/latest) · [Installation and compatibility](README.md#install-with-sideloadly) · [Detection and diagnostics](README.md#how-detection-works)
 
 <!-- consolidated-release-notes -->
+## 1.3.2
+
+- Attempt per-stream Not interested on opened LIVE only through an unambiguous, visible native control. If unavailable, direct the user to TikTok’s menu. No synthesized success or separate paging.
+- Trace the native LIVE choice, action, and observed room outcome without capturing private network content.
+- Start automatic diagnostics after 15 seconds when allowed. Later sends use a five-minute interval or more than 1,000 unsent diagnostic rows.
+- Resume locally saved redacted batches in their original GitHub issue after relaunch. A new app session gets a separate issue. Opt-out cancels replay.
+
 ## 1.3.1
 
 - Separate Search diagnostics visibility from account verification so a LIVE preview can still be inspected while its host loads.

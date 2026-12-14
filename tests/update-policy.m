@@ -32,7 +32,7 @@ int main(void){ @autoreleasepool {
     assert(QBClampOpacityPercent(59.6,60)==60);
     assert(QBClampOpacityPercent(90,60)==90);
     assert(QBClampOpacityPercent(100,60)==90);
-    assert(QBSessionUploadIntervalSeconds==120);
+    assert(QBSessionUploadIntervalSeconds==300);
     assert(QBSessionFirstUploadSeconds==15);
     assert(!QBSessionUploadDue(29,300,false,true,1));
     assert(QBSessionUploadDue(31,300,false,true,1));

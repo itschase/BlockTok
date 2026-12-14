@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = (ROOT / "BlockTok.m").read_text(encoding="utf-8")
 REPORTS = (ROOT / "BlockTokReports.h").read_text(encoding="utf-8")
 STRUCTURE = (ROOT / "BlockTokStructure.h").read_text(encoding="utf-8")
+OUTBOX = (ROOT / "BlockTokReportOutbox.h").read_text(encoding="utf-8")
 
 
 def between(start, stop, source=SOURCE):
@@ -36,6 +37,8 @@ FUNCTIONS = (
     + between("static NSNumber *QBStructureAttachmentFlag(", "static NSString *QBStructureClass(", STRUCTURE)
     + REPORTS.split("#import <CommonCrypto/CommonDigest.h>", 1)[0]
     + between("static NSDictionary *QBMakePublicationBatch(", "static NSURLSessionDataTask *QBMakePublicationTask(", REPORTS)
+    + "static BOOL QBOutboxDirty; static BOOL QBOutboxSave(void) { return QBOutboxDirty; }\n"
+    + between("static NSDictionary *QBOutboxBatch(", "static BOOL QBSessionUploadDenied(", OUTBOX)
 )
 
 CASES = r"""
@@ -63,7 +66,34 @@ static NSData *fixtureJSON(id value) {
     return [NSJSONSerialization dataWithJSONObject:value options:0 error:NULL];
 }
 
+static void checkOutboxReplay(void) {
+    NSString *originalToken=@"62c72505-75aa-48c1-9978-0972a07c8177";
+    NSMutableArray *rows=[NSMutableArray array];
+    for(NSUInteger i=0;i<1001;i++)[rows addObject:@[@(i),@"feedback",@"observed",@1,@[],@0,NSNull.null]];
+    NSMutableDictionary *previous=[@{@"seq":@1,@"token":originalToken,@"rows":rows,
+      @"tiktok":@"48.1.0",@"ios":@"27.2.1",@"lost":@0} mutableCopy];
+    NSDictionary *first=QBOutboxBatch(previous);
+    check([first[@"rows"] unsignedIntegerValue]==600&&[previous[@"rows"] count]==1001,
+      "persist original prefix without acknowledging it");
+    NSData *saved=fixtureJSON(previous);
+    NSMutableDictionary *restored=[NSJSONSerialization JSONObjectWithData:saved options:NSJSONReadingMutableContainers error:NULL];
+    NSDictionary *retry=QBOutboxBatch(restored);
+    check([first[@"body"] isEqual:retry[@"body"]]&&[first[@"digest"] isEqual:retry[@"digest"]]&&
+          [retry[@"submission"] isEqual:originalToken]&&[retry[@"sequence"] isEqual:@1],
+          "relaunch keeps exact bytes and idempotency identity");
+    QBOutboxAcknowledge(restored,@124);
+    NSDictionary *tail=QBOutboxBatch(restored);
+    check([tail[@"rows"] isEqual:@401]&&[tail[@"sequence"] isEqual:@2]&&
+          [tail[@"submission"] isEqual:originalToken]&&[restored[@"issue"] isEqual:@124],
+          "receipt drains only the matching prefix and keeps its issue");
+    NSMutableDictionary *fresh=[@{@"seq":@1,@"token":@"e6a591e3-678b-4a75-83db-567f57ae6066",
+      @"rows":[[rows subarrayWithRange:NSMakeRange(0,1)] mutableCopy],@"tiktok":@"48.1.0",@"ios":@"27.2.1"} mutableCopy];
+    NSDictionary *newBatch=QBOutboxBatch(fresh);
+    check([newBatch[@"sequence"] isEqual:@1]&&![newBatch[@"submission"] isEqual:originalToken]&&!fresh[@"issue"],
+          "new foreground launch starts a separate issue");
+}
 static void checkPublicFlagProjection(void) {
+    checkOutboxReplay();
     NSDictionary *creator=QBDirectTarget(@{@"userID":@"4321",@"secUid":@"creator-A",@"uniqueID":@"artist.a"});
     NSOrderedSet *confirmed=[NSOrderedSet orderedSetWithObject:@[@"actor-A",@"4321"]];
     check(QBConfirmedRepeatMayPage(confirmed,@"actor-A",@"4321",@"next-post",@[@"actor-A",@"4321",@"first-post"]),
@@ -704,7 +734,7 @@ def main():
         source = scratch / "checks.m"
         source.write_text(
             "#import <Foundation/Foundation.h>\n#import <objc/message.h>\n#import \"BlockTokUpdatePolicy.h\"\n"
-            "#import \"BlockTokPublicEvidence.h\"\n#define BLOCKTOK_PREVIEW_BUILD 0\n"
+            "#import \"BlockTokPublicEvidence.h\"\n#define BLOCKTOK_PREVIEW_BUILD 0\n#define BLOCKTOK_VERSION \"1.3.2\"\n"
             "#include <stdio.h>\n#include <stdlib.h>\n#include <math.h>\n" + FUNCTIONS + CASES,
             encoding="utf-8",
         )
