@@ -787,7 +787,14 @@ static void QBTraceRecordAt(NSString *scope, NSString *event, NSString *context,
     QBLivePreviousTraceTime=now;
     [QBLiveTrace addObject:[NSString stringWithFormat:@"+%.1fs %@",now-QBLiveTraceEpoch,entry]];
     [QBTraceReportSources addObject:NSNull.null];
-    if(QBLiveTrace.count>512){[QBLiveTrace removeObjectAtIndex:0];[QBTraceReportSources removeObjectAtIndex:0];QBLiveEarlierEvents++;}
+    NSUInteger timelineLimit=QBDeepDiagnostics()?5120:512;
+    if(QBLiveTrace.count>timelineLimit){
+        NSUInteger remove=QBLiveTrace.count-timelineLimit+(timelineLimit==5120?31:0);
+        NSRange trim=NSMakeRange(0,remove);
+        [QBLiveTrace removeObjectsInRange:trim];
+        [QBTraceReportSources removeObjectsInRange:trim];
+        QBLiveEarlierEvents+=remove;
+    }
     if(QBDeepDiagnostics()){
         BOOL mark=[scope isEqual:@"Marked miss"];
         if(!QBReportTrace)QBReportTrace=[NSMutableArray array];
@@ -806,7 +813,7 @@ static void QBTraceRecordAt(NSString *scope, NSString *event, NSString *context,
         if([scope isEqual:@"Flag screen snapshot"]){
             if(!QBFlagScreenRows)QBFlagScreenRows=[NSMutableOrderedSet orderedSet];
             [QBFlagScreenRows addObject:row];
-            if(QBFlagScreenRows.count>32){[QBFlagScreenRows removeObjectAtIndex:0];QBReportSkipped++;}
+            if(QBFlagScreenRows.count>160){[QBFlagScreenRows removeObjectAtIndex:0];QBReportSkipped++;}
         }
         if(mark){
             if(!QBFlagRows)QBFlagRows=[NSMutableOrderedSet orderedSet];

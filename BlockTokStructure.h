@@ -143,10 +143,13 @@ static void QBFlagScreenSnapshot(UIView *root, NSString *surface, NSUInteger vis
     if(!operation||!QBDeepDiagnostics()||!window.isKeyWindow||
        UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||!QBVisible(root))return;
     if([QBStructureClass(root) hasPrefix:@"OECTuring"])return;
-    CFTimeInterval deadline=CACurrentMediaTime()+0.007;
+    // Explicit Flag has a deeper but bounded snapshot budget. Each wire row
+    // still holds at most 12 structural nodes for the existing receiver.
+    const NSUInteger nodeLimit=240, scanLimit=1280;
+    CFTimeInterval deadline=CACurrentMediaTime()+0.012;
     NSMutableArray<UIView *> *queue=[NSMutableArray arrayWithObject:root];
     NSMutableArray<NSValue *> *clips=[NSMutableArray arrayWithObject:[NSValue valueWithCGRect:window.bounds]];
-    NSMutableArray *high=[NSMutableArray array],*normal=[NSMutableArray array];
+    NSMutableArray *critical=[NSMutableArray array],*high=[NSMutableArray array],*normal=[NSMutableArray array];
     NSMutableSet *seen=[NSMutableSet set];
     BOOL truncated=NO,opaque=NO,auction=NO;
     for(NSUInteger i=0;i<queue.count;i++){
@@ -171,21 +174,24 @@ static void QBFlagScreenSnapshot(UIView *root, NSString *surface, NSUInteger vis
                 NSArray *row=@[@"add",kind,parent,role,region,@"visible",QBStructureAttachmentFlag(YES)];
                 BOOL distinctive=live||[role isEqual:@"auction_candidate"]||[role isEqual:@"commerce"]||
                     [role isEqual:@"player"]||view==root;
-                NSMutableArray *bucket=distinctive?high:normal;
-                if(bucket.count<24)[bucket addObject:row];else truncated=YES;
+                BOOL keyControl=[role isEqual:@"auction_candidate"]||[role isEqual:@"commerce"]||
+                    [kind containsString:@"LongPressMenu"]||[kind containsString:@"LiveDislike"];
+                NSMutableArray *bucket=keyControl?critical:(distinctive?high:normal);
+                if(bucket.count<nodeLimit)[bucket addObject:row];else truncated=YES;
                 if([role isEqual:@"auction_candidate"])auction=YES;
             }
         }
-        if([kind hasPrefix:@"WK"]){opaque=YES;continue;}
+        if([kind hasPrefix:@"WK"]||[view conformsToProtocol:@protocol(UITextInput)]||
+           [view isKindOfClass:UISearchBar.class]){opaque=YES;continue;}
         CGRect childClip=view.clipsToBounds?visible:clip;
         for(UIView *child in [view.subviews reverseObjectEnumerator]){
-            if(queue.count>=288){truncated=YES;break;}
+            if(queue.count>=scanLimit){truncated=YES;break;}
             [queue addObject:child];
             [clips addObject:[NSValue valueWithCGRect:childClip]];
         }
     }
-    NSArray *all=[high arrayByAddingObjectsFromArray:normal];
-    NSUInteger limit=MIN(all.count,24);
+    NSArray *all=[[critical arrayByAddingObjectsFromArray:high] arrayByAddingObjectsFromArray:normal];
+    NSUInteger limit=MIN(all.count,nodeLimit);
     NSString *coverage=(truncated||all.count>limit)?@"truncated":(opaque?@"container_only":@"baseline");
     for(NSUInteger offset=0;offset<MAX(limit,(NSUInteger)1);offset+=12){
         NSArray *nodes=limit?[all subarrayWithRange:NSMakeRange(offset,MIN((NSUInteger)12,limit-offset))]:@[];

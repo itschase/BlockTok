@@ -10,7 +10,7 @@ This is the permanent release history. Dates are UTC. Version numbers marked **d
 - Check opened auction LIVEs and For You auction previews using exact native cards and matching room/host evidence.
 - For You auction previews require both **For You TikTok Shop Content** and **TikTok Shop Livestreams**; a queued preview cannot block after it leaves the screen.
 - Automatic uploads now trigger at **3,000 unsent rows** or **five minutes**, while keeping the first eligible 15-second attempt.
-- Deep diagnostics sample more technical playback structure while keeping text, input, screenshots, and raw identifiers out of public reports.
+- Deep diagnostics retain up to 5,120 local timeline events and sample up to 240 technical nodes on an explicit Flag. The wire format still excludes screen text, input, screenshots, and raw identifiers.
 
 ## 1.3.2
 
