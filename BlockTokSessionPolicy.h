@@ -1,7 +1,8 @@
 #ifndef BLOCKTOK_SESSION_POLICY_H
 #define BLOCKTOK_SESSION_POLICY_H
 #include <stdbool.h>
-enum { QBSessionUploadIntervalSeconds = 120 };
+#include <stddef.h>
+enum { QBSessionUploadIntervalSeconds = 300 };
 enum { QBSessionGrantWindowSeconds = 30 * 60 };
 typedef enum {
     QBSessionGrantUnavailable,
@@ -29,6 +30,13 @@ static inline bool QBSessionUploadDue(double now, double nextAt, bool busy,
                                      bool incident, double lastAttempt) {
     return !busy && (QBSessionBatchDue(now,nextAt,false) ||
                     (incident && (lastAttempt<=0 || now-lastAttempt>=QBSessionIncidentUploadSeconds)));
+}
+enum { QBSessionEarlyUploadRows = 1000 };
+static inline bool QBSessionStartFlush(double now,double nextAt,double lastAttempt,bool opened,
+                                       bool manual,size_t unsent) {
+    return QBSessionBatchDue(now,nextAt,false) ||
+        (opened && (manual || unsent>QBSessionEarlyUploadRows) &&
+         now-lastAttempt>=QBSessionIncidentUploadSeconds);
 }
 enum { QBFlagControlMask=1, QBQuickSendControlMask=2 };
 static inline unsigned QBDiagnosticControlsVisible(bool deep, bool flag, bool quick) {

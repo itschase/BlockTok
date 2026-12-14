@@ -18,7 +18,13 @@ int main(void) {
             next = now + QBSessionUploadIntervalSeconds;
         }
     }
-    assert(batches == 15);
+    assert(batches == 6);
+    assert(!QBSessionStartFlush(114,115,0,false,false,1200));
+    assert(QBSessionStartFlush(115,115,0,false,false,1200));
+    assert(!QBSessionStartFlush(145,415,115,true,false,1000));
+    assert(QBSessionStartFlush(145,415,115,true,false,1001));
+    assert(!QBSessionStartFlush(144,415,115,true,false,1001));
+    assert(QBSessionStartFlush(415,415,115,true,false,3));
     assert(!QBSessionGrantAllows(true, true, grant, 1900));
     assert(QBSessionGrantDeadline(grant, 1899, QBSessionGrantConfirmed) == 3699);
     assert(!QBSessionGrantAllows(false, true, grant, 150));

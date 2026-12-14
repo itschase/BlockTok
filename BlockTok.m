@@ -765,6 +765,7 @@ static CFTimeInterval QBLastLiveManualTapAt;
 static NSUInteger QBLastLiveManualTapVisit;
 static __weak UIViewController *QBLastLiveManualTapController;
 static CFTimeInterval QBReportContextUntil;
+static void QBStageAutomaticDiagnosticRow(NSArray *row, CFTimeInterval now);
 static void QBTraceRecordAt(NSString *scope, NSString *event, NSString *context,
                             NSUInteger visit, NSDictionary *extra, CFTimeInterval now) {
     if(!NSThread.isMainThread||!event.length)return;
@@ -795,6 +796,7 @@ static void QBTraceRecordAt(NSString *scope, NSString *event, NSString *context,
         NSArray *row=@[@(MAX(0,now-QBLiveTraceEpoch)),scope,event,@(visit),extra?:NSNull.null];
         QBTraceReportSources[QBTraceReportSources.count-1]=row;
         [trace addObject:row];
+        QBStageAutomaticDiagnosticRow(row,now);
         if(trace.count>(mark?32:420)){[trace removeObjectAtIndex:0];QBReportSkipped++;}
         if(visit||[scope isEqual:@"Block timing"]||[scope isEqual:@"Playback structure"]){
             if(!QBImportantReportRows)QBImportantReportRows=[NSMutableOrderedSet orderedSet];
@@ -2962,7 +2964,70 @@ static __weak QBController *QBActiveSearchPlayback;
         }else QBTraceAction(@"Not interested",@"No supported next-video action.",nil);
     });
 }
-- (void)tapFeedback:(__unused UIButton *)sender{
+// Dispatch only a single visible, exact per-stream native control. Do not
+// infer the scope from a generic LIVE dislike action or from a creator label.
+static UIButton *QBExactLiveStreamFeedbackControl(UIView *root) {
+    if(!root.window)return nil;
+    UIButton *found=nil;
+    NSMutableArray *views=[NSMutableArray arrayWithObject:root];
+    for(NSUInteger i=0;i<views.count;i++){
+        UIView *view=views[i];
+        if(!QBVisible(view)||!view.userInteractionEnabled)continue;
+        if([view isKindOfClass:UIButton.class]){
+            UIButton *button=(UIButton *)view;
+            NSString *caption=button.currentTitle;
+            NSString *label=button.accessibilityLabel;
+            NSString *stream=@"LIVE choice: this stream";
+            BOOL titleMatch=[QBLiveChoiceForExactLabel(caption) isEqual:stream];
+            BOOL labelMatch=[QBLiveChoiceForExactLabel(label) isEqual:stream];
+            if((titleMatch||labelMatch)&&button.enabled&&
+               (!caption.length||titleMatch)&&(!label.length||labelMatch)&&QBCenter(button,root.window)){
+                NSSet *targets=button.allTargets;
+                id target=targets.anyObject;
+                if(!found&&targets.count==1&&target!=NSNull.null){
+                    NSString *owner=NSStringFromClass([target class]);
+                    NSArray *actions=[button actionsForTarget:target forControlEvent:UIControlEventTouchUpInside];
+                    if(([owner hasPrefix:@"IESLive"]||[owner hasPrefix:@"TTKLive"])&&actions.count==1&&
+                       [@[@"dislikeAction",@"clickDislikeActionInRoom:",@"clickDislikeActionInSharePanel:"] containsObject:actions.firstObject]){
+                        found=button;
+                    }else return nil;
+                }else return nil;
+            }
+        }
+        for(UIView *child in view.subviews){
+            if(views.count>=420)return nil;
+            [views addObject:child];
+        }
+    }
+    return found;
+}
+- (void)tapLiveStreamFeedback:(UIButton *)sender {
+    UIViewController *vc=self.feed;
+    UIWindow *window=vc.viewIfLoaded.window;
+    if(sender!=self.feedbackPosition.button||sender.hidden||self!=QBActiveLiveHost||
+       self.searchPlayback||self.busy||self.feedbackActive||self.dragging||
+       !window.isKeyWindow||!QBLiveOpenedSurface(vc)||QBLiveIsMoving(vc)||
+       QBLivePlaybackCoverVisible(vc)||QBLivePendingExternalOpen())return;
+    NSDictionary *room=QBCurrentLiveHost(vc);
+    NSString *account=QBCurrentDramaAccount();
+    UIButton *native=room&&account.length?QBExactLiveStreamFeedbackControl(vc.viewIfLoaded):nil;
+    if(!native||![account isEqual:QBCurrentDramaAccount()]||!QBLiveSnapshotMatches(room,QBCurrentLiveHost(vc))){
+        QBTraceEvent(@"Native feedback",@"LIVE | Type: skipped | Diag: Feedback choice unverified",nil);
+        [self feedbackNotice:@"Open TikTok’s LIVE menu and choose Not interested in this LIVE."];
+        return;
+    }
+    self.feedbackActive=YES;
+    QBTraceEvent(@"Native feedback",@"LIVE | Type: requested | Diag: LIVE choice: this stream",nil);
+    [native sendActionsForControlEvents:UIControlEventTouchUpInside];
+    __weak QBController *weakSelf=self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,1200*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+        weakSelf.feedbackActive=NO;
+    });
+    // A native control dispatch is not a receipt. The host is never blocked,
+    // and BlockTok never issues a separate pager command on this path.
+}
+- (void)tapFeedback:(UIButton *)sender{
+    if(self.liveHostPlayback){[self tapLiveStreamFeedback:sender];return;}
     QBTraceAction(@"Not interested",@"Gray button tapped.",nil);
     if(self.busy||self.feedbackActive||QBPendingFeedback.feedbackActive||self.dragging||self.searchPlayback){
         QBTraceAction(@"Not interested",@"Skipped: busy or unsupported playback surface.",nil);return;
@@ -3057,15 +3122,7 @@ static __weak QBController *QBActiveSearchPlayback;
 }
 static void QBRecordFlagScreen(UIView *root, NSString *surface, NSUInteger visit, NSUInteger operation) {
     QBFlagScreenSnapshot(root,surface,visit,operation);
-    static BOOL queued;
-    if(queued||!QBMayAutoReport())return;
-    queued=YES;
-    // Give a normal callback time to land, then use existing consent,
-    // backoff and upload limits. Failed capture never changes block logic.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,1200*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-        queued=NO;
-        QBQuickAppendSessionReport();
-    });
+
 }
 - (void)markMissAndBlock:(UIButton *)sender {
     if(!QBDeepDiagnostics()||sender!=self.diagnosticButton||!sender||sender.hidden||self.diagnosticPair.hidden||self.diagnosticPairDragging||self.dragging||
@@ -5019,16 +5076,28 @@ static void QBRefreshLiveHost(UIViewController *vc) {
         control.button=control.blockPosition.button;
         control.button.accessibilityIdentifier=@"BlockTok.live.block";
         control.button.accessibilityLabel=@"BlockTok: Block LIVE host";
+        control.feedbackPosition=QBMakeOverlay(control,vc.view,YES);
+        control.feedbackPosition.key=@"com.itschase.blocktok.live-feedback-position.v1";
+        control.feedbackPosition.saved=NO;
+        [control restorePosition:control.feedbackPosition];
+        UIButton *feedback=control.feedbackPosition.button;
+        feedback.accessibilityIdentifier=@"BlockTok.live.not-interested";
+        feedback.accessibilityLabel=@"BlockTok: Not interested in this LIVE";
+        feedback.accessibilityHint=@"Uses the current LIVE’s native feedback control when available. Otherwise use TikTok’s LIVE menu.";
+        feedback.accessibilityCustomActions=@[[[UIAccessibilityCustomAction alloc] initWithName:@"Reset button position" target:control selector:@selector(resetFeedbackPosition:)]];
         objc_setAssociatedObject(vc,&QBLiveHostKey,control,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     if(eligible&&QBLiveLastCheck.length==0)QBSetLiveCheck(@"Opened LIVE detected; Block button shown.");
     if(!control)return;
     control.button.hidden=!eligible;
+    UIButton *feedback=control.feedbackPosition.button;
+    feedback.hidden=!eligible;
     if(!eligible)[control updateDiagnosticPair];
     if(eligible){
         control.window=vc.viewIfLoaded.window;
         if(control.button.superview!=vc.viewIfLoaded)[vc.viewIfLoaded addSubview:control.button];
         if(vc.view.subviews.lastObject!=control.button)[vc.view bringSubviewToFront:control.button];
+        if(feedback)[vc.view bringSubviewToFront:feedback];
         [control updatePlacement];
         QBActiveLiveHost=control;
         if(embedded){
@@ -6011,9 +6080,7 @@ static void QBObserveNativeLiveMenuTouch(UIView *view, UIWindow *window) {
                 QBTraceLiveFeedbackSample(operation,before,delay.doubleValue==2.0);
         });
     }
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{
-        if(QBDeepDiagnostics())QBQuickAppendSessionReport(); // existing explicit opt-in and rate limits
-    });
+
 }
 
 static void QBObservePlaybackActions(void) {
