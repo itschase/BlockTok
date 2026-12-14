@@ -2,8 +2,8 @@
 
 **Block a creator or tell TikTok you’re not interested without leaving the feed.** BlockTok is an unofficial iPhone dylib with in-feed shortcuts and optional account-level blocking for supported TikTok Shop posts, Shop LIVE rooms, and native Short Drama.
 
+[![Use: Inject the ARM64 iPhone dylib](https://img.shields.io/badge/Use-Inject%20the%20ARM64%20iPhone%20dylib-6D4292?style=for-the-badge&labelColor=24283B&logo=apple&logoColor=white)](#install-with-sideloadly)
 [![Latest stable BlockTok release](https://img.shields.io/github/v/release/itschase/BlockTok?style=for-the-badge&label=Stable%20release&logo=github&logoColor=white&labelColor=24283B&color=315CA8)](https://github.com/itschase/BlockTok/releases/latest)
-[![ARM64 dylib for iPhone](https://img.shields.io/badge/iPhone-ARM64%20dylib-6D4292?style=for-the-badge&logo=apple&logoColor=white&labelColor=24283B)](#install-with-sideloadly)
 [![Tested with TikTok Plus 48.1.0](https://img.shields.io/badge/Tested%20with-TikTok%20Plus%2048.1.0-176B70?style=for-the-badge&logo=tiktok&logoColor=white&labelColor=24283B)](#compatibility-and-troubleshooting)
 [![BSD Zero Clause license (0BSD)](https://img.shields.io/badge/License-0BSD-49566D?style=for-the-badge&labelColor=24283B)](LICENSE)
 [![kofi: buy me a coffee](https://img.shields.io/badge/kofi-buy%20me%20a%20coffee-blue?style=for-the-badge)](https://ko-fi.com/itschase)
