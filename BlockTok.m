@@ -1970,6 +1970,54 @@ static BOOL QBShopPostExposure(id post,NSDictionary *target) {
     QBTraceAction(@"For You · Shop",@"TikTok exposed a product link; first-party product ID was not verified.",target);
     return NO;
 }
+static BOOL QBPreviewAuctionMayBlock(BOOL exactPreview,BOOL visibleNativeAuction,BOOL liveConsent,
+                                     BOOL knownPaid,NSString *room,NSString *author,NSString *host) {
+    return exactPreview&&visibleNativeAuction&&liveConsent&&!knownPaid&&
+        room.length&&author.length&&[author isEqual:host];
+}
+static BOOL QBForYouAuctionPreviewMatches(id post, UIView *root, NSDictionary *target) {
+    if(!post||!root.window.isKeyWindow||!QBLiveShoppingConsentMatches()||QBLivePendingExternalOpen())return NO;
+    UIViewController *vc=[root.nextResponder isKindOfClass:UIViewController.class]?
+        (UIViewController *)root.nextResponder:nil;
+    if(!QBVerifiedForYou(vc)||!QBModelsMatch(post,QBCurrentPost(vc,NO)))return NO;
+    id table=QBGet(vc,@"tableView");
+    if(![table isKindOfClass:UITableView.class])return NO;
+    UITableView *list=table;
+    if(list.tracking||list.dragging||list.decelerating)return NO;
+    NSIndexPath *index=[list indexPathForRowAtPoint:CGPointMake(CGRectGetMidX(list.bounds),CGRectGetMidY(list.bounds))];
+    UITableViewCell *cell=index?[list cellForRowAtIndexPath:index]:nil;
+    Class preview=NSClassFromString(@"TTKLivePreviewPageTableViewCell");
+    if(!preview||![cell isKindOfClass:preview]||!QBCenter(cell,list))return NO;
+    // Do not infer Shop from generic LIVE structure, labels, a paid mask,
+    // or a broad auction-name substring. Require the exact rendered card.
+    Class auction=NSClassFromString(@"TTKECUSLivePreviewAuctionCardView");
+    Class surprise=NSClassFromString(@"TTKECUSLivePreviewSurpriseAuctionCardView");
+    if(!auction&&!surprise)return NO;
+    NSMutableArray<UIView *> *views=[NSMutableArray arrayWithObject:cell];
+    BOOL card=NO;
+    for(NSUInteger i=0;i<views.count&&!card;i++){
+        UIView *view=views[i];
+        if(!QBVisible(view))continue;
+        card=((auction&&[view isKindOfClass:auction])||(surprise&&[view isKindOfClass:surprise]))&&
+            QBShopCardVisible(view,cell);
+        for(UIView *child in [view.subviews reverseObjectEnumerator]){
+            if(views.count>=240)break;
+            [views addObject:child];
+        }
+    }
+    NSDictionary *room=card?QBLiveRoomSnapshot(QBGet(post,@"liveRoomModel")):nil;
+    BOOL paid=QBGetTrue(post,NSSelectorFromString(@"isAds"))||QBGetTrue(post,NSSelectorFromString(@"isAd"));
+    BOOL matched=QBPreviewAuctionMayBlock(YES,card,QBLiveShoppingConsentMatches(),paid,
+        room[@"room"],target[@"user_id"],room[@"owner"]);
+    // These are public schema-v3 stage labels, not IDs or arbitrary UI text.
+    if(QBDeepDiagnostics()){
+        QBVisibleVisit *visit=QBTrackPlayback(vc,@"foryou",QBPostID(post),@"For You · Shop");
+        NSString *outcome=matched?@"Shop proof observed":(!card?@"Native evidence missing":
+            (paid?@"Shop paid or unknown ad status":@"Target no longer matches"));
+        QBFlow(visit,@"For You · Shop",@"evaluated",outcome);
+    }
+    return matched;
+}
 static BOOL QBVerifiedShopSignalDetail(id post, UIView *root, BOOL search, NSString **reason) {
     if(reason)*reason=@"Native evidence missing";
     if(!QBShopSupported()||!root.window)return NO;
@@ -1981,6 +2029,10 @@ static BOOL QBVerifiedShopSignalDetail(id post, UIView *root, BOOL search, NSStr
     NSDictionary *target=QBDirectTarget(QBGet(post,@"author"));
     NSString *postID=QBPostID(post);
     if(!target||!postID.length)return NO;
+    if(!search&&QBForYouAuctionPreviewMatches(post,root,target)){
+        QBTraceAction(@"For You · Shop",@"Visible native LIVE auction preview matched the room host.",nil);
+        return YES;
+    }
     BOOL recordedSearchPost=NO;
     if(search){
         UIViewController *owner=[root.nextResponder isKindOfClass:UIViewController.class]?(UIViewController *)root.nextResponder:nil;
@@ -3926,8 +3978,10 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
     }
     // This method is called only after native proof and an explicit
     // not-following result on the displayed post.
+    BOOL auctionPreview=shop&&!self.searchPlayback&&QBForYouAuctionPreviewMatches(post,self.feed.viewIfLoaded,target);
     NSDictionary *row=@{@"post":post,@"postID":postID,@"target":[target copy],@"actor":actor,
-        @"shop":@(shop),@"visit":@(visit),@"operation":@(operation),@"expires":@(CACurrentMediaTime()+15.0)};
+        @"shop":@(shop),@"auctionPreview":@(auctionPreview),@"visit":@(visit),@"operation":@(operation),
+        @"expires":@(CACurrentMediaTime()+15.0)};
     [self.verifiedFeedQueue addObject:row];
     QBTraceEvent(lane,@"Verified post queued",nil);
     if(QBFeedCooldownRemaining(CACurrentMediaTime(),QBLastDramaAttempt,QBFeedBlockCooldown)>0)
@@ -4076,6 +4130,10 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
     void (^sendVerifiedBlock)(void)=^{
         id current=self.liveHostPlayback?nil:QBCurrentPost(self.feed,self.searchPlayback);
         BOOL queuedOffscreen=queued&&!QBFeedbackPostMatches(postID,QBPostID(current));
+        if([queued[@"auctionPreview"] boolValue]&&(queuedOffscreen||
+           !QBForYouAuctionPreviewMatches(current,self.feed.viewIfLoaded,target))){
+            [self finish:nil];return;
+        }
         id queuedPost=queued[@"post"];
         if(queuedOffscreen)current=queuedPost;
         BOOL same=self.liveHostPlayback?
@@ -4342,7 +4400,7 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
             (unsigned long)traceID,traceScope],nil);
         // Navigation is independent of the native reply but only starts after
         // the request did, while the exact original surface is still visible.
-        if(!queuedOffscreen&&!self.searchPlayback&&QBMayNavigateInFlight(started,automatic,
+        if(!queuedOffscreen&&![queued[@"auctionPreview"] boolValue]&&!self.searchPlayback&&QBMayNavigateInFlight(started,automatic,
               UIApplication.sharedApplication.applicationState==UIApplicationStateActive,QBLivePendingExternalOpen(),
               self.busy&&self.generation==generation)){
             if(liveAuto&&QBLiveShoppingConsentMatches()){

@@ -75,7 +75,10 @@ static NSString *QBStructureClass(UIView *view) {
 
 static NSString *QBStructureRole(UIView *view, NSString *name, BOOL root) {
     if(root)return @"surface";
-    if([name containsString:@"Auction"])return @"auction_candidate";
+    if([name containsString:@"Auction"]||([name containsString:@"Live"]&&[name containsString:@"Bid"]))
+        return @"auction_candidate";
+    if([name containsString:@"LivePreviewPage"]||[name containsString:@"LongPressMenu"]||
+       [name containsString:@"LiveShare"]||[name containsString:@"LiveDislike"])return @"overlay";
     if([name hasPrefix:@"WK"]||[name containsString:@"Metal"]||[name isEqual:@"MTKView"]||
        [name containsString:@"Canvas"])return @"container";
     if([name containsString:@"PlayerView"])return @"player";
@@ -213,7 +216,12 @@ static void QBSampleStructure(QBVisibleVisit *visit, UIView *root, NSString *sur
         return;
     }
     UIWindow *window=root.window;
-    CFTimeInterval deadline=CACurrentMediaTime()+0.002;
+    BOOL detailed=[surface isEqual:@"live"]||[surface isEqual:@"teaser"]||
+        [surface isEqual:@"foryou"]||[surface isEqual:@"search"];
+    // Expand bounded, technical inspection only on recognized playback
+    // surfaces. It never saves labels, values, pixels, or editable content.
+    CFTimeInterval deadline=CACurrentMediaTime()+(detailed?0.004:0.002);
+    NSUInteger nodeLimit=detailed?168:96,depthLimit=detailed?12:8;
     NSMutableArray<UIView *> *views=[NSMutableArray arrayWithObject:root];
     NSMutableArray<NSNumber *> *depths=[NSMutableArray arrayWithObject:@0];
     NSMutableDictionary<NSString *,NSArray *> *current=[NSMutableDictionary dictionary];
@@ -242,11 +250,14 @@ static void QBSampleStructure(QBVisibleVisit *visit, UIView *root, NSString *sur
                 hidden?@"hidden":(CGRectIntersectsRect(frame,window.bounds)?@"visible":@"unknown"),QBStructureAttachmentFlag(view.window==window)];
             [ordered addObject:recordKey];
         }
-        if([role isEqual:@"container"]||[kind hasPrefix:@"OECTuring"]){container=YES;continue;}
+        if([role isEqual:@"container"]||[kind hasPrefix:@"OECTuring"]||
+           [view conformsToProtocol:@protocol(UITextInput)]||[view isKindOfClass:UISearchBar.class]){
+            container=YES;continue;
+        }
         if(hidden||!CGRectIntersectsRect(frame,window.bounds))continue;
-        if(depth>=8){if(view.subviews.count)truncated=YES;continue;}
-        for(UIView *child in view.subviews){
-            if(views.count>=96){truncated=YES;break;}
+        if(depth>=depthLimit){if(view.subviews.count)truncated=YES;continue;}
+        for(UIView *child in [view.subviews reverseObjectEnumerator]){
+            if(views.count>=nodeLimit){truncated=YES;break;}
             [views addObject:child];
             [depths addObject:@(depth+1)];
         }

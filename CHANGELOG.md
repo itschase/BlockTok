@@ -5,6 +5,13 @@ This is the permanent release history. Dates are UTC. Version numbers marked **d
 [Download the current release](https://github.com/itschase/BlockTok/releases/latest) · [Installation and compatibility](README.md#install-with-sideloadly) · [Detection and diagnostics](README.md#how-detection-works)
 
 <!-- consolidated-release-notes -->
+## 1.3.3 (test candidate)
+
+- Check opened auction LIVEs and For You auction previews using exact native cards and matching room/host evidence.
+- For You auction previews require both **For You TikTok Shop Content** and **TikTok Shop Livestreams**; a queued preview cannot block after it leaves the screen.
+- Automatic uploads now trigger at **3,000 unsent rows** or **five minutes**, while keeping the first eligible 15-second attempt.
+- Deep diagnostics sample more technical playback structure while keeping text, input, screenshots, and raw identifiers out of public reports.
+
 ## 1.3.2
 
 - Attempt per-stream Not interested on opened LIVE only through an unambiguous, visible native control. If unavailable, direct the user to TikTok’s menu. No synthesized success or separate paging.

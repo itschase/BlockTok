@@ -39,6 +39,7 @@ FUNCTIONS = (
     + between("static NSDictionary *QBMakePublicationBatch(", "static NSURLSessionDataTask *QBMakePublicationTask(", REPORTS)
     + "static BOOL QBOutboxDirty; static BOOL QBOutboxSave(void) { return QBOutboxDirty; }\n"
     + between("static NSDictionary *QBOutboxBatch(", "static BOOL QBSessionUploadDenied(", OUTBOX)
+    + between("static BOOL QBPreviewAuctionMayBlock(", "static BOOL QBForYouAuctionPreviewMatches(")
 )
 
 CASES = r"""
@@ -94,6 +95,12 @@ static void checkOutboxReplay(void) {
 }
 static void checkPublicFlagProjection(void) {
     checkOutboxReplay();
+    check(QBPreviewAuctionMayBlock(YES,YES,YES,NO,@"room", @"host", @"host"),"same-room typed preview may match");
+    check(!QBPreviewAuctionMayBlock(YES,NO,YES,NO,@"room",@"host",@"host"),"generic LIVE preview is not auction proof");
+    check(!QBPreviewAuctionMayBlock(YES,YES,YES,NO,@"room",@"guest",@"host"),"guest or wrong creator cannot inherit auction proof");
+    check(!QBPreviewAuctionMayBlock(YES,YES,NO,NO,@"room",@"host",@"host"),"LIVE toggle stays authoritative");
+    check(!QBPreviewAuctionMayBlock(YES,YES,YES,YES,@"room",@"host",@"host"),"known paid placements cannot inherit auction proof");
+    check(!QBPreviewAuctionMayBlock(NO,YES,YES,NO,@"room",@"host",@"host"),"offscreen or ordinary post cannot inherit auction proof");
     NSDictionary *creator=QBDirectTarget(@{@"userID":@"4321",@"secUid":@"creator-A",@"uniqueID":@"artist.a"});
     NSOrderedSet *confirmed=[NSOrderedSet orderedSetWithObject:@[@"actor-A",@"4321"]];
     check(QBConfirmedRepeatMayPage(confirmed,@"actor-A",@"4321",@"next-post",@[@"actor-A",@"4321",@"first-post"]),
