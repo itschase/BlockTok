@@ -3121,6 +3121,7 @@ static __weak QBController *QBActiveSearchPlayback;
 static void QBRecordExactNativeLiveChoice(NSString *choice, UIWindow *window);
 static NSMapTable<UICollectionView *,id> *QBLiveNativeMenuManagers;
 static NSMapTable<UITableViewCell *,id> *QBLivePreviewMenuComponents;
+static NSMapTable<UIViewController *,id> *QBObservedOpenLiveSlideModels;
 static NSUInteger QBLiveFeedbackTouchGeneration;
 static BOOL QBHasTypedAction(id owner,NSString *name) {
     SEL action=NSSelectorFromString(name);
@@ -3148,16 +3149,33 @@ static id QBOpenedFeedbackCellRoom(UIViewController *feed, BOOL beneathKnownShee
     Class controller=NSClassFromString(@"IESLiveRoomSlideViewController");
     if(!controller||![feed isKindOfClass:controller]||!root.window||!QBCenter(root,root.window)||
        (!beneathKnownSheet&&!QBLiveOpenedSurface(feed))||QBLiveIsMoving(feed))return nil;
-    UICollectionView *list=QBLiveCollection(feed);
-    if(!list)return nil;
-    NSIndexPath *index=[list indexPathForItemAtPoint:CGPointMake(CGRectGetMidX(list.bounds),CGRectGetMidY(list.bounds))];
-    UICollectionViewCell *cell=index?[list cellForItemAtIndexPath:index]:nil;
     Class type=NSClassFromString(@"IESLiveMTRoomSlideCell");
-    if(!type||![cell isKindOfClass:type]||!QBVisible(cell)||!QBCenter(cell,list)||
-       ![[list indexPathForCell:cell] isEqual:index])return nil;
-    id nativeRoom=QBGet(cell,@"room");
-    NSDictionary *room=QBLiveRoomSnapshot(nativeRoom);
-    if(![room[@"owner"] length])return nil;
+    if(!type)return nil;
+    // Some rooms render in a native LIVE collection nested inside the generic
+    // feed cell. Do not require the outer controller collection's center cell
+    // to be an IESLiveMTRoomSlideCell.
+    NSMutableArray<UIView *> *views=[NSMutableArray arrayWithObject:root];
+    NSUInteger matches=0;
+    id nativeRoom=nil;
+    NSDictionary *room=nil;
+    for(NSUInteger i=0;i<views.count&&i<180;i++){
+        UIView *view=views[i];
+        if(!QBVisible(view))continue;
+        if([view isKindOfClass:type]&&QBCenter(view,root)){
+            UICollectionView *pager=nil;
+            for(UIView *parent=view.superview;parent&&parent!=root;parent=parent.superview)
+                if([parent isKindOfClass:UICollectionView.class]){pager=(UICollectionView *)parent;break;}
+            UICollectionViewCell *cell=(UICollectionViewCell *)view;
+            NSIndexPath *index=[pager indexPathForCell:cell];
+            if(index&&[pager cellForItemAtIndexPath:index]==cell&&!pager.tracking&&!pager.dragging&&!pager.decelerating){
+                nativeRoom=QBGet(cell,@"room");
+                room=QBLiveRoomSnapshot(nativeRoom);
+                if(![room[@"owner"] length]||++matches>1)return nil;
+            }
+        }
+        for(UIView *child in view.subviews){if(views.count>=180)break;[views addObject:child];}
+    }
+    if(matches!=1)return nil;
     // The centered renderer is the anchor. Also require a matching active
     // controller/model reading so a recycled cell cannot supply the target.
     BOOL agrees=NO;
@@ -3206,26 +3224,37 @@ static id QBOpenedLiveDefaultOwner(UIViewController *feed,NSDictionary *room) {
 static id QBOpenedLiveSlideActionOwner(UIViewController *feed,NSDictionary *expected,id *argument) {
     if(argument)*argument=nil;
     Class type=NSClassFromString(@"IESLiveRoomSlideViewModel");
-    if(!type)return nil;
+    if(!type||!expected)return nil;
     SEL action=NSSelectorFromString(@"clickDislikeActionInRoom:");
+    UIView *root=feed.viewIfLoaded;
     id cellRoom=QBOpenedFeedbackCellRoom(feed,NO);
     id current=QBGet(feed,@"currentRoom");
-    NSArray *models=@[QBGet(feed,@"gatedViewModel")?:NSNull.null,QBGet(feed,@"viewModel")?:NSNull.null];
+    id live=QBGet(feed,@"currentLiveRoom");
+    id roomModel=QBGet(feed,@"currentLiveRoomModel");
+    id observed=[QBObservedOpenLiveSlideModels objectForKey:feed];
+    NSArray *models=@[QBGet(feed,@"gatedViewModel")?:NSNull.null,
+        QBGet(feed,@"viewModel")?:NSNull.null,observed?:NSNull.null];
+    BOOL sawOwner=NO;
     for(id model in models){
         if(![model isKindOfClass:type]||!QBTraceHookSignature([model methodSignatureForSelector:action],@[@"@"]))continue;
+        sawOwner=YES;
         id pager=QBGet(model,@"collectionView");
-        if(pager&&pager!=QBLiveCollection(feed))continue;
+        if(pager&&(![pager isKindOfClass:UICollectionView.class]||![(UIView *)pager isDescendantOfView:root]))continue;
         id shown=QBGet(model,@"currentShowingRoom");
         NSDictionary *state=QBLiveRoomSnapshot(shown);
         if(state&&!QBFeedbackRoomMatches(expected,state))continue;
-        // Keep the native room object intact. Do not replace a wrapper with
-        // its inner room or pass unverified data copied from another player.
-        id value=cellRoom?:current?:shown;
-        if(!QBFeedbackRoomMatches(expected,QBLiveRoomSnapshot(value)))continue;
-        if(!state&&!cellRoom)continue;
-        if(argument)*argument=value;
-        return model;
+        // Use an existing room object, not a synthesized room or a nearby cell.
+        // The controller's active model and the centered nested renderer can
+        // expose different wrapper types for the same verified stream.
+        for(id value in @[current?:NSNull.null,cellRoom?:NSNull.null,shown?:NSNull.null,
+                          live?:NSNull.null,roomModel?:NSNull.null]){
+            if(!QBFeedbackRoomMatches(expected,QBLiveRoomSnapshot(value)))continue;
+            if(model==observed&&!pager&&!state)continue;
+            if(argument)*argument=value;
+            return model;
+        }
     }
+    QBTraceStage(@"Native feedback",sawOwner?@"Target no longer matches":@"Native evidence missing",feed);
     return nil;
 }
 static BOOL QBLiveOptionalReasonsVisible(UIView *root) {
@@ -6203,6 +6232,7 @@ static void QBUpdateInterruptionMonitor(void) {
 static void QBObserveLiveMenuOpener(void) {
     QBLiveNativeMenuManagers=[NSMapTable weakToWeakObjectsMapTable];
     QBLivePreviewMenuComponents=[NSMapTable weakToWeakObjectsMapTable];
+    QBObservedOpenLiveSlideModels=[NSMapTable weakToWeakObjectsMapTable];
     Class manager=NSClassFromString(@"IESLiveMTLongPressManager");
     Class component=NSClassFromString(@"TTKLivePreviewPageLongPressComponent");
     Class preview=NSClassFromString(@"TTKLivePreviewPageTableViewCell");
@@ -6297,6 +6327,17 @@ static void QBObserveFeedbackSelectors(void) {
             });
         else if(sig.numberOfArguments==3&&[sig getArgumentTypeAtIndex:2][0]=='@')
             observe=imp_implementationWithBlock(^(id owner,id value){
+                if(NSThread.isMainThread&&sel==NSSelectorFromString(@"clickDislikeActionInRoom:")){
+                    QBController *active=QBActiveLiveHost;
+                    UIViewController *feed=active.feed;
+                    // Learn only from the actual native audience action; keep
+                    // neither its arguments nor identifiers. A popup can cover
+                    // the viewport as the action fires, so use the owned pager.
+                    id pager=QBGet(owner,@"collectionView");
+                    if(feed&&[pager isKindOfClass:UICollectionView.class]&&
+                       [(UIView *)pager isDescendantOfView:feed.viewIfLoaded])
+                        [QBObservedOpenLiveSlideModels setObject:owner forKey:feed];
+                }
                 QBTraceFeedbackStage(stage,nil,sample,YES);
                 ((void(*)(id,SEL,id))original)(owner,sel,value);
             });
