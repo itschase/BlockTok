@@ -7,6 +7,10 @@ This is the permanent release history. Dates are UTC. Version numbers marked **d
 <!-- consolidated-release-notes -->
 ## 1.3.3 (test candidate)
 
+- Recognize the exact native Series playback cell on supported feeds when it is bound to the centered organic post and verified creator.
+- After a transient Shop connection error, keep the toggle on and resume with other creators after a 45-second cooldown without retrying the uncertain creator. Separate those cooldowns from protective holds and an off setting.
+- On LIVE, one gray X tap can open an observed native menu and select only its exact, verified per-stream choice. Unverified choices remain manual.
+
 - Check opened auction LIVEs and For You auction previews using exact native cards and matching room/host evidence.
 - For You auction previews require both **For You TikTok Shop Content** and **TikTok Shop Livestreams**; a queued preview cannot block after it leaves the screen.
 - Automatic uploads now trigger at **3,000 unsent rows** or **five minutes**, while keeping the first eligible 15-second attempt.

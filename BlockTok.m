@@ -1457,6 +1457,37 @@ static void QBSetFeedShopPaused(NSUserDefaults *defaults,NSString *account,BOOL 
 static BOOL QBFeedShopMayRun(NSUserDefaults *defaults,NSString *account) {
     return QBSeparateShopSaved(defaults,account,NO)&&!QBFeedShopPaused(defaults,account);
 }
+// A connection error can arrive after TikTok processed a block. Keep that
+// creator excluded across relaunches, but do not strand all other Shop posts.
+static NSString *const QBShopNetworkCooldownKey=@"com.itschase.blocktok.shop-network-cooldown.v1";
+static NSString *const QBShopUnconfirmedCreatorsKey=@"com.itschase.blocktok.shop-unconfirmed-creators.v1";
+static BOOL QBShopTransientNetworkError(NSError *error) {
+    return [error.domain isEqual:NSURLErrorDomain]&&
+        (error.code==NSURLErrorNotConnectedToInternet||error.code==NSURLErrorNetworkConnectionLost||
+         error.code==NSURLErrorTimedOut);
+}
+static BOOL QBShopNetworkCooling(NSUserDefaults *defaults,NSString *account,NSTimeInterval now) {
+    NSDictionary *windows=[defaults dictionaryForKey:QBShopNetworkCooldownKey];
+    return account.length&&[windows[account] doubleValue]>now;
+}
+static BOOL QBShopUnconfirmedCreator(NSUserDefaults *defaults,NSString *account,NSString *creator) {
+    return account.length&&creator.length&&[[defaults dictionaryForKey:QBShopUnconfirmedCreatorsKey][account] containsObject:creator];
+}
+static BOOL QBShopRecordNetworkCooldown(NSUserDefaults *defaults,NSString *account,NSString *creator,NSTimeInterval now) {
+    if(!account.length||!creator.length)return NO;
+    NSMutableDictionary *saved=[[defaults dictionaryForKey:QBShopUnconfirmedCreatorsKey] mutableCopy]?:[NSMutableDictionary dictionary];
+    NSMutableArray *unconfirmed=[saved[account] mutableCopy]?:[NSMutableArray array];
+    if(![unconfirmed containsObject:creator]){
+        if(unconfirmed.count>=128)return NO; // Do not evict an uncertain block and retry it.
+        [unconfirmed addObject:creator];
+        saved[account]=unconfirmed;
+        [defaults setObject:saved forKey:QBShopUnconfirmedCreatorsKey];
+    }
+    NSMutableDictionary *windows=[[defaults dictionaryForKey:QBShopNetworkCooldownKey] mutableCopy]?:[NSMutableDictionary dictionary];
+    windows[account]=@(now+45.0);
+    [defaults setObject:windows forKey:QBShopNetworkCooldownKey];
+    return YES;
+}
 static NSString *const QBDramaPreferenceKey=@"com.itschase.blocktok.drama-accounts.v2";
 static NSString *const QBDramaLegacyOffKey=@"com.itschase.blocktok.drama-disabled.v1";
 static NSString *const QBDramaLegacyMigratedKey=@"com.itschase.blocktok.drama-migrated.v2";
@@ -1596,6 +1627,9 @@ static NSMutableDictionary<NSString *,NSDictionary *> *QBPineDramaPosts;
 static NSMutableDictionary<NSString *,NSDictionary *> *QBShopPostBindings;
 static void QBHookNativeCommerceAndDrama(void);
 static NSString *QBLastSearchDramaCheck=@"No observed drama check in opened search playback.";
+static BOOL QBSeriesPlaybackMayMatch(BOOL typed, BOOL visible, BOOL samePost, BOOL sameCreator) {
+    return typed&&visible&&samePost&&sameCreator;
+}
 static BOOL QBNativeDramaAnchor(UIView *view) {
     const char *name=class_getName(view.class);
     return name&&(!strcmp(name,"_TtC21TikTokMicroSeriesImplP33_92633D17A5C65C222B1C131486CA008419DramaTapToWatchView")||
@@ -1651,6 +1685,7 @@ static BOOL QBVerifiedDramaSignalDetail(id post, UIView *root, NSString **reason
         return YES;
     Class pineView=NSClassFromString(@"TTKFeedBannerTemplateView");
     Class pineModel=NSClassFromString(@"TTKFeedBannerPineDramaViewModel");
+    Class seriesCell=NSClassFromString(@"TTKSeriesVideoFeedCell");
     NSMutableArray *views=[NSMutableArray array];QBViews(root,views);
     for(UIView *view in views){
         if(!pineView||!pineModel||![view isKindOfClass:pineView])continue;
@@ -1668,7 +1703,16 @@ static BOOL QBVerifiedDramaSignalDetail(id post, UIView *root, NSString **reason
         id captured=objc_getAssociatedObject(cell,&QBCellModelKey);
         id direct=QBModel(QBGet(cell,@"viewController"))?:QBModel(QBGet(cell,@"yy_viewController"))?:QBModel(cell);
         if((captured&&!QBModelsMatch(captured,post))||(direct&&!QBModelsMatch(direct,post)))continue;
-        if(!QBModelsMatch(captured?:direct,post)||![target isEqual:QBDirectTarget(QBAuthor(captured?:direct))])continue;
+        BOOL samePost=QBModelsMatch(captured?:direct,post);
+        BOOL sameCreator=[target isEqual:QBDirectTarget(QBAuthor(captured?:direct))];
+        // A typed Series playback cell is evidence only for its own verified,
+        // centered organic post. A generic recording shield is not evidence.
+        if(QBSeriesPlaybackMayMatch(seriesCell&&[cell isKindOfClass:seriesCell],
+             QBVisible(cell),samePost,sameCreator)){
+            if(reason)*reason=@"Native Series cell matched";
+            return YES;
+        }
+        if(!samePost||!sameCreator)continue;
 
         // This exact Swift view is native MicroSeries UI, not text a creator can type.
         NSMutableArray *contents=[NSMutableArray array];QBViews(cell,contents);
@@ -1710,8 +1754,10 @@ static BOOL QBVerifiedDramaSignal(id post, UIView *root) {
     return QBVerifiedDramaSignalDetail(post,root,NULL);
 }
 static BOOL QBShopConsentMatches(void) {
+    NSString *account=QBCurrentDramaAccount();
+    NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
     return UIApplication.sharedApplication.applicationState==UIApplicationStateActive&&
-        QBFeedShopMayRun(NSUserDefaults.standardUserDefaults,QBCurrentDramaAccount());
+        QBFeedShopMayRun(defaults,account)&&!QBShopNetworkCooling(defaults,account,NSDate.date.timeIntervalSince1970);
 }
 static BOOL QBShopSupported(void) {
     return QBVerifiedDramaBuild()&&(NSClassFromString(@"AWEI18nAnchorModel")||
@@ -2512,6 +2558,7 @@ static __weak QBController *QBActiveSearchPlayback;
         BOOL shopAvailable=QBShopSupported()&&account.length>0;
         BOOL shopOn=shopAvailable&&QBFeedShoppingConfigured(account);
         BOOL shopPaused=shopOn&&QBFeedShopPaused(defaults,account);
+        BOOL shopCooling=shopOn&&QBShopNetworkCooling(defaults,account,NSDate.date.timeIntervalSince1970);
         NSString *unavailable=account.length?@"Unavailable on this TikTok version.":@"Sign in to change this account’s setting.";
         BOOL deep=QBDeepDiagnostics();
         BOOL opted=QBAutoReportEnabled();
@@ -2526,7 +2573,8 @@ static __weak QBController *QBActiveSearchPlayback;
             QBSettingRow(@"confirm",@"Confirm blocks",@"Ask before manually blocking an account.",@(QBConfirmBlock()),YES),
             QBSettingRow(@"drama",@"Auto-block Short Drama",dramaAvailable?@"Block creators when TikTok identifies a Short Drama post or account.":unavailable,
                 @(dramaAvailable&&QBDramaConfigured(defaults,account)),dramaAvailable),
-            QBSettingRow(@"shop",@"For You Shop blocking",shopPaused?@"Enabled, but paused after a block could not be confirmed.":(shopAvailable?
+            QBSettingRow(@"shop",@"For You Shop blocking",shopPaused?@"Enabled, but paused after a block could not be confirmed.":shopCooling?
+                @"Enabled. Waiting briefly to recover from a connection error.":(shopAvailable?
                 @"Block creators on posts with a verified TikTok Shop product.":unavailable),@(shopOn),shopAvailable),
             QBSettingRow(@"live",@"LIVE Shop blocking",dramaAvailable?@"Block hosts of verified TikTok Shop livestreams.":unavailable,
                 @(dramaAvailable&&QBLiveShoppingConfigured(account)),dramaAvailable)
@@ -2605,8 +2653,10 @@ static __weak QBController *QBActiveSearchPlayback;
                 message:@"Check Blocked accounts for the previous attempt and make sure any TikTok prompt has cleared. The previous account will not be retried in this session."
                 action:@"Resume" perform:^{
                     if([account isEqual:QBCurrentDramaAccount()]&&QBFeedShoppingConfigured(account)&&
-                       UIApplication.sharedApplication.applicationState==UIApplicationStateActive)
+                       UIApplication.sharedApplication.applicationState==UIApplicationStateActive){
                         QBSetFeedShopPaused(defaults,account,NO);
+                        QBTraceStage(@"For You · Shop",@"Shop transport hold cleared",nil);
+                    }
                 }];
         }else if([key isEqual:@"deep"]){
             [defaults setBool:on forKey:QBDeepDiagnosticsKey];
@@ -3120,22 +3170,53 @@ static UIButton *QBExactLiveStreamFeedbackControl(UIView *root) {
     NSDictionary *room=QBCurrentLiveHost(vc);
     NSString *account=QBCurrentDramaAccount();
     UIButton *native=room&&account.length?QBExactLiveStreamFeedbackControl(vc.viewIfLoaded):nil;
-    if(!native||![account isEqual:QBCurrentDramaAccount()]||!QBLiveSnapshotMatches(room,QBCurrentLiveHost(vc))){
-        if([account isEqual:QBCurrentDramaAccount()]&&QBLiveOpenObservedNativeMenu(vc,room))return;
+    if(!account.length||![account isEqual:QBCurrentDramaAccount()]||
+       !QBLiveSnapshotMatches(room,QBCurrentLiveHost(vc)))return;
+    if(!native&&!QBLiveOpenObservedNativeMenu(vc,room)){
         QBTraceEvent(@"Native feedback",@"LIVE | Type: skipped | Diag: Feedback choice unverified",nil);
-        [self feedbackNotice:@"Open TikTok’s LIVE menu and choose Not interested in this LIVE."];
+        [self feedbackNotice:@"Open TikTok's LIVE menu and choose Not interested in this LIVE."];
         return;
     }
     self.feedbackActive=YES;
-    QBTraceEvent(@"Native feedback",@"LIVE | Type: requested | Diag: LIVE choice: this stream",nil);
-    QBRecordExactNativeLiveChoice(@"LIVE choice: this stream",window);
-    [native sendActionsForControlEvents:UIControlEventTouchUpInside];
+    NSInteger ticket=++self.feedbackTicket;
     __weak QBController *weakSelf=self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,1200*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-        weakSelf.feedbackActive=NO;
-    });
-    // A native control dispatch is not a receipt. The host is never blocked,
-    // and BlockTok never issues a separate pager command on this path.
+    void (^choose)(UIButton *)=^(UIButton *choice){
+        QBTraceEvent(@"Native feedback",@"LIVE | Type: requested | Diag: LIVE choice: this stream",nil);
+        QBRecordExactNativeLiveChoice(@"LIVE choice: this stream",window);
+        [choice sendActionsForControlEvents:UIControlEventTouchUpInside];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,1200*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+            QBController *controller=weakSelf;
+            if(controller.feedbackTicket==ticket)controller.feedbackActive=NO;
+        });
+    };
+    if(native){choose(native);return;}
+    UICollectionView *list=QBLiveCollection(vc);
+    __weak id menuOwner=[QBLiveNativeMenuManagers objectForKey:list];
+    Class menuClass=NSClassFromString(@"IESLiveMTLongPressMenuView");
+    __block BOOL sent=NO;
+    // A user tap may open TikTok's own menu and choose the exact per-stream
+    // control once it becomes hittable. Never choose a creator/all-stream action.
+    for(NSNumber *sample in @[@120,@260,@460,@650]){
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,sample.longLongValue*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+            QBController *controller=weakSelf;
+            if(!controller||sent||!controller.feedbackActive||controller.feedbackTicket!=ticket)return;
+            if(controller!=QBActiveLiveHost||controller.feed!=vc||!window.isKeyWindow||
+               UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||
+               ![account isEqual:QBCurrentDramaAccount()]||!QBLiveSnapshotMatches(room,QBCurrentLiveHost(vc))||
+               !list||QBLiveCollection(vc)!=list||!menuOwner||[QBLiveNativeMenuManagers objectForKey:list]!=menuOwner){
+                controller.feedbackActive=NO;return;
+            }
+            UIView *mask=QBGet(menuOwner,@"dislikeMaskView");
+            UIButton *choice=menuClass&&[mask isKindOfClass:menuClass]&&mask.window==window&&QBVisible(mask)?
+                QBExactLiveStreamFeedbackControl(mask):nil;
+            if(choice){sent=YES;choose(choice);return;}
+            if(sample.integerValue==650){
+                controller.feedbackActive=NO;
+                QBTraceEvent(@"Native feedback",@"LIVE | Type: skipped | Diag: Feedback choice unverified",nil);
+            }
+        });
+    }
+    // Dispatch is not a receipt and never triggers a separate pager command.
 }
 - (void)tapFeedback:(UIButton *)sender{
     if(self.liveHostPlayback){[self tapLiveStreamFeedback:sender];return;}
@@ -3339,8 +3420,9 @@ static void QBRecordFlagScreen(UIView *root, NSString *surface, NSUInteger visit
     BOOL budget=QBDramaAttemptedAccounts.count<8&&(QBLastDramaAttempt<=0||CACurrentMediaTime()-QBLastDramaAttempt>=QBFeedBlockCooldown);
     BOOL actorOK=account.length&&![account isEqual:uid];
     BOOL dramaReady=budget&&actorOK&&![QBDramaPausedActors containsObject:account?:@""];
-    BOOL shopReady=actorOK&&QBFeedShopMayRun(NSUserDefaults.standardUserDefaults,account)&&!QBDramaProfileInFlight&&QBFeedCooldownRemaining(CACurrentMediaTime(),QBLastDramaAttempt,QBFeedBlockCooldown)==0;
+    BOOL shopReady=actorOK&&QBShopConsentMatches()&&!QBDramaProfileInFlight&&QBFeedCooldownRemaining(CACurrentMediaTime(),QBLastDramaAttempt,QBFeedBlockCooldown)==0;
     NSString *dramaReason=QBMissReason(QBVerifiedDramaBuild(),dramaOn,observedIdentity,attempted,follow,drama,dramaReady,self.dramaCheckQueued);
+    BOOL shopHeld=shopOn&&QBFeedShopPaused(NSUserDefaults.standardUserDefaults,account);
     NSString *shopReason=QBMissReason(QBShopSupported(),shopOn,observedIdentity,attempted,follow,shop,shopReady,self.shopCheckQueued);
     NSString *surface=self.searchPlayback?@"search":@"foryou";
     QBVisibleVisit *visit=QBTrackPlayback(self.feed,surface,postID,self.searchPlayback?@"Search":@"For You");
@@ -3367,6 +3449,11 @@ static void QBRecordFlagScreen(UIView *root, NSString *surface, NSUInteger visit
         attempted,(unsigned long)QBDramaAttemptedAccounts.count,dramaReason,shopReason,drama?@"verified":dramaEvidence,
         renderers.count?[renderers.array componentsJoinedByString:@", "]:@"none matched",
         [classes.array componentsJoinedByString:@", "]];
+    if(shopHeld)mark=[mark stringByAppendingString:@" | Diag: Shop transport hold"];
+    else if(shopOn&&QBShopNetworkCooling(NSUserDefaults.standardUserDefaults,account,NSDate.date.timeIntervalSince1970))
+        mark=[mark stringByAppendingString:@" | Diag: Shop network cooldown"];
+    if([dramaEvidence isEqual:@"Native Series cell matched"])
+        mark=[mark stringByAppendingString:@" | Diag: Native Series cell matched"];
     QBTraceRecordAt(@"Marked miss",mark,nil,same?visit.number:0,nil,flaggedAt);
     BOOL teaser=QBGetTrue(post,NSSelectorFromString(@"isLive"))||QBGetTrue(post,NSSelectorFromString(@"isLiveRoom"));
     QBRecordFlagScreen(root,teaser?@"teaser":surface,same?visit.number:0,flagOperation);
@@ -3818,7 +3905,8 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
         }
         NSString *evidence=nil;
         BOOL dramaProof=QBVerifiedDramaSignalDetail(post,controller.feed.viewIfLoaded,&evidence);
-        if(dramaProof)QBFlow(visit,lane,@"signal",@"Drama proof observed");
+        if(dramaProof)QBFlow(visit,lane,@"signal",[evidence isEqual:@"Native Series cell matched"]?
+            evidence:@"Drama proof observed");
         QBFlow(visit,lane,@"evaluated",dramaProof?@"Drama proof observed":@"Native evidence missing");
         QBTraceAction(scope,dramaProof?@"Native drama evidence detected.":
             [NSString stringWithFormat:@"No qualifying native drama signal: %@.",evidence],target);
@@ -3865,7 +3953,14 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
     else if(!observation&&(QBDramaProfileInFlight||self.busy||self.feedbackActive||QBAutoSendLease))reason=@"Another native action pending";
     else if(self.dragging)reason=@"Playback moving";
     else if(!QBShopSupported())reason=@"Unsupported TikTok build";
-    else if(!QBShopConsentMatches())reason=@"Auto-block disabled";
+    else {
+        NSString *account=QBCurrentDramaAccount();
+        if(!account.length)reason=@"Shop account unverified";
+        else if(!QBFeedShoppingConfigured(account))reason=@"Shop setting off";
+        else if(QBFeedShopPaused(NSUserDefaults.standardUserDefaults,account))reason=@"Shop transport hold";
+        else if(QBShopNetworkCooling(NSUserDefaults.standardUserDefaults,account,NSDate.date.timeIntervalSince1970))
+            reason=@"Shop network cooldown";
+    }
     if(reason){QBTraceStage(scope,reason,self.feed);return NO;}
     UIView *root=self.feed.viewIfLoaded;
     UIViewController *presenter=QBPresenter(root.window);
@@ -4111,6 +4206,7 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
     void (^pauseAutomatic)(NSString *)=^(NSString *message){
         if(shop){
             QBSetFeedShopPaused(NSUserDefaults.standardUserDefaults,feedActor,YES);
+            QBFlowAt(lane,@"state",@"Shop transport hold",originalVisit,operation,CACurrentMediaTime());
             [self feedbackNotice:[NSString stringWithFormat:@"Shop blocking is paused; your setting is still on. %@",message]];
             return;
         }else if(liveAuto){
@@ -4221,7 +4317,8 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
                      queuedOffscreen||(shop?QBVerifiedShopSignal(current,self.feed.viewIfLoaded,self.searchPlayback):
                                             QBVerifiedDramaSignal(current,self.feed.viewIfLoaded))));
             BOOL exhausted=liveAuto?([QBLiveShopAttemptedHosts containsObject:uid]||QBLiveManualBlockKnown(liveActor,uid)):
-                QBFeedAttemptRejected(shop,QBDramaAttemptedAccounts,QBFeedShopAttempts,account,uid);
+                (QBFeedAttemptRejected(shop,QBDramaAttemptedAccounts,QBFeedShopAttempts,account,uid)||
+                 QBShopUnconfirmedCreator(NSUserDefaults.standardUserDefaults,account,uid));
             if(!approved||exhausted||
                UIApplication.sharedApplication.applicationState!=UIApplicationStateActive){
                 QBTraceStage(traceScope,exhausted?@"Target already attempted":
@@ -4291,7 +4388,12 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
                     NSString *message=known&&status!=0?[NSString stringWithFormat:@"TikTok declined the block (status %ld). No automatic retry.",(long)status]:@"TikTok did not return a verifiable success response. Check Blocked accounts before retrying.";
                     if(automatic){
                         [self finish:nil];
-                        pauseAutomatic(@"Check Blocked accounts before retrying.");
+                        if(shop&&QBShopTransientNetworkError(error)&&
+                           QBShopRecordNetworkCooldown(NSUserDefaults.standardUserDefaults,feedActor,
+                               target[@"user_id"],NSDate.date.timeIntervalSince1970)){
+                            QBFlowAt(lane,@"state",@"Shop network cooldown",visitAtSend,traceID,CACurrentMediaTime());
+                            [self feedbackNotice:@"Shop blocking will retry on other creators after a short connection cooldown."];
+                        }else pauseAutomatic(@"Check Blocked accounts before retrying.");
                     }else [self finish:message];
                     return;
                 }

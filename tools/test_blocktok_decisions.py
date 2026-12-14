@@ -39,6 +39,7 @@ FUNCTIONS = (
     + between("static NSDictionary *QBMakePublicationBatch(", "static NSURLSessionDataTask *QBMakePublicationTask(", REPORTS)
     + "static BOOL QBOutboxDirty; static BOOL QBOutboxSave(void) { return QBOutboxDirty; }\n"
     + between("static NSDictionary *QBOutboxBatch(", "static BOOL QBSessionUploadDenied(", OUTBOX)
+    + between("static BOOL QBSeriesPlaybackMayMatch(", "static BOOL QBNativeDramaAnchor(")
     + between("static BOOL QBPreviewAuctionMayBlock(", "static BOOL QBForYouAuctionPreviewMatches(")
 )
 
@@ -95,6 +96,10 @@ static void checkOutboxReplay(void) {
 }
 static void checkPublicFlagProjection(void) {
     checkOutboxReplay();
+    check(QBSeriesPlaybackMayMatch(YES,YES,YES,YES),"typed visible Series playback with matching post and creator is proof");
+    check(!QBSeriesPlaybackMayMatch(NO,YES,YES,YES)&&!QBSeriesPlaybackMayMatch(YES,NO,YES,YES)&&
+          !QBSeriesPlaybackMayMatch(YES,YES,NO,YES)&&!QBSeriesPlaybackMayMatch(YES,YES,YES,NO),
+          "ordinary, offscreen, recycled, or wrong-creator Series evidence does not match");
     check(QBPreviewAuctionMayBlock(YES,YES,YES,NO,@"room", @"host", @"host"),"same-room typed preview may match");
     check(!QBPreviewAuctionMayBlock(YES,NO,YES,NO,@"room",@"host",@"host"),"generic LIVE preview is not auction proof");
     check(!QBPreviewAuctionMayBlock(YES,YES,YES,NO,@"room",@"guest",@"host"),"guest or wrong creator cannot inherit auction proof");
@@ -602,6 +607,19 @@ int main(void) {
             "a pause does not affect LIVE or another account");
         QBSetFeedShopPaused(defaults,@"account-a",NO);
         check(QBFeedShopMayRun(reopened,@"account-a"),"explicit resume clears transport pause");
+        NSError *timeout=[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorTimedOut userInfo:nil];
+        NSError *refusal=[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorUserAuthenticationRequired userInfo:nil];
+        check(QBShopTransientNetworkError(timeout)&&!QBShopTransientNetworkError(refusal)&&!QBShopTransientNetworkError(nil),
+            "only recognized transient connection errors qualify for timed resume");
+        check(QBShopRecordNetworkCooldown(defaults,@"account-a",@"creator-a",100),
+            "record transport cooldown and uncertain creator together");
+        check(QBShopNetworkCooling(reopened,@"account-a",144.99)&&!QBShopNetworkCooling(reopened,@"account-a",145)&&
+            !QBShopNetworkCooling(reopened,@"account-b",105),
+            "cooldown expires after 45 seconds and only applies to the acting account");
+        check(QBFeedShopMayRun(reopened,@"account-a")&&QBShopUnconfirmedCreator(reopened,@"account-a",@"creator-a")&&
+            !QBShopUnconfirmedCreator(reopened,@"account-a",@"creator-b")&&
+            !QBShopUnconfirmedCreator(reopened,@"account-b",@"creator-a"),
+            "relaunch preserves the setting and skips only the uncertain creator after cooldown");
         QBSaveSeparateShop(defaults,@"account-a",NO,NO);
         QBSetFeedShopPaused(defaults,@"account-a",NO);
         check(!QBFeedShopMayRun(reopened,@"account-a")&&!QBFeedShopMayRun(reopened,nil),
