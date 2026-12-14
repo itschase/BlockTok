@@ -2,13 +2,13 @@
 
 **Block a creator or tell TikTok you’re not interested without leaving the feed.** BlockTok is an unofficial iPhone dylib with in-feed shortcuts and optional account-level blocking for supported TikTok Shop posts, Shop LIVE rooms, and native Short Drama.
 
-[![Use: Inject the ARM64 iPhone dylib](https://img.shields.io/badge/Use-Inject%20the%20ARM64%20iPhone%20dylib-6D4292?style=for-the-badge&labelColor=24283B&logo=apple&logoColor=white)](#install-with-sideloadly)
+[![iOS ARM64 DYLIB](https://img.shields.io/badge/iOS-ARM64%20DYLIB-6D4292?style=for-the-badge&labelColor=24283B&logo=apple&logoColor=white)](#install-with-sideloadly)
 [![Latest stable BlockTok release](https://img.shields.io/github/v/release/itschase/BlockTok?style=for-the-badge&label=Stable%20release&logo=github&logoColor=white&labelColor=24283B&color=315CA8)](https://github.com/itschase/BlockTok/releases/latest)
 [![Tested with TikTok Plus 48.1.0](https://img.shields.io/badge/Tested%20with-TikTok%20Plus%2048.1.0-176B70?style=for-the-badge&logo=tiktok&logoColor=white&labelColor=24283B)](#compatibility-and-troubleshooting)
 [![BSD Zero Clause license (0BSD)](https://img.shields.io/badge/License-0BSD-49566D?style=for-the-badge&labelColor=24283B)](LICENSE)
 [![kofi: buy me a coffee](https://img.shields.io/badge/kofi-buy%20me%20a%20coffee-blue?style=for-the-badge)](https://ko-fi.com/itschase)
 
-[**Download for iPhone**](https://github.com/itschase/BlockTok/releases/latest) · [Install](#install-with-sideloadly) · [Update](#how-to-update) · [Diagnostics and privacy](#diagnostics-and-privacy) · [Report a missed block](#report-a-missed-block)
+[**Download for iPhone**](https://github.com/itschase/BlockTok/releases/latest) · [Install with Sideloadly](#install-with-sideloadly) · [Update](#how-to-update) · [Diagnostics and privacy](#diagnostics-and-privacy) · [Report a missed block](#report-a-missed-block)
 
 <img src="docs/blocktok-banner.png" width="100%" alt="BlockTok’s Block and Not interested shortcuts over TikTok’s For You feed" />
 
@@ -38,6 +38,9 @@ Hold **×** on For You for about five seconds to open **BlockTok Settings**. Dra
 See the [changelog](CHANGELOG.md) for release history and validation notes.
 
 ## Install with Sideloadly
+
+[![Install with Sideloadly](https://img.shields.io/badge/Install%20with-Sideloadly-315CA8?style=for-the-badge&labelColor=24283B)](https://sideloadly.io/)
+[![iOS ARM64 DYLIB](https://img.shields.io/badge/iOS-ARM64%20DYLIB-6D4292?style=for-the-badge&labelColor=24283B&logo=apple&logoColor=white)](https://github.com/itschase/BlockTok/releases/latest)
 
 BlockTok is a **dylib**, not an app or a TikTok download. You need [Sideloadly](https://sideloadly.io/), an iPhone, an Apple Account, and a compatible TikTok IPA you’re authorized to modify. BlockTok was tested on iPhone with **TikTok Plus 48.1.0**, a pre-modified TikTok IPA. BlockTok does not distribute the IPA.
 
