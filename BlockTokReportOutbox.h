@@ -172,6 +172,17 @@ static NSDictionary *QBOutboxBatch(NSMutableDictionary *session) {
     QBOutboxDirty=YES;
     return QBOutboxSave()?batch:nil;
 }
+static void QBOutboxAcknowledge(NSMutableDictionary *session, NSNumber *issue) {
+    session[@"issue"]=issue;
+    NSUInteger n=[session[@"prefix"] unsignedIntegerValue];
+    [session[@"rows"] removeObjectsInRange:NSMakeRange(0,n)];
+    NSUInteger remaining=[session[@"drain"] unsignedIntegerValue];
+    session[@"drain"]=@(remaining>n?remaining-n:0);
+    session[@"seq"]=@([session[@"seq"] unsignedIntegerValue]+1);
+    NSUInteger lost=[session[@"lost"] unsignedIntegerValue],counted=[session[@"countedLoss"] unsignedIntegerValue];
+    session[@"lost"]=@(lost>counted?lost-counted:0);
+    [session removeObjectsForKeys:@[@"body",@"prefix",@"repaired",@"countedLoss"]];
+}
 static BOOL QBSessionUploadDenied(NSHTTPURLResponse *response, NSData *data) {
     if(response.statusCode!=403||!data.length)return NO;
     id result=[NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
@@ -205,15 +216,7 @@ static void QBFlushSessionReport(BOOL handoff) {
         BOOL received=issue&&(!session[@"issue"]||[issue isEqual:session[@"issue"]]);
         CFTimeInterval time=CACurrentMediaTime();
         if(current&&received){
-            session[@"issue"]=issue;
-            NSUInteger n=[session[@"prefix"] unsignedIntegerValue];
-            [session[@"rows"] removeObjectsInRange:NSMakeRange(0,n)];
-            NSUInteger remaining=[session[@"drain"] unsignedIntegerValue];
-            session[@"drain"]=@(remaining>n?remaining-n:0);
-            session[@"seq"]=@([session[@"seq"] unsignedIntegerValue]+1);
-            NSUInteger lost=[session[@"lost"] unsignedIntegerValue],counted=[session[@"countedLoss"] unsignedIntegerValue];
-            session[@"lost"]=@(lost>counted?lost-counted:0);
-            [session removeObjectsForKeys:@[@"body",@"prefix",@"repaired",@"countedLoss"]];
+            QBOutboxAcknowledge(session,issue);
             if(session!=QBOutboxCurrent&&![session[@"rows"] count])[QBOutbox removeObjectIdenticalTo:session];
             QBSessionReportRetryAfterAt=0;QBOutboxNextWake=time+1;
             QBSessionLastUploadStatus=[NSString stringWithFormat:@"Last automatic upload confirmed in GitHub issue #%ld.",(long)issue.integerValue];

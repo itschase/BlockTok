@@ -2966,6 +2966,7 @@ static __weak QBController *QBActiveSearchPlayback;
 }
 // Dispatch only a single visible, exact per-stream native control. Do not
 // infer the scope from a generic LIVE dislike action or from a creator label.
+static void QBRecordExactNativeLiveChoice(NSString *choice, UIWindow *window);
 static UIButton *QBExactLiveStreamFeedbackControl(UIView *root) {
     if(!root.window)return nil;
     UIButton *found=nil;
@@ -2980,8 +2981,12 @@ static UIButton *QBExactLiveStreamFeedbackControl(UIView *root) {
             NSString *stream=@"LIVE choice: this stream";
             BOOL titleMatch=[QBLiveChoiceForExactLabel(caption) isEqual:stream];
             BOOL labelMatch=[QBLiveChoiceForExactLabel(label) isEqual:stream];
+            CGPoint center=[button convertPoint:CGPointMake(CGRectGetMidX(button.bounds),
+                CGRectGetMidY(button.bounds)) toView:root.window];
+            UIView *hit=(titleMatch||labelMatch)?[root.window hitTest:center withEvent:nil]:nil;
             if((titleMatch||labelMatch)&&button.enabled&&
-               (!caption.length||titleMatch)&&(!label.length||labelMatch)&&QBCenter(button,root.window)){
+               (!caption.length||titleMatch)&&(!label.length||labelMatch)&&
+               (hit==button||[hit isDescendantOfView:button])){
                 NSSet *targets=button.allTargets;
                 id target=targets.anyObject;
                 if(!found&&targets.count==1&&target!=NSNull.null){
@@ -3018,6 +3023,7 @@ static UIButton *QBExactLiveStreamFeedbackControl(UIView *root) {
     }
     self.feedbackActive=YES;
     QBTraceEvent(@"Native feedback",@"LIVE | Type: requested | Diag: LIVE choice: this stream",nil);
+    QBRecordExactNativeLiveChoice(@"LIVE choice: this stream",window);
     [native sendActionsForControlEvents:UIControlEventTouchUpInside];
     __weak QBController *weakSelf=self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,1200*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
@@ -6062,7 +6068,11 @@ static void QBObserveNativeLiveMenuTouch(UIView *view, UIWindow *window) {
     if(choices.count!=1)return;
     // Observed user touch on the exact native option; a dismissal is not a
     // server receipt. No native callback, user identity or arbitrary UI text.
-    QBLastNativeLiveChoice=choices.anyObject;
+    QBRecordExactNativeLiveChoice(choices.anyObject,window);
+}
+static void QBRecordExactNativeLiveChoice(NSString *choice, UIWindow *window) {
+    if(!QBDeepDiagnostics()||!choice.length||!window)return;
+    QBLastNativeLiveChoice=choice;
     NSUInteger operation=++QBFeedbackSequence;
     QBLastNativeLiveChoiceOperation=operation;
     QBLastNativeLiveChoiceAt=CACurrentMediaTime();
