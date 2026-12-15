@@ -35,6 +35,8 @@ Hold **×** on For You for about five seconds to open **BlockTok Settings**. Dra
 
 **Button opacity:** In BlockTok Settings, use the 40–90% sliders to adjust the borderless Block, Not interested, Flag, and Quick Send backgrounds independently. The separate **Icon opacity** slider controls all four center symbols together, from 30% to 70% (50% by default). Quick Send respects both settings when it turns yellow or green.
 
+If the gray × says the one-tap action is unavailable inside a LIVE room on v1.3.3, open TikTok’s own LIVE menu and choose **Not interested** once. The gray × may then work for later rooms in that app session. This workaround is only for the gray ×, not the red Block button. See [#142](https://github.com/itschase/BlockTok/issues/142).
+
 See the [changelog](CHANGELOG.md) for release history and validation notes.
 
 ## Install with Sideloadly
