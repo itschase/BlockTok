@@ -12,6 +12,12 @@ The five most recent changelog entries are shown first. Older releases and devel
 - Before sending, it checks that the handler belongs to the centered player and matches the current room and host. If that cannot be verified, BlockTok does not guess or force a skip. For You preview and regular post feedback are unchanged.
 - Opt-in Deep Diagnostics now distinguishes a matching handler from a missing, stale, or ambiguous one without adding raw room or account IDs. A room change alone still does not confirm TikTok accepted the feedback.
 
+### 1.3.4 follow-up build
+
+- A creator’s LIVE ring no longer routes a positively verified recorded video or photo carousel to LIVE feedback. Actual LIVE previews still use the room action; ambiguous layouts are skipped.
+- A centered For You LIVE preview can qualify through verified native Shop room data before a cart or auction card is drawn. Both Shop toggles and the existing creator, paid placement, follow-state, and send guards still apply. If neither the native room data nor a recognized card is available, BlockTok won’t guess. [Diagnostic #156](https://github.com/itschase/BlockTok/issues/156) documents the original misses, not validation of every auction layout.
+- When you swipe quickly, BlockTok can finish a block for an already-verified recent recorded post after it leaves the screen. It doesn’t scroll back or act on a skipped post with no verified evidence, and it never applies a prior post’s navigation to the next post. LIVE previews remain tied to the current room.
+
 The first-tap behavior was confirmed on an iPhone in preview 265 (TikTok 48.1.0). The [short test trace](https://github.com/itschase/BlockTok/issues/155) shows direct native dispatch and room changes; account-side acceptance remained unconfirmed in the trace. See [#142](https://github.com/itschase/BlockTok/issues/142) and [#154](https://github.com/itschase/BlockTok/pull/154).
 
 ## 1.3.3 · One-tap LIVE feedback, fewer Shop interruptions, and deeper diagnostics

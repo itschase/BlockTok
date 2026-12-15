@@ -93,7 +93,7 @@ At a high level: **observe the current surface → match native evidence → ver
 
 BlockTok watches for native commerce data and the product renderer, including the compact link used for the orange cart. Detection can happen during setup or presentation, before you interact with the link. A qualifying product signal must bind to the exact current post and author. A prepared card for the next video, an affiliate or generic link, a product title, a Featured Shop Creator profile badge, or an ambiguous paid placement is not enough on its own.
 
-The detector rechecks as playback settles or commerce evidence arrives late. A verified candidate may still wait behind a native request or cooldown; a match doesn’t mean a block has already been sent. Shop can keep checking consecutive posts and doesn’t share Short Drama’s eight-attempt cap.
+BlockTok used to depend more heavily on elements rendering while you were looking at a post. It now combines the native data TikTok provides with what was actually rendered. When you scroll quickly, BlockTok can briefly keep a verified recorded-post match and finish evaluating or dispatching it after you move on. It doesn’t scroll back, guess what was on an unseen post, or skip the new item because an earlier block completed. Cooldowns, follow protection, and target verification still apply. Shop doesn’t share Short Drama’s eight-attempt cap.
 
 ### Short Drama: use native categories and episode evidence
 
@@ -105,13 +105,15 @@ Search detection runs on the centered item in **opened video playback**, not the
 
 BlockTok looks for a matching room and owner before acting. It can recognize native room commerce data, a shopping bag or showcase, or qualifying Shopping Ranking evidence tied to that room. Generic ranking text, a guest, and a preview tile don’t identify the target.
 
+On a centered For You LIVE preview, both Shop toggles must be on. A matching native auction card or explicit Shop data bound to the same room and host can qualify, even if TikTok hasn’t drawn the cart yet. If TikTok exposes neither, BlockTok leaves it alone. LIVE previews are checked only while current; they don’t carry over into the recorded-post queue.
+
 A new host normally gets a **10-second** load window. After four consecutive confirmed automatic blocks, the window can extend to **16 seconds**. A new room starts a fresh check; there’s no shared eight-host cutoff. BlockTok defers automatic LIVE actions when playback is not focused or is covered. On return, it checks the currently visible room again.
 
 ### Block requests, pager responses, and feedback
 
 Before sending an automatic request, BlockTok rechecks the signed-in account, enabled mode, visible post or room, exact target, and follow state. In supported flows it can request the next item after the block request starts, without waiting for the reply, as long as it is still on the original item. If not already advanced, it can try after confirmation while the original item is still eligible. A pager accepting an advance, an item disappearing, and a successful block are **three separate outcomes**. An uncertain request is not counted as success and doesn’t automatically replay against the same LIVE host.
 
-The gray **×** uses the recommendation-feedback path, not the account-block path. If a matching reply can’t be verified, the shortcut doesn’t claim success or advance on that basis. On supported For You LIVE previews and opened LIVE rooms, the gray **×** can use TikTok’s default LIVE feedback action without opening the first menu. If a recognized optional reasons sheet appears, BlockTok tries to dismiss it without selecting a reason and lets TikTok handle the advance. An unverified room is left alone.
+The gray **×** uses the recommendation-feedback path, not the account-block path. A LIVE ring around the creator’s avatar doesn’t turn a verified recorded video or photo carousel into a LIVE preview. If a matching reply can’t be verified, the shortcut doesn’t claim success or advance on that basis. On supported For You LIVE previews and opened LIVE rooms, the gray **×** can use TikTok’s default LIVE feedback action without opening the first menu. If a recognized optional reasons sheet appears, BlockTok tries to dismiss it without selecting a reason and lets TikTok handle the advance. An unverified room is left alone.
 
 <details>
 <summary>Source map and what the tests cover</summary>
