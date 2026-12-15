@@ -6,6 +6,14 @@ The five most recent changelog entries are shown first. Older releases and devel
 
 <!-- consolidated-release-notes -->
 
+## 1.3.4 · First-tap Not interested in opened LIVE rooms
+
+- Fixed a cold-start case where the gray **×** in an opened LIVE room did nothing until you first chose **Not interested** from TikTok's own menu. BlockTok can now find the feedback handler during normal LIVE setup, including in a nested player.
+- Before sending, it checks that the handler belongs to the centered player and matches the current room and host. If that cannot be verified, BlockTok does not guess or force a skip. For You preview and regular post feedback are unchanged.
+- Opt-in Deep Diagnostics now distinguishes a matching handler from a missing, stale, or ambiguous one without adding raw room or account IDs. A room change alone still does not confirm TikTok accepted the feedback.
+
+The first-tap behavior was confirmed on an iPhone in preview 265 (TikTok 48.1.0). The [short test trace](https://github.com/itschase/BlockTok/issues/155) shows direct native dispatch and room changes; account-side acceptance remained unconfirmed in the trace. See [#142](https://github.com/itschase/BlockTok/issues/142) and [#154](https://github.com/itschase/BlockTok/pull/154).
+
 ## 1.3.3 · One-tap LIVE feedback, fewer Shop interruptions, and deeper diagnostics
 
 ### One-tap Not interested
@@ -69,15 +77,15 @@ The five most recent changelog entries are shown first. Older releases and devel
 
 Search Shop blocking and For You LIVE feedback were checked on an iPhone running TikTok 48.1.0. The stable arm64 build from main passed the build and packaging checks.
 
-## 1.2.76 · Keep opted-in session uploads running
+<details>
+<summary>Older changelogs: 1.2.76 through 1.0.0</summary>
+
+These notes describe the behavior and verification reported at the time. The [source tags](https://github.com/itschase/BlockTok/tags) preserve earlier code versions.
+
+### 1.2.76 · Keep opted-in session uploads running
 
 - A failed policy refresh no longer clears a still-valid session upload grant.
 - An explicit server denial or user opt-out still stops automatic uploads.
-
-<details>
-<summary>Older changelogs: 1.2.75 through 1.0.0</summary>
-
-These notes describe the behavior and verification reported at the time. The [source tags](https://github.com/itschase/BlockTok/tags) preserve earlier code versions.
 
 ### 1.2.75 · Presentation pacing and build verification
 
