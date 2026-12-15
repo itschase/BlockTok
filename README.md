@@ -35,6 +35,8 @@ Hold **×** on For You for about five seconds to open **BlockTok Settings**. Dra
 
 **Button opacity:** In BlockTok Settings, use the 40–90% sliders to adjust the borderless Block, Not interested, Flag, and Quick Send backgrounds independently. The separate **Icon opacity** slider controls all four center symbols together, from 30% to 70% (50% by default). Quick Send respects both settings when it turns yellow or green.
 
+**Update to 1.3.4** for the first-tap fix in opened LIVE rooms. On 1.3.3, if the gray × says the one-tap action is unavailable, open TikTok’s own LIVE menu and choose **Not interested** once. The gray × may then work for later rooms in that app session. This workaround is only for the gray ×, not the red Block button. See [#142](https://github.com/itschase/BlockTok/issues/142).
+
 See the [changelog](CHANGELOG.md) for release history and validation notes.
 
 ## Install with Sideloadly
@@ -173,7 +175,7 @@ Both are hidden by default. Hold the gray **×** on For You for **five seconds**
 
 ### When automatic batches go out
 
-In **1.3.3**, the first eligible attempt is after about **15 seconds**. Later automatic sends become eligible after **five minutes** or **3,000 unsent diagnostic rows**, whichever comes first. That cadence schedules an attempt; it doesn’t guarantee a successful upload. Early sends and Quick Send are subject to pacing and retries. Flagging or backgrounding saves evidence without making a separate early upload.
+Starting with **1.3.3**, the first eligible attempt is after about **15 seconds**. Later automatic sends become eligible after **five minutes** or **3,000 unsent diagnostic rows**, whichever comes first. That cadence schedules an attempt; it doesn’t guarantee a successful upload. Early sends and Quick Send are subject to pacing and retries. Flagging or backgrounding saves evidence without making a separate early upload.
 
 Pending redacted batches are saved locally. When you relaunch the same build, previously saved events resume in their original issue, or open a separate issue for that earlier session if it had never uploaded. A fresh session gets its own issue; returning from the background isn’t a new session. A force-quit can interrupt the last local save, and opt-out prevents future replay.
 

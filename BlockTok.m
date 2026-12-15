@@ -3122,6 +3122,7 @@ static void QBRecordExactNativeLiveChoice(NSString *choice, UIWindow *window);
 static NSMapTable<UICollectionView *,id> *QBLiveNativeMenuManagers;
 static NSMapTable<UITableViewCell *,id> *QBLivePreviewMenuComponents;
 static NSMapTable<UIViewController *,id> *QBObservedOpenLiveSlideModels;
+static NSMapTable<UICollectionView *,NSHashTable *> *QBOpenLiveModelsByPager;
 static NSUInteger QBLiveFeedbackTouchGeneration;
 static BOOL QBHasTypedAction(id owner,NSString *name) {
     SEL action=NSSelectorFromString(name);
@@ -3144,7 +3145,9 @@ static NSDictionary *QBForYouFeedbackRoom(id post) {
         QBLiveConsistentInteger(author,@[@"userID",@"userId",@"uid"],&conflict):nil;
     return !conflict&&uid.length&&[uid isEqual:room[@"owner"]]?room:nil;
 }
-static id QBOpenedFeedbackCellRoom(UIViewController *feed, BOOL beneathKnownSheet) {
+static id QBOpenedFeedbackCellRoomWithPager(UIViewController *feed, BOOL beneathKnownSheet,
+                                          UICollectionView **boundPager) {
+    if(boundPager)*boundPager=nil;
     UIView *root=feed.viewIfLoaded;
     Class controller=NSClassFromString(@"IESLiveRoomSlideViewController");
     if(!controller||![feed isKindOfClass:controller]||!root.window||!QBCenter(root,root.window)||
@@ -3157,6 +3160,7 @@ static id QBOpenedFeedbackCellRoom(UIViewController *feed, BOOL beneathKnownShee
     NSMutableArray<UIView *> *views=[NSMutableArray arrayWithObject:root];
     NSUInteger matches=0;
     id nativeRoom=nil;
+    UICollectionView *matchedPager=nil;
     NSDictionary *room=nil;
     for(NSUInteger i=0;i<views.count&&i<180;i++){
         UIView *view=views[i];
@@ -3169,6 +3173,7 @@ static id QBOpenedFeedbackCellRoom(UIViewController *feed, BOOL beneathKnownShee
             NSIndexPath *index=[pager indexPathForCell:cell];
             if(index&&[pager cellForItemAtIndexPath:index]==cell&&!pager.tracking&&!pager.dragging&&!pager.decelerating){
                 nativeRoom=QBGet(cell,@"room");
+                matchedPager=pager;
                 room=QBLiveRoomSnapshot(nativeRoom);
                 if(![room[@"owner"] length]||++matches>1)return nil;
             }
@@ -3190,7 +3195,11 @@ static id QBOpenedFeedbackCellRoom(UIViewController *feed, BOOL beneathKnownShee
            ([other[@"owner"] length]&&![room[@"owner"] isEqual:other[@"owner"]]))return nil;
         agrees=YES;
     }
+    if(agrees&&boundPager)*boundPager=matchedPager;
     return agrees?nativeRoom:nil;
+}
+static id QBOpenedFeedbackCellRoom(UIViewController *feed, BOOL beneathKnownSheet) {
+    return QBOpenedFeedbackCellRoomWithPager(feed,beneathKnownSheet,NULL);
 }
 static NSDictionary *QBOpenedFeedbackRoom(UIViewController *feed) {
     NSDictionary *room=QBLiveRoomSnapshot(QBOpenedFeedbackCellRoom(feed,NO));
@@ -3227,7 +3236,8 @@ static id QBOpenedLiveSlideActionOwner(UIViewController *feed,NSDictionary *expe
     if(!type||!expected)return nil;
     SEL action=NSSelectorFromString(@"clickDislikeActionInRoom:");
     UIView *root=feed.viewIfLoaded;
-    id cellRoom=QBOpenedFeedbackCellRoom(feed,NO);
+    UICollectionView *centeredPager=nil;
+    id cellRoom=QBOpenedFeedbackCellRoomWithPager(feed,NO,&centeredPager);
     id current=QBGet(feed,@"currentRoom");
     id live=QBGet(feed,@"currentLiveRoom");
     id roomModel=QBGet(feed,@"currentLiveRoomModel");
@@ -3254,6 +3264,33 @@ static id QBOpenedLiveSlideActionOwner(UIViewController *feed,NSDictionary *expe
             return model;
         }
     }
+    // A nested audience model may not be exposed by either controller getter.
+    // Only use a model observed on the exact centered cell's pager, with a
+    // matching current room. Never manufacture a model or pick between two.
+    NSArray *lifecycleModels=centeredPager?[[QBOpenLiveModelsByPager objectForKey:centeredPager] allObjects]:nil;
+    id resolved=nil, resolvedRoom=nil;
+    NSString *binding=@"Centered LIVE feedback pager unavailable";
+    if(centeredPager&&!lifecycleModels.count)binding=@"No mounted LIVE feedback owner";
+    else if(lifecycleModels.count)binding=@"Mounted LIVE feedback owner did not match";
+    if(centeredPager&&QBFeedbackRoomMatches(expected,QBLiveRoomSnapshot(cellRoom))){
+        for(id model in lifecycleModels){
+            if(![model isKindOfClass:type]||!QBTraceHookSignature([model methodSignatureForSelector:action],@[@"@"])||
+               QBGet(model,@"collectionView")!=centeredPager)continue;
+            id shown=QBGet(model,@"currentShowingRoom");
+            if(!QBFeedbackRoomMatches(expected,QBLiveRoomSnapshot(shown)))continue;
+            if(resolved){resolved=nil;binding=@"Multiple mounted LIVE feedback owners matched";break;}
+            resolved=model;
+            resolvedRoom=QBLiveUnwrapRoom(shown);
+        }
+    }
+    if(resolved){
+        if(argument)*argument=resolvedRoom;
+        if(QBDeepDiagnostics())QBTraceEvent(@"Native feedback",
+            @"LIVE | Type: observed | Mounted LIVE feedback owner matched centered pager",nil);
+        return resolved;
+    }
+    if(QBDeepDiagnostics())QBTraceEvent(@"Native feedback",[NSString stringWithFormat:
+        @"LIVE | Type: observed | %@",binding],nil);
     QBTraceStage(@"Native feedback",sawOwner?@"Target no longer matches":@"Native evidence missing",feed);
     return nil;
 }
@@ -6278,8 +6315,46 @@ static void QBObserveLiveMenuOpener(void) {
         }),method_getTypeEncoding(method));
     }
 }
+// Observe an actual pager binding during native setup, before the user ever
+// opens a menu. This does not invoke feedback or change the model/pager.
+static void QBRememberOpenLiveModel(id owner,id pager) {
+    if(!NSThread.isMainThread||![pager isKindOfClass:UICollectionView.class])return;
+    NSHashTable *models=[QBOpenLiveModelsByPager objectForKey:pager];
+    if(!models){
+        models=[NSHashTable weakObjectsHashTable];
+        [QBOpenLiveModelsByPager setObject:models forKey:pager];
+    }
+    [models addObject:owner];
+}
+static void QBObserveOpenLivePagerBinding(void) {
+    QBOpenLiveModelsByPager=[NSMapTable weakToStrongObjectsMapTable];
+    Class cls=NSClassFromString(@"IESLiveRoomSlideViewModel");
+    if(!cls)return;
+    SEL getter=NSSelectorFromString(@"collectionView");
+    Method gm=class_getInstanceMethod(cls,getter);
+    NSMethodSignature *gs=gm?[NSMethodSignature signatureWithObjCTypes:method_getTypeEncoding(gm)]:nil;
+    if(gs.numberOfArguments==2&&gs.methodReturnType[0]=='@'&&gs.methodReturnType[1]!='?'){
+        IMP original=method_getImplementation(gm);
+        class_replaceMethod(cls,getter,imp_implementationWithBlock(^id(id owner){
+            id pager=((id(*)(id,SEL))original)(owner,getter);
+            QBRememberOpenLiveModel(owner,pager);
+            return pager;
+        }),method_getTypeEncoding(gm));
+    }
+    SEL setter=NSSelectorFromString(@"setCollectionView:");
+    Method sm=class_getInstanceMethod(cls,setter);
+    NSMethodSignature *ss=sm?[NSMethodSignature signatureWithObjCTypes:method_getTypeEncoding(sm)]:nil;
+    if(QBTraceHookSignature(ss,@[@"@"])){
+        IMP original=method_getImplementation(sm);
+        class_replaceMethod(cls,setter,imp_implementationWithBlock(^(id owner,id pager){
+            ((void(*)(id,SEL,id))original)(owner,setter,pager);
+            QBRememberOpenLiveModel(owner,pager);
+        }),method_getTypeEncoding(sm));
+    }
+}
 static void QBObserveFeedbackSelectors(void) {
     QBObserveLiveMenuOpener();
+    QBObserveOpenLivePagerBinding();
     Class interaction=NSClassFromString(@"AWEAwemeInteractionManager");
     SEL dislike=NSSelectorFromString(@"dislikeAweme:withMethodType:enterFrom:enterMethod:completion:");
     Method dm=interaction?class_getClassMethod(interaction,dislike):NULL;
