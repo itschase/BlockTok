@@ -475,6 +475,9 @@ static id QBFeedbackOwner(id post, BOOL requireBoundModel){
     }
     return owners.count==1?owners.firstObject:nil;
 }
+static BOOL QBFeedbackMayUsePost(BOOL liveHint, BOOL verifiedRecordedCell) {
+    return !liveHint||verifiedRecordedCell;
+}
 static BOOL QBPostIsRegularVideo(id model){
     Class cls=NSClassFromString(@"AWEAwemeModel");
     if(!cls||![model isKindOfClass:cls]||!QBPostID(model).length||!QBAuthor(model))return NO;
@@ -486,11 +489,11 @@ static BOOL QBPostIsRegularVideo(id model){
 // This documented-in-binary Objective-C entry point is the same native
 // interaction manager called by the feed's Not interested action. It does
 // not require a Share sheet, a fabricated gesture, or a private HTTP call.
-static BOOL QBSubmitDirectFeedback(id model){
+static BOOL QBSubmitDirectFeedback(id model, BOOL verifiedRecordedCell){
     Class manager=NSClassFromString(@"AWEAwemeInteractionManager");
     SEL action=NSSelectorFromString(@"dislikeAweme:withMethodType:enterFrom:enterMethod:completion:");
     NSMethodSignature *sig=[manager methodSignatureForSelector:action];
-    if(!QBPostIsRegularVideo(model)||!manager||!sig||sig.numberOfArguments!=7||
+    if((!QBPostIsRegularVideo(model)&&!verifiedRecordedCell)||!manager||!sig||sig.numberOfArguments!=7||
        strcmp(sig.methodReturnType,@encode(void))||[sig getArgumentTypeAtIndex:2][0]!='@'||
        strcmp([sig getArgumentTypeAtIndex:3],@encode(NSUInteger))||
        [sig getArgumentTypeAtIndex:4][0]!='@'||[sig getArgumentTypeAtIndex:5][0]!='@'||
@@ -2029,12 +2032,15 @@ static BOOL QBShopPostExposure(id post,NSDictionary *target) {
     QBTraceAction(@"For You · Shop",@"TikTok exposed a product link; first-party product ID was not verified.",target);
     return NO;
 }
-static BOOL QBPreviewAuctionMayBlock(BOOL exactPreview,BOOL visibleNativeAuction,BOOL liveConsent,
+static BOOL QBLiveRoomNativeCommerce(BOOL shopRoom, BOOL goods, BOOL commerceInfo) {
+    return shopRoom||(goods&&commerceInfo);
+}
+static BOOL QBPreviewCommerceMayBlock(BOOL exactPreview,BOOL nativeCommerceProof,BOOL liveConsent,
                                      BOOL knownPaid,NSString *room,NSString *author,NSString *host) {
-    return exactPreview&&visibleNativeAuction&&liveConsent&&!knownPaid&&
+    return exactPreview&&nativeCommerceProof&&liveConsent&&!knownPaid&&
         room.length&&author.length&&[author isEqual:host];
 }
-static UITableViewCell *QBVisibleForYouLivePreview(id post, UIView *root) {
+static UITableViewCell *QBCenteredForYouCell(id post, UIView *root) {
     if(!post||!root.window)return nil;
     UIViewController *vc=[root.nextResponder isKindOfClass:UIViewController.class]?
         (UIViewController *)root.nextResponder:nil;
@@ -2045,19 +2051,51 @@ static UITableViewCell *QBVisibleForYouLivePreview(id post, UIView *root) {
     if(list.tracking||list.dragging||list.decelerating)return nil;
     NSIndexPath *index=[list indexPathForRowAtPoint:CGPointMake(CGRectGetMidX(list.bounds),CGRectGetMidY(list.bounds))];
     UITableViewCell *cell=index?[list cellForRowAtIndexPath:index]:nil;
-    Class preview=NSClassFromString(@"TTKLivePreviewPageTableViewCell");
-    return preview&&[cell isKindOfClass:preview]&&QBVisible(cell)&&QBCenter(cell,list)?cell:nil;
+    return QBVisible(cell)&&QBCenter(cell,list)?cell:nil;
 }
-static BOOL QBForYouAuctionPreviewMatches(id post, UIView *root, NSDictionary *target) {
+static UITableViewCell *QBVisibleForYouLivePreview(id post, UIView *root) {
+    UITableViewCell *cell=QBCenteredForYouCell(post,root);
+    Class preview=NSClassFromString(@"TTKLivePreviewPageTableViewCell");
+    return preview&&[cell isKindOfClass:preview]?cell:nil;
+}
+static BOOL QBForYouRecordedFeedbackCell(id post, UIView *root) {
+    UITableViewCell *cell=QBCenteredForYouCell(post,root);
+    Class aweme=NSClassFromString(@"AWEAwemeModel");
+    Class feedCell=NSClassFromString(@"AWEFeedViewCell"), template=NSClassFromString(@"AWEFeedViewTemplateCell");
+    if(!aweme||![post isKindOfClass:aweme]||!QBPostID(post).length||!QBAuthor(post)||
+       QBGetTrue(post,NSSelectorFromString(@"isAd"))||QBGetTrue(post,NSSelectorFromString(@"isAds"))||
+       !((feedCell&&[cell isKindOfClass:feedCell])||(template&&[cell isKindOfClass:template]))||
+       QBVisibleForYouLivePreview(post,root))return NO;
+    id direct=QBModel(QBGet(cell,@"viewController"))?:QBModel(QBGet(cell,@"yy_viewController"))?:QBModel(cell);
+    id captured=objc_getAssociatedObject(cell,&QBCellModelKey);
+    if((direct&&!QBModelsMatch(direct,post))||(captured&&!QBModelsMatch(captured,post))||
+       !QBModelsMatch(direct?:captured,post))return NO;
+    BOOL recorded=QBGetTrue(post,NSSelectorFromString(@"isPhotoMode"));
+    NSMutableArray<UIView *> *nodes=[NSMutableArray arrayWithObject:cell];
+    for(NSUInteger i=0;i<nodes.count;i++){
+        UIView *view=nodes[i];
+        if(!QBVisible(view)||!CGRectIntersectsRect([view convertRect:view.bounds toView:cell],cell.bounds))continue;
+        NSString *name=NSStringFromClass(view.class);
+        if([@[@"IESLiveSecurityView",@"LyraxPlayerView",@"IESLiveRoomView",@"IESLiveRoomContainerView",
+              @"TTKLivePreviewPageTableViewCell"] containsObject:name])return NO;
+        if([name isEqual:@"TTPlayerView"]&&QBCenter(view,cell))recorded=YES;
+        for(UIView *child in view.subviews){
+            if(nodes.count>=420)return NO; // do not guess if this subtree could not be checked
+            [nodes addObject:child];
+        }
+    }
+    return recorded;
+}
+static BOOL QBForYouLiveCommercePreviewMatches(id post, UIView *root, NSDictionary *target) {
     if(!root.window.isKeyWindow||!QBLiveShoppingConsentMatches()||QBLivePendingExternalOpen())return NO;
     UITableViewCell *cell=QBVisibleForYouLivePreview(post,root);
     if(!cell)return NO;
     UIViewController *vc=(UIViewController *)root.nextResponder; // Verified by QBVisibleForYouLivePreview.
-    // Do not infer Shop from generic LIVE structure, labels, a paid mask,
-    // or a broad auction-name substring. Require the exact rendered card.
+    // Verify the centered native preview and exact room/host. Commerce
+    // may be attested by the room itself before the card finishes mounting.
+    // Generic LIVE UI, host badges and arbitrary text are never proof.
     Class auction=NSClassFromString(@"TTKECUSLivePreviewAuctionCardView");
     Class surprise=NSClassFromString(@"TTKECUSLivePreviewSurpriseAuctionCardView");
-    if(!auction&&!surprise)return NO;
     NSMutableArray<UIView *> *views=[NSMutableArray arrayWithObject:cell];
     BOOL card=NO;
     for(NSUInteger i=0;i<views.count&&!card;i++){
@@ -2070,17 +2108,22 @@ static BOOL QBForYouAuctionPreviewMatches(id post, UIView *root, NSDictionary *t
             [views addObject:child];
         }
     }
-    NSDictionary *room=card?QBLiveRoomSnapshot(QBGet(post,@"liveRoomModel")):nil;
+    id nativeRoom=QBLiveUnwrapRoom(QBGet(post,@"liveRoomModel"));
+    NSDictionary *room=QBLiveRoomSnapshot(nativeRoom);
+    BOOL commerce=QBLiveRoomNativeCommerce(QBGetTrue(nativeRoom,NSSelectorFromString(@"isShopLiveRoom")),
+        QBGetTrue(nativeRoom,NSSelectorFromString(@"hasCommerceGoods")),
+        QBGetTrue(nativeRoom,NSSelectorFromString(@"hasCommerceInfo")));
     BOOL paid=QBGetTrue(post,NSSelectorFromString(@"isAds"))||QBGetTrue(post,NSSelectorFromString(@"isAd"));
-    BOOL matched=QBPreviewAuctionMayBlock(YES,card,QBLiveShoppingConsentMatches(),paid,
+    BOOL matched=QBPreviewCommerceMayBlock(YES,card||commerce,QBLiveShoppingConsentMatches(),paid,
         room[@"room"],target[@"user_id"],room[@"owner"]);
     // These are public schema-v3 stage labels, not IDs or arbitrary UI text.
     if(QBDeepDiagnostics()){
         QBVisibleVisit *visit=QBTrackPlayback(vc,@"foryou",QBPostID(post),@"For You · Shop");
-        NSString *outcome=matched?@"Shop proof observed":(!card?@"Native evidence missing":
+        NSString *outcome=matched?@"Shop proof observed":(!(card||commerce)?@"Native evidence missing":
             (paid?@"Shop paid or unknown ad status":@"Target no longer matches"));
         QBFlow(visit,@"For You · Shop",@"evaluated",outcome);
     }
+    if(matched&&commerce&&!card)QBTraceLive(@"Shop signal: TikTok room commerce data.");
     return matched;
 }
 static BOOL QBVerifiedShopSignalDetail(id post, UIView *root, BOOL search, NSString **reason) {
@@ -2094,8 +2137,8 @@ static BOOL QBVerifiedShopSignalDetail(id post, UIView *root, BOOL search, NSStr
     NSDictionary *target=QBDirectTarget(QBGet(post,@"author"));
     NSString *postID=QBPostID(post);
     if(!target||!postID.length)return NO;
-    if(!search&&QBForYouAuctionPreviewMatches(post,root,target)){
-        QBTraceAction(@"For You · Shop",@"Visible native LIVE auction preview matched the room host.",nil);
+    if(!search&&QBForYouLiveCommercePreviewMatches(post,root,target)){
+        QBTraceAction(@"For You · Shop",@"Native LIVE commerce preview matched the room host.",nil);
         return YES;
     }
     BOOL recordedSearchPost=NO;
@@ -3466,23 +3509,23 @@ static UIButton *QBExactLiveStreamFeedbackControl(UIView *root, BOOL verifiedIni
     // exact model. Never use the regular video transport as a LIVE fallback.
     BOOL liveMarked=QBGetTrue(post,NSSelectorFromString(@"isLive"))||
         QBGetTrue(post,NSSelectorFromString(@"isLiveRoom"));
-    if(liveMarked){
+    BOOL recorded=liveMarked&&QBForYouRecordedFeedbackCell(post,root);
+    if(!QBFeedbackMayUsePost(liveMarked,recorded)){
         QBTraceEvent(@"Native feedback",@"For You | Type: skipped | Diag: Feedback choice unverified",nil);
         [self feedbackNotice:@"TikTok’s one-tap action wasn’t available for this LIVE preview."];
         return;
     }
-    BOOL regular=QBPostIsRegularVideo(post);
-    id owner=QBFeedbackOwner(post,!regular);
-    NSString *path=owner?(liveMarked?@"LIVE-marked feed item: native feedback eligible":@"Feed video: native feedback eligible"):
-        (regular?@"Feed video: using native feedback fallback":(liveMarked?
-         @"LIVE-marked feed item: native feedback unavailable":@"Feed item: native feedback unavailable"));
+    BOOL regular=QBPostIsRegularVideo(post)||recorded;
+    BOOL requireBoundOwner=recorded||!regular;
+    id owner=QBFeedbackOwner(post,requireBoundOwner);
+    NSString *path=recorded?@"LIVE badge on verified recorded post":(owner?@"Feed video: native feedback eligible":
+        (regular?@"Feed video: using native feedback fallback":@"Feed item: native feedback unavailable"));
     BOOL deep=QBDeepDiagnostics();
     NSUInteger operation=deep?++QBTimelineSequence:0;
     NSUInteger visit=QBTrackPlayback(self.feed,@"foryou",postID,@"For You").number;
     QBFlowAt(@"Not interested",owner||regular?@"evaluated":@"skipped",path,visit,operation,CACurrentMediaTime());
     if(!owner&&!regular){
-        [self feedbackNotice:liveMarked?@"Long-press this preview and choose TikTok's Not interested.":
-            @"TikTok did not expose a verified Not interested action for this item."];
+        [self feedbackNotice:@"TikTok did not expose a verified Not interested action for this item."];
         return;
     }
     if(!QBFeedbackPostMatches(postID,QBPostID(QBCurrentPost(self.feed,NO))))return;
@@ -3498,10 +3541,13 @@ static UIButton *QBExactLiveStreamFeedbackControl(UIView *root, BOOL verifiedIni
     NSInteger ticket=++self.feedbackTicket;
     BOOL started=NO;
     @try{
-        if(owner&&owner==QBFeedbackOwner(QBCurrentPost(self.feed,NO),!regular)){
+        id current=QBCurrentPost(self.feed,NO);
+        BOOL same=QBModelsMatch(current,post)&&!QBVisibleForYouLivePreview(current,root)&&
+            (!recorded||QBForYouRecordedFeedbackCell(current,root));
+        if(same&&owner&&owner==QBFeedbackOwner(current,requireBoundOwner)){
             ((void(*)(id,SEL,BOOL,id))objc_msgSend)(owner,QBFeedDislikeSelector(),NO,nil);
             started=YES;
-        }else if(!owner&&regular)started=QBSubmitDirectFeedback(post);
+        }else if(same&&!owner&&regular)started=QBSubmitDirectFeedback(current,recorded);
     }@catch(__unused NSException *exception){
         started=NO;
     }
@@ -4311,9 +4357,9 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
     }
     // This method is called only after native proof and an explicit
     // not-following result on the displayed post.
-    BOOL auctionPreview=shop&&!self.searchPlayback&&QBForYouAuctionPreviewMatches(post,self.feed.viewIfLoaded,target);
+    BOOL liveCommercePreview=shop&&!self.searchPlayback&&QBForYouLiveCommercePreviewMatches(post,self.feed.viewIfLoaded,target);
     NSDictionary *row=@{@"post":post,@"postID":postID,@"target":[target copy],@"actor":actor,
-        @"shop":@(shop),@"auctionPreview":@(auctionPreview),@"visit":@(visit),@"operation":@(operation),
+        @"shop":@(shop),@"liveCommercePreview":@(liveCommercePreview),@"visit":@(visit),@"operation":@(operation),
         @"expires":@(CACurrentMediaTime()+15.0)};
     [self.verifiedFeedQueue addObject:row];
     QBTraceEvent(lane,@"Verified post queued",nil);
@@ -4464,8 +4510,8 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
     void (^sendVerifiedBlock)(void)=^{
         id current=self.liveHostPlayback?nil:QBCurrentPost(self.feed,self.searchPlayback);
         BOOL queuedOffscreen=queued&&!QBFeedbackPostMatches(postID,QBPostID(current));
-        if([queued[@"auctionPreview"] boolValue]&&(queuedOffscreen||
-           !QBForYouAuctionPreviewMatches(current,self.feed.viewIfLoaded,target))){
+        if([queued[@"liveCommercePreview"] boolValue]&&(queuedOffscreen||
+           !QBForYouLiveCommercePreviewMatches(current,self.feed.viewIfLoaded,target))){
             [self finish:nil];return;
         }
         id queuedPost=queued[@"post"];
@@ -4741,7 +4787,7 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
             (unsigned long)traceID,traceScope],nil);
         // Navigation is independent of the native reply but only starts after
         // the request did, while the exact original surface is still visible.
-        if(!queuedOffscreen&&![queued[@"auctionPreview"] boolValue]&&!self.searchPlayback&&QBMayNavigateInFlight(started,automatic,
+        if(!queuedOffscreen&&![queued[@"liveCommercePreview"] boolValue]&&!self.searchPlayback&&QBMayNavigateInFlight(started,automatic,
               UIApplication.sharedApplication.applicationState==UIApplicationStateActive,QBLivePendingExternalOpen(),
               self.busy&&self.generation==generation)){
             if(liveAuto&&QBLiveShoppingConsentMatches()){

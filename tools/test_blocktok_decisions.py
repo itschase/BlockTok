@@ -25,7 +25,7 @@ FUNCTIONS = (
     + between("static NSString *QBNorm(", "static BOOL QBVisible(")
     + between("static NSString *QBPostID(", "static char QBCellModelKey;")
     + between("static BOOL QBHasBooleanGetter(", "static BOOL QBHasFeedDislike(")
-    + between("static BOOL QBPostIsRegularVideo(", "// This documented-in-binary")
+    + between("static BOOL QBFeedbackMayUsePost(", "// This documented-in-binary")
     + between("static BOOL QBModelsMatch(", "static BOOL QBCenter(")
     + between("static NSString *QBConsistentID(", "static const char *QBType(")
     + between("static const char *QBType(", "static QBFollowState QBFeedFollowState(")
@@ -43,7 +43,7 @@ FUNCTIONS = (
     + between("static NSDictionary *QBOutboxBatch(", "static BOOL QBSessionUploadDenied(", OUTBOX)
     + between("static BOOL QBSeriesPlaybackMayMatch(", "static BOOL QBNativeDramaAnchor(")
     + between("static BOOL QBFeedbackRoomMatches(", "static NSDictionary *QBForYouFeedbackRoom(")
-    + between("static BOOL QBPreviewAuctionMayBlock(", "static UITableViewCell *QBVisibleForYouLivePreview(")
+    + between("static BOOL QBLiveRoomNativeCommerce(", "static UITableViewCell *QBCenteredForYouCell(")
 )
 
 CASES = r"""
@@ -135,12 +135,19 @@ static void checkPublicFlagProjection(void) {
     check(!QBSeriesPlaybackMayMatch(NO,YES,YES,YES)&&!QBSeriesPlaybackMayMatch(YES,NO,YES,YES)&&
           !QBSeriesPlaybackMayMatch(YES,YES,NO,YES)&&!QBSeriesPlaybackMayMatch(YES,YES,YES,NO),
           "ordinary, offscreen, recycled, or wrong-creator Series evidence does not match");
-    check(QBPreviewAuctionMayBlock(YES,YES,YES,NO,@"room", @"host", @"host"),"same-room typed preview may match");
-    check(!QBPreviewAuctionMayBlock(YES,NO,YES,NO,@"room",@"host",@"host"),"generic LIVE preview is not auction proof");
-    check(!QBPreviewAuctionMayBlock(YES,YES,YES,NO,@"room",@"guest",@"host"),"guest or wrong creator cannot inherit auction proof");
-    check(!QBPreviewAuctionMayBlock(YES,YES,NO,NO,@"room",@"host",@"host"),"LIVE toggle stays authoritative");
-    check(!QBPreviewAuctionMayBlock(YES,YES,YES,YES,@"room",@"host",@"host"),"known paid placements cannot inherit auction proof");
-    check(!QBPreviewAuctionMayBlock(NO,YES,YES,NO,@"room",@"host",@"host"),"offscreen or ordinary post cannot inherit auction proof");
+    check(QBFeedbackMayUsePost(NO,NO), "ordinary feedback route unchanged");
+    check(QBFeedbackMayUsePost(YES,YES), "LIVE badge cannot override a verified recorded cell");
+    check(!QBFeedbackMayUsePost(YES,NO), "ambiguous LIVE-marked item cannot use post transport");
+    check(QBLiveRoomNativeCommerce(YES,NO,NO), "native Shop room metadata can lead the card");
+    check(QBLiveRoomNativeCommerce(NO,YES,YES), "goods plus commerce info qualify");
+    check(!QBLiveRoomNativeCommerce(NO,YES,NO)&&!QBLiveRoomNativeCommerce(NO,NO,YES),
+          "one incomplete room flag cannot qualify");
+    check(QBPreviewCommerceMayBlock(YES,YES,YES,NO,@"room", @"host", @"host"),"same-room typed preview may match");
+    check(!QBPreviewCommerceMayBlock(YES,NO,YES,NO,@"room",@"host",@"host"),"generic LIVE preview is not auction proof");
+    check(!QBPreviewCommerceMayBlock(YES,YES,YES,NO,@"room",@"guest",@"host"),"guest or wrong creator cannot inherit auction proof");
+    check(!QBPreviewCommerceMayBlock(YES,YES,NO,NO,@"room",@"host",@"host"),"LIVE toggle stays authoritative");
+    check(!QBPreviewCommerceMayBlock(YES,YES,YES,YES,@"room",@"host",@"host"),"known paid placements cannot inherit auction proof");
+    check(!QBPreviewCommerceMayBlock(NO,YES,YES,NO,@"room",@"host",@"host"),"offscreen or ordinary post cannot inherit auction proof");
     NSDictionary *creator=QBDirectTarget(@{@"userID":@"4321",@"secUid":@"creator-A",@"uniqueID":@"artist.a"});
     NSOrderedSet *confirmed=[NSOrderedSet orderedSetWithObject:@[@"actor-A",@"4321"]];
     check(QBConfirmedRepeatMayPage(confirmed,@"actor-A",@"4321",@"next-post",@[@"actor-A",@"4321",@"first-post"]),
