@@ -183,6 +183,18 @@ Pending redacted batches are saved locally. When you relaunch the same build, pr
 
 The first published batch opens a public [diagnostic issue](https://github.com/itschase/BlockTok/issues); later batches for that session append to it. For a multipart batch, an issue or early comment can be visible before all parts arrive. BlockTok waits for a receipt confirming the whole batch before showing green. If a send is unconfirmed, leave **Automatic uploads** enabled and bring TikTok back to the foreground so any saved batch can retry. If automatic uploads aren’t active, use **Send diagnostics** in Settings to review a report and send it yourself.
 
+### Which diagnostic action should I use?
+
+| What happened | What to send or check |
+| :--- | :--- |
+| Gray **x** did nothing on a recorded post from a creator who was LIVE | Flag or report the moment and say whether the visible content was a video, carousel, true LIVE preview, or opened room. The red LIVE ring on the avatar alone does not identify the current item as a stream. |
+| A Shop or auction LIVE stayed on screen | Say whether it was a For You preview or an opened room and what commerce control was visible. A manual block after flagging does not prove that automatic detection worked. |
+| The feed moved but the action never confirmed | Include whether playback actually started on the next item. Navigation is separate from confirmation of Block or Not interested. |
+| Quick Send opens a preview instead of uploading | Review your version's eligibility and saved opt-in. The preview is a manual send path; opening it does not submit anything. |
+| You installed a refreshed dylib with the same version number | Note the source of the download and, if available, its SHA-256 from the release. The app version label alone cannot distinguish two artifacts with the same number. |
+
+Do not add account identifiers, private content, or screenshots with personal information to a public issue. A description of the surface and the exact action is generally more useful than a long, unmarked report.
+
 ## Report a missed block
 
 [![Report a bug on GitHub](https://img.shields.io/badge/GitHub-Report%20a%20bug-315CA8?style=for-the-badge&logo=github&logoColor=white&labelColor=24283B)](https://github.com/itschase/BlockTok/issues/new)
