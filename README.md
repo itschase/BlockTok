@@ -242,7 +242,7 @@ Rather than waiting for these accounts to appear in your feed, BlockTok would gr
 
 **Technical feasibility:** BlockTok currently operates primarily on content actively displayed or already encountered within a user's session. One of the biggest questions is whether BlockTok can reliably and safely block previously indexed accounts that the user has not yet encountered, without requiring their profiles or content to be opened.
 
-These are ambitious development goals, and their feasibility remains to be determined. Ultimately, I want BlockTok to move beyond reacting to unwanted content and toward proactively preventing it from appearing in the first place.
+These are ambitious development goals, and their feasibility remains to be determined. Ultimately, I want BlockTok to move beyond reacting to unwanted content and toward proactively preventing it from appearing in the first place. While there are already TikTok modifications capable of hiding this type of content altogether (incl. my tested version of TikTok Plus), the fundamental purpose of BlockTok is to achieve a more permanent solution. Rather than relying indefinitely on a modified version of TikTok to filter unwanted content, the goal is to proactively block as many qualifying accounts as possible, allowing those blocks to persist even when returning to the official, unmodified TikTok app.
 
 ## Help make this possible 
 [![kofi: buy me a coffee](https://img.shields.io/badge/kofi-buy%20me%20a%20coffee-blue?style=for-the-badge)](https://ko-fi.com/itschase)
