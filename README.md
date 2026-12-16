@@ -244,4 +244,5 @@ Rather than waiting for these accounts to appear in your feed, BlockTok would gr
 
 These are ambitious development goals, and their feasibility remains to be determined. Ultimately, I want BlockTok to move beyond reacting to unwanted content and toward proactively preventing it from appearing in the first place.
 
-**Make this possible** [![kofi: buy me a coffee](https://img.shields.io/badge/kofi-buy%20me%20a%20coffee-blue?style=for-the-badge)](https://ko-fi.com/itschase)
+## Help make this possible 
+[![kofi: buy me a coffee](https://img.shields.io/badge/kofi-buy%20me%20a%20coffee-blue?style=for-the-badge)](https://ko-fi.com/itschase)
