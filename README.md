@@ -12,6 +12,8 @@
 
 <img src="docs/blocktok-banner.png" width="100%" alt="BlockTok’s Block and Not interested shortcuts over TikTok’s For You feed" />
 
+
+
 ## What it does
 
 | Feature | Where it works | What triggers it |
@@ -210,3 +212,36 @@ If you’re comfortable sharing, please enable automatic session diagnostics whe
 My For You feed was flooded with Shop posts and accounts posting movie and TV clips. Sometimes **Not interested** wasn’t available. I’d open the profile, block the account, and return to a feed that had refreshed. I wanted the button right on For You.
 
 [BSD Zero Clause license](LICENSE). Unofficial and unaffiliated with TikTok or Apple.
+
+
+## What's next
+
+### Index of blocked accounts
+
+My next ambitious goal for BlockTok is to develop a comprehensive, continuously expanding index of creator accounts that have been identified and verified as distributing TikTok Shop content, hosting TikTok Shop livestreams, or publishing Short Drama mini-series, including content often referred to as *AI slop*.
+
+BlockTok already establishes the foundation for this by identifying and categorizing qualifying content before initiating an automatic block. Much of this detection evidence is already captured within Deep diagnostics.
+
+The objective is to build upon this existing functionality and establish a centralized catalog of verified accounts that can grow over time through automated detection and optional community contributions.
+
+### Background auto-blocking from the index
+
+Having an established index of previously identified accounts introduces the opportunity to take automatic blocking a step further.
+
+The concept is relatively simple: users could optionally enable background auto-blocking of indexed accounts that have already been verified to meet BlockTok's existing automatic blocking criteria.
+
+Rather than waiting for these accounts to appear in your feed, BlockTok would gradually work through the index in the background, proactively blocking eligible accounts based on your enabled content preferences without interrupting your normal TikTok experience.
+
+### The challenges
+
+**Retrospective classification:** A user may manually block an account because it distributes TikTok Shop content or Short Drama mini-series that BlockTok failed to automatically detect. Currently, manual blocks do not necessarily establish whether the account would have met the automatic blocking criteria. Exploring whether these actions can be retrospectively evaluated against available detection evidence could help identify missed detections and expand the index.
+
+**Accuracy and verification:** A manually blocked account should not automatically qualify for inclusion in the shared index. Accounts would need sufficient supporting evidence, accurate categorization, and periodic revalidation to account for creators who change the type of content they publish.
+
+**Performance and account safety:** Background blocking would need to operate responsibly without overloading the application, negatively affecting the user experience, or exceeding TikTok's request limits. Existing protections for followed accounts would also need to remain in place.
+
+**Technical feasibility:** BlockTok currently operates primarily on content actively displayed or already encountered within a user's session. One of the biggest questions is whether BlockTok can reliably and safely block previously indexed accounts that the user has not yet encountered, without requiring their profiles or content to be opened.
+
+These are ambitious development goals, and their feasibility remains to be determined. Ultimately, I want BlockTok to move beyond reacting to unwanted content and toward proactively preventing it from appearing in the first place.
+
+**Make this possible** [![kofi: buy me a coffee](https://img.shields.io/badge/kofi-buy%20me%20a%20coffee-blue?style=for-the-badge)](https://ko-fi.com/itschase)
