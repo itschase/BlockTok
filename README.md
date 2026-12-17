@@ -49,9 +49,14 @@ See the [changelog](CHANGELOG.md) for release history and validation notes.
 
 BlockTok is a **dylib**, not an app or a TikTok download. You need [Sideloadly](https://sideloadly.io/), an iPhone, an Apple Account, and a compatible TikTok IPA you’re authorized to modify. BlockTok was tested on iPhone with **TikTok Plus 48.1.0**, a pre-modified TikTok IPA. BlockTok does not distribute the IPA.
 
+> [!IMPORTANT]
+> **Developer Mode is required on iOS 16 or later** to open the copy installed with Sideloadly. On your iPhone, go to **Settings → Privacy & Security → Developer Mode** (under **Security**). Turn it on and tap **Restart**. After restarting, unlock your iPhone, confirm that you want to enable Developer Mode, and enter your passcode if prompted.
+>
+> If **Developer Mode** isn’t listed yet, connect and trust the computer, start the first install in Sideloadly, then check Settings again before opening the app. See [Apple’s Developer Mode guide](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device/).
+
 1. Download **BlockTok.dylib** and **SHA256.txt** from the [latest stable release](https://github.com/itschase/BlockTok/releases/latest). Connect and unlock your iPhone, then load your IPA in Sideloadly.
 2. In **Advanced Options**, enable **Inject dylibs/frameworks**, add the file using **+dylib/deb**, and use **Apple ID Sideload** with **Cydia Substrate** enabled. Include only one BlockTok dylib.
-3. Select **Start**. Open the sideloaded TikTok, go to For You, and hold **×** to review the automatic modes.
+3. Select **Start**. Once the install completes and Developer Mode is enabled, open the sideloaded TikTok, go to For You, and hold **×** to review the automatic modes.
 
 <details>
 <summary>Keep the original TikTok installed (setup screenshot)</summary>
