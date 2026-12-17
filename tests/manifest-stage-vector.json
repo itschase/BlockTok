@@ -1,0 +1,9 @@
+{
+  "description": "Synthetic cross-runtime vector. No private key; capability expired in 2023 and was never configured on a service.",
+  "publicKey": "BCfujbtqCnJSUH3qdKWOKBe63K7gEluuzQhYdQV7YakhDoWbDl+aOKclwFGvYP8G+HzqSQW6v0nFLKDVp1iBKCg=",
+  "policy": {
+    "payload": "eyJ2ZXJzaW9uIjoiMS4zLjQiLCJwcmV2aWV3IjowLCJzY2hlbWFWZXJzaW9uIjoxLCJwb2xpY3lWZXJzaW9uIjoxLCJyZWNlaXZlciI6Imh0dHBzOi8vYXBwcy5pdHNjaGFzZS53b3JrZXJzLmRldi9hcGkvYmxvY2t0b2svdjEvbWFuaWZlc3QvcGFydHMiLCJpc3N1ZWRBdCI6MTcwMDAwMDAwMCwiZXhwaXJlc0F0IjoxNzAwMDAwMzAwLCJlbmFibGVkIjp0cnVlLCJjYXBhYmlsaXR5IjoiZXlKaGRXUWlPaUppYkc5amEzUnZheTF0WVc1cFptVnpkQzF6ZVc1MGFHVjBhV010YzNSaFoyVXZkakVpTENKMklqb2lNUzR6TGpRaUxDSmlJam93TENKcFlYUWlPakUzTURBd01EQXdNREFzSW1WNGNDSTZNVGN3TURBd01ETXdNQ3dpYm05dVkyVWlPaUpoT0RVd05ERmhaaTFtT0RKakxUUXpaREF0WW1FNU9TMHlOMlZpWm1FeU5qZzFZV1lpZlEuZTNTOEZULUdEZ1pIYWl2d2tWTzEwVk82N3c4d0Q2MUdublVfVGZMNTFWYyJ9",
+    "signature": "MEQCIHE9ecPWAyEGQ38G+l/gOpcU6X0Q9rFZNJlIV/v2iyXoAiBNOLHl16RJKE/8W9v9bFW+RD/ELXGzA7NXUoeIB0lHqA=="
+  },
+  "now": 1700000045
+}

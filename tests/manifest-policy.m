@@ -62,6 +62,16 @@ int main(void) {
         policy[@"receiver"]=QBManifestReceiver;policy[@"enabled"]=@NO;
         NSDictionary *disabled=QBManifestValidateSignedPolicy(sign(privateKey,policy),pin,@"1.3.4",0,200);
         assert(disabled && !disabled.count);
+        NSArray<NSString *> *args=NSProcessInfo.processInfo.arguments;
+        assert(args.count==2);
+        NSData *fixture=[NSData dataWithContentsOfFile:args[1]];
+        NSDictionary *vector=[NSJSONSerialization JSONObjectWithData:fixture options:0 error:NULL];
+        NSData *workerPin=[[NSData alloc] initWithBase64EncodedString:vector[@"publicKey"] options:0];
+        NSDictionary *workerPolicy=QBManifestValidateSignedPolicy(vector[@"policy"],workerPin,@"1.3.4",0,
+            [vector[@"now"] doubleValue]);
+        assert([workerPolicy[@"receiver"] isEqual:QBManifestReceiver]&&[workerPolicy[@"capability"] length]);
+        assert(!QBManifestValidateSignedPolicy(vector[@"policy"],workerPin,@"1.3.4",0,
+            [vector[@"now"] doubleValue]+900));
         CFRelease(publicKey);CFRelease(privateKey);
     }
 }
