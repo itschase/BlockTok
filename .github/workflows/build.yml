@@ -10,6 +10,11 @@ on:
         description: Monotonic preview build number (0 for stable)
         type: string
         default: '0'
+      manifest_public_key:
+        description: Public P-256 key for the private Apps test build
+        type: string
+        required: false
+        default: ''
 
 concurrency:
   group: blocktok-${{ github.workflow }}-${{ github.ref }}
@@ -50,13 +55,19 @@ jobs:
       - name: Compile for physical iPhone
         env:
           PREVIEW_BUILD: ${{ inputs.preview_build || '0' }}
+          MANIFEST_PUBLIC_KEY: ${{ inputs.manifest_public_key || '' }}
         run: |
           set -euo pipefail
           mkdir -p dist
           VERSION="$(tr -d '\r\n' < VERSION)"
           [[ "$PREVIEW_BUILD" =~ ^(0|[1-9][0-9]{0,7})$ ]] || { echo "Invalid preview number"; exit 1; }
+          MANIFEST_FLAGS=()
+          if [[ -n "$MANIFEST_PUBLIC_KEY" ]]; then
+            [[ "$PREVIEW_BUILD" != 0 && "$MANIFEST_PUBLIC_KEY" =~ ^[A-Za-z0-9+/]{87}=$ ]] || { echo "Invalid private catalog preview inputs"; exit 1; }
+            MANIFEST_FLAGS=(-DBLOCKTOK_MANIFEST_ENABLED=1 "-DBLOCKTOK_MANIFEST_P256_PUBLIC_KEY=\"$MANIFEST_PUBLIC_KEY\"")
+          fi
           SDK=$(xcrun --sdk iphoneos --show-sdk-path)
-          xcrun --sdk iphoneos clang -DBLOCKTOK_VERSION=\"$VERSION\" -DBLOCKTOK_PREVIEW_BUILD="$PREVIEW_BUILD" -arch arm64 -isysroot "$SDK" -miphoneos-version-min=15.0 -fobjc-arc -fblocks -Wall -Wextra -dynamiclib BlockTok.m BlockTokEfficiencyHandler.m -framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore -framework AVFoundation -framework Security -install_name @rpath/BlockTok.dylib -o dist/BlockTok.dylib
+          xcrun --sdk iphoneos clang "${MANIFEST_FLAGS[@]}" -DBLOCKTOK_VERSION=\"$VERSION\" -DBLOCKTOK_PREVIEW_BUILD="$PREVIEW_BUILD" -arch arm64 -isysroot "$SDK" -miphoneos-version-min=15.0 -fobjc-arc -fblocks -Wall -Wextra -dynamiclib BlockTok.m BlockTokEfficiencyHandler.m -framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore -framework AVFoundation -framework Security -install_name @rpath/BlockTok.dylib -o dist/BlockTok.dylib
           xcrun lipo dist/BlockTok.dylib -verify_arch arm64
           (cd dist && shasum -a 256 BlockTok.dylib > SHA256.txt)
       - name: Verify account targeting and response checks offline
