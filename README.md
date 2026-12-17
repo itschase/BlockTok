@@ -224,15 +224,11 @@ BlockTok already establishes the foundation for this by identifying and categori
 
 The objective is to build upon this existing functionality and establish a centralized catalog of verified accounts that can grow over time through automated detection and optional community contributions.
 
-The first phase is defined in the [known-account manifest implementation plan](docs/blocktok-storing-known-accounts.md). It covers retrospective classification after manual blocks, built-in capture, private delivery, and monthly storage. It does not cover blocking accounts from the index.
+The first phase is defined in the [known-account manifest implementation plan](docs/blocktok-storing-known-accounts.md). It covers retrospective classification after manual blocks, built-in capture, private delivery, and monthly storage. It does not cover blocking accounts from the index. This work does not depend on TikTok developer APIs, Login Kit, OAuth, or a linked TikTok account. BlockTok observes supported content on-device and communicates directly with the private Apps receiver.
 
-### Background auto-blocking from the index
+### Using the catalog later
 
-Having an established index of previously identified accounts introduces the opportunity to take automatic blocking a step further.
-
-The concept is relatively simple: users could optionally enable background auto-blocking of indexed accounts that have already been verified to meet BlockTok's existing automatic blocking criteria.
-
-Rather than waiting for these accounts to appear in your feed, BlockTok would gradually work through the index in the background, proactively blocking eligible accounts based on your enabled content preferences without interrupting your normal TikTok experience.
+The first idea is to recognize verified creators when they appear in your feed and use BlockTok's existing in-app controls where appropriate. Processing catalog updates can happen in the background, but this roadmap does not include bulk blocking accounts you haven't encountered, connecting to TikTok APIs, or signing you into TikTok through BlockTok.
 
 ### The challenges
 
@@ -240,11 +236,11 @@ Rather than waiting for these accounts to appear in your feed, BlockTok would gr
 
 **Accuracy and verification:** A manually blocked account should not automatically qualify for inclusion in the shared index. Accounts would need sufficient supporting evidence, accurate categorization, and periodic revalidation to account for creators who change the type of content they publish.
 
-**Performance and account safety:** Background blocking would need to operate responsibly without overloading the application, negatively affecting the user experience, or exceeding TikTok's request limits. Existing protections for followed accounts would also need to remain in place.
+**Performance and account safety:** A catalog lookup should stay off the critical playback path. Existing checks for followed accounts, the active target, and confirmed block results still apply.
 
-**Technical feasibility:** BlockTok currently operates primarily on content actively displayed or already encountered within a user's session. One of the biggest questions is whether BlockTok can reliably and safely block previously indexed accounts that the user has not yet encountered, without requiring their profiles or content to be opened.
+**Resume and account switching:** Save progress locally and keep it separate from the shared creator catalog. Without TikTok account linking, a new installation cannot reliably restore progress automatically. If the active account is uncertain, pause rather than applying a different account's saved progress.
 
-These are ambitious development goals, and their feasibility remains to be determined. Ultimately, I want BlockTok to move beyond reacting to unwanted content and toward proactively preventing it from appearing in the first place. While there are already TikTok modifications capable of hiding this type of content altogether (incl. my tested version of TikTok Plus), the fundamental purpose of BlockTok is to achieve a more permanent solution. Rather than relying indefinitely on a modified version of TikTok to filter unwanted content, the goal is to proactively block as many qualifying accounts as possible, allowing those blocks to persist even when returning to the official, unmodified TikTok app.
+These are ambitious development goals, and their feasibility remains to be determined. Ultimately, I want BlockTok to move beyond reacting to unwanted content and toward proactively preventing it from appearing in the first place. While there are already TikTok modifications capable of hiding this type of content altogether (incl. my tested version of TikTok Plus), the fundamental purpose of BlockTok is to achieve a more permanent solution. Rather than relying forever on a modified client to hide content, I want to verify that confirmed blocks on the same account remain in place when returning to the official app. That needs on-device testing and isn't a release guarantee.
 
 ## Help make this possible 
 [![kofi: buy me a coffee](https://img.shields.io/badge/kofi-buy%20me%20a%20coffee-blue?style=for-the-badge)](https://ko-fi.com/itschase)
