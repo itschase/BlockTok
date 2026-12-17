@@ -1,6 +1,6 @@
 # BlockTok: Storing known accounts
 
-**Status:** Implementation plan for review. No collection, receiver, or database changes ship with this document.
+**Status:** Backend foundation implemented locally in Apps. Nothing is deployed, no migration has been applied to a live database, and username collection is not enabled. See the [implementation checkpoint](#implementation-checkpoint).
 
 Build a **private manifest of TikTok creator usernames** verified as TikTok Shop (including commerce LIVE) or Short Drama mini-series. The manifest is a built-in part of BlockTok, not a setting or a Deep diagnostics feature. This phase ends at capture, classification, delivery, and storage. **Consuming the manifest to auto-block accounts is out of scope**; existing automatic blocking based on encountered content is unchanged.
 
@@ -127,6 +127,13 @@ Validate the month and token syntax. Use a **non-unique** index on `(type, date,
 | Receiver and privacy | Accepted JSON is durable before acknowledgment, a retry doesn't create duplicate raw objects, and no intake path writes D1. Restricted Deep uploads can include the classified username and reason; public diagnostics cannot. Older clients and existing diagnostic uploads are unaffected. |
 | Scheduled processing | Reverse-order dates, duplicate case variants, cross-month inputs, duplicate reports across categories, repeated raw receipts, mid-write crashes, and invalid rows produce correct deterministic results. One bulk existing-row read pass, writes proportional to changed rows, and zero writes on a no-op rerun. Test lowest-count selection and ties, exactly 10,000, a single append crossing the threshold, existing over-threshold and sibling rows left in place, and deduplication against skipped rows. Verify count/list consistency across retries and earlier-month corrections. Byte rollover is lossless and unwritten input stays replayable. |
 | Review | Demonstrate the complete flow with synthetic accounts through a private environment. Confirm the D1 schema and exact serialization, Apps admin controls, public redaction, and product disclosure. Prove nothing reads the manifest to drive blocking in this phase. |
+
+### Implementation checkpoint
+
+- **Implemented locally in Apps** (based on `production/apps`, local commit `ed483ab`): the packed-table SQL migration, deterministic dataset preparation for evidence-approved records, paged historical membership pass, the 10,000-name pre-append rollover, byte guard, earlier-month moves, and a revision check in the same transaction as changed rows. Duplicate-only runs write nothing; empty prepared input does not query D1. No one-username-per-row table is added.
+- **Private intake component, not mounted:** an authenticated receiver boundary with a supplied evidence-code policy; validates a strict JSON payload and SHA-256 of the exact bytes, conditionally creates the private inbox object, and issues a receipt only after a durable write or an exact replay. The request carries its digest in `X-BlockTok-Part-SHA256`. A conflicting part gets no receipt. Malformed, unauthorized, or over-size parts receive an error and must remain queued on the device. The pilot handler uses a bounded 256 KiB default per JSON part; that is a transport limit, not a backlog cap. An intake receipt is not independent proof that the creator is eligible for the catalog.
+- **Verified locally:** 14 catalog tests, including an in-memory SQLite execution of the migration and guarded transaction, plus an in-memory R2 interface fixture for intake receipts. The Workers binding, deployed Cloudflare behavior, and device flow are not yet verified.
+- **Next:** wire a closed staging route and daily inbox runner with authenticated ingress, complete-part validation, bounded spill/checkpoints, scheduled/manual-run coordination, evidence revalidation, and private retention. Then test restart/replay with local Cloudflare bindings before building the Apps controls and the on-device capture, 45-second delivery, and signed policy flow. No Section 7 delivery, personal checkpoint sync, or catalog-driven action is enabled by the foundation.
 
 ## 7. Future concept: catalog delivery and per-account progress
 
