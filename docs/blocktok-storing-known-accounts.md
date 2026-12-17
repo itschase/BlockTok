@@ -140,6 +140,12 @@ In Apps, open [BlockTok → Receivers](https://apps.itschase.workers.dev/admin/b
 
 **View usernames** opens a batch. Each received part can be expanded to show its records and offers **View raw JSON** and **Download JSON** for the original bytes. Only the signed-in Apps administrator can access these read-only routes. New uploads store only counts alongside the original object in R2; the owner viewer reads R2, never writes D1, does not start the processor, and does not alter device capture or the scheduled job. Pilot raw files expire after seven days. R2 pagination and explicitly partial summaries keep large or old batches browsable without implying that missing counts are zero.
 
+### Browsing the stored manifest
+
+In [BlockTok → Manifest](https://apps.itschase.workers.dev/admin/blocktok?tab=manifest), the signed-in Apps owner can browse the committed D1 catalog. This view is separate from the raw R2 inbox and does not count pending records. It shows total saved usernames, category totals, and paged discovery-month groups. Open a group to browse the exact saved handles, or search by exact username across the catalog. Search is case-insensitive and accepts a leading @.
+
+The viewer is read-only. It does not write to D1, trigger processing, or serve the catalog publicly. It pages the existing packed rows and does not add another per-username table. If a new run changes the catalog during username pagination, the viewer asks the owner to restart that group to avoid mixing revisions.
+
 ### Processing status and manual runs
 
 In **BlockTok → Receivers → Catalog processing**, the owner can see the next scheduled run (04:15 UTC daily, shown in browser-local time), the current phase, and the last finished run. The summary distinguishes received observations in processed complete batches, new usernames, duplicates within the submission or already known, old discovery-month corrections, conflicting handles, and deferred batches. Deferred is a batch count, not an estimated number of records. For older receipts without observation counters, the dashboard does not guess.
