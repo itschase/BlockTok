@@ -140,6 +140,12 @@ In Apps, open [BlockTok → Receivers](https://apps.itschase.workers.dev/admin/b
 
 **View usernames** opens a batch. Each received part can be expanded to show its records and offers **View raw JSON** and **Download JSON** for the original bytes. Only the signed-in Apps administrator can access these read-only routes. New uploads store only counts alongside the original object in R2; the owner viewer reads R2, never writes D1, does not start the processor, and does not alter device capture or the scheduled job. Pilot raw files expire after seven days. R2 pagination and explicitly partial summaries keep large or old batches browsable without implying that missing counts are zero.
 
+### Processing status and manual runs
+
+In **BlockTok → Receivers → Catalog processing**, the owner can see the next scheduled run (04:15 UTC daily, shown in browser-local time), the current phase, and the last finished run. The summary distinguishes received observations in processed complete batches, new usernames, duplicates within the submission or already known, old discovery-month corrections, conflicting handles, and deferred batches. Deferred is a batch count, not an estimated number of records. For older receipts without observation counters, the dashboard does not guess.
+
+**Run now** requires the signed-in owner, the Apps origin for the mutation, and an explicit confirmation. It queues a private job on the same Durable Object as the cron, using its own immutable cutoff and receipt key so it never seals the daily window early. Another manual request is rejected while a run or scheduled slot is queued, and rapid repeat requests are throttled. An arriving daily slot remains queued if a manual job is already running. The same R2 checkpoint, D1 revision fence, and atomic receipt protect both run types; upload intake and retention are unchanged.
+
 ### Implementation checkpoint
 
 - **Implemented locally in Apps** (based on `production/apps`, local commit `ed483ab`): the packed-table SQL migration, deterministic dataset preparation for evidence-approved records, paged historical membership pass, the 10,000-name pre-append rollover, byte guard, earlier-month moves, and a revision check in the same transaction as changed rows. Duplicate-only runs write nothing; empty prepared input does not query D1. No one-username-per-row table is added.
