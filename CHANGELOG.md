@@ -194,3 +194,5 @@ Added the gray **Not interested** shortcut on For You and native feedback matchi
 First release: a small translucent red button above the creator's profile picture on For You, with a confirmation step and a persistent drag position. The exact download was tested on an iPhone with TikTok Plus 48.1.0.
 
 </details>
+
+**Original release notes:** [1.3.4](https://github.com/itschase/BlockTok/blob/main/docs/release-history/v1.3.4.md) · [1.3.3](https://github.com/itschase/BlockTok/blob/main/docs/release-history/v1.3.3.md)
