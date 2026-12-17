@@ -938,6 +938,7 @@ static void QBResetLiveDiagBlock(void) {
     QBLiveDiagReplyAt=0;QBLiveDiagPagerAt=0;QBLiveDiagPagerResultAt=0;
 }
 static char QBOwnedPresentationKey;
+#import "BlockTokManifest.h"
 #import "BlockTokUpdates.h"
 #import "BlockTokUploadIndicator.h"
 static QBUploadIndicator QBDiagnosticUploadState;
@@ -4620,6 +4621,26 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
         }
         QBSetCenterGlyph(sender,QBReadableGlyph(QBDiagnosticGlyph(@"hourglass"),UIColor.whiteColor),NO);
         sender.accessibilityLabel=@"BlockTok: Blocking account";
+        // Freeze proof before the native call. The callback never classifies the newly visible item.
+        NSDictionary *manifestRecord=nil;
+        BOOL mayBacktrackShop=NO,mayBacktrackSeries=NO;
+        NSDate *manifestObservedAt=nil;
+        if(QBManifestAvailableInBuild()){
+            BOOL manifestShop=automatic&&(shop||liveAuto),manifestSeries=automatic&&!shop&&!liveAuto;
+            if(!automatic&&self.liveHostPlayback){
+                NSDictionary *boundRoom=@{@"room":postID,@"target":target};
+                manifestShop=inlineLive?QBLiveShoppingEvidenceForRooms(self.searchScroll,
+                    QBSearchInlineLiveRooms(self.feed,self.searchScroll),boundRoom):QBLiveShoppingEvidence(self.feed,boundRoom);
+            }else if(!automatic){
+                manifestShop=QBVerifiedShopSignal(current,self.feed.viewIfLoaded,self.searchPlayback);
+                manifestSeries=QBVerifiedDramaSignal(current,self.feed.viewIfLoaded);
+                // Save eligibility before a scroll; do not ask the new cell.
+                mayBacktrackShop=!manifestShop&&!manifestSeries&&!QBCommercePostEligibilityReason(current,NO);
+                mayBacktrackSeries=!manifestShop&&!manifestSeries&&QBOrganicDramaPost(current);
+            }
+            manifestObservedAt=NSDate.date;
+            manifestRecord=QBManifestRecord(target[@"handle"],manifestShop,manifestSeries,automatic,manifestObservedAt);
+        }
         QBTraceAction(traceScope,@"Sending native block request.",target);
         BOOL deep=QBDeepDiagnostics();
         NSUInteger traceID=deep?operation:0;
@@ -4675,6 +4696,22 @@ static BOOL QBSearchNavigationOnTop(UIViewController *feed) {
                     }else [self finish:message];
                     return;
                 }
+                // Explicit native success plus the original target's captured proof only.
+                NSDictionary *provedManifestRecord=manifestRecord;
+                if(!provedManifestRecord&&(mayBacktrackShop||mayBacktrackSeries)){
+                    // Cache entries are independent of diagnostics, keyed to the original post and target.
+                    NSDictionary *commerce=QBShopPostBindings[postID];
+                    NSDictionary *drama=QBPineDramaPosts[postID];
+                    CFTimeInterval now=CACurrentMediaTime();
+                    CFTimeInterval commerceTime=[commerce[@"time"] doubleValue],dramaTime=[drama[@"time"] doubleValue];
+                    BOOL cachedShop=mayBacktrackShop&&commerceTime>=sentAt&&commerceTime<=now&&now-commerceTime<=30&&
+                        [commerce[@"renderer"] boolValue]&&
+                        QBShopBindingMatches(target,commerce[@"target"],postID,commerce[@"post"],commerce[@"products"]);
+                    BOOL cachedSeries=mayBacktrackSeries&&dramaTime>=sentAt&&dramaTime<=now&&now-dramaTime<=30&&
+                        [drama[@"target"] isEqual:target];
+                    provedManifestRecord=QBManifestRecord(target[@"handle"],cachedShop,cachedSeries,NO,manifestObservedAt);
+                }
+                QBManifestEnqueue(provedManifestRecord);
                 NSString *confirmedActor=liveActor?:feedActor?:manualFeedActor;
                 NSString *confirmedCreator=target[@"user_id"];
                 QBRecordConfirmedPlaybackBlock(confirmedActor,confirmedCreator);
@@ -5500,10 +5537,13 @@ static void QBConsiderOpenedDramaProfile(UIViewController *vc) {
         QBLastDramaAttempt=CACurrentMediaTime();
         NSUInteger ticket=++QBDramaProfileGeneration;
         QBDramaProfileInFlight=ticket;
+        NSDictionary *manifestRecord=QBManifestAvailableInBuild()?
+            QBManifestRecord(current[@"handle"],NO,YES,YES,NSDate.date):nil;
         void (^done)(BOOL)=^(BOOL accepted){
             if(QBDramaProfileInFlight!=ticket)return;
             QBDramaProfileInFlight=0;
             QBTraceAction(@"Profile · Short Drama",accepted?@"TikTok confirmed the block.":@"Block unconfirmed; profile auto-block paused.",current);
+            if(accepted)QBManifestEnqueue(manifestRecord);
             if(!accepted)QBPauseDramaFor(actor);
         };
         QBTraceAction(@"Profile · Short Drama",@"Sending native block for the verified profile.",current);
@@ -6908,6 +6948,7 @@ static void QBHook(void){
         QBLiveLastCheck=@"LIVE host controls are unavailable on this TikTok version.";
         QBLastSearchDramaCheck=@"Automatic Search Drama detection is unavailable on this TikTok version.";
     }
+    QBInstallManifestObserver();
     QBInstallUpdateObserver();
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil
         queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note){ QBUpdateSessionReporting(); }];
