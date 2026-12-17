@@ -1,6 +1,6 @@
 # BlockTok: Storing known accounts
 
-**Status:** A catalog-enabled 1.3.5 test build has sent one real iPhone batch (11 Shop records) to the isolated Apps inbox. Intake is not proof of deduplication or catalog processing. The public 1.3.5 build does not collect or upload catalog records. See the [implementation checkpoint](#implementation-checkpoint).
+**Status:** The public 1.3.5 rollout uses the same ARM64 build 286 as the earlier owner-network pilot. Catalog capture and private upload are on by default. Apps issues short-lived, exact-build grants with rate limits and an operator off switch. The grant is not device attestation or proof of an individual classification. No TikTok login or developer API is used.
 
 Build a **private manifest of TikTok creator usernames** verified as TikTok Shop (including commerce LIVE) or Short Drama mini-series. The manifest is a built-in part of BlockTok, not a setting or a Deep diagnostics feature. This phase ends at capture, classification, delivery, and storage. **Consuming the manifest to auto-block accounts is out of scope**; existing automatic blocking based on encountered content is unchanged.
 

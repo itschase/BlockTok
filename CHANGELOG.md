@@ -6,16 +6,17 @@ The five most recent changelog entries are shown first. Older releases and devel
 
 <!-- consolidated-release-notes -->
 
-## 1.3.5 · Private creator catalog groundwork
+## 1.3.5 · Private catalog for blocked Shop and Short Drama creators
 
-**Purpose:** Build a deduplicated catalog of public creator handles that BlockTok has already confirmed blocking for TikTok Shop or Short Drama. The catalog records qualifying accounts, not everyone you scroll past. It does not drive new blocks or change how BlockTok handles content in your feed.
+**What it’s for:** BlockTok now helps build a deduplicated catalog of public creator handles it has already confirmed blocking for TikTok Shop or Short Drama. The catalog does not block anyone on its own and is not available as a public list.
 
-- **Private pilot only.** The public download does not collect or upload catalog records. In the pilot, a confirmed automatic block can qualify. A manual block can qualify only if BlockTok can verify Shop or Short Drama evidence from the original item. A manual block alone is not enough.
-- **Separate from diagnostics.** In the pilot, qualifying records survive app restarts. The next cold launch checks the queue after about 45 seconds, and a failed upload stays queued until the private receiver acknowledges it. This path is independent of Deep Diagnostics and does not require a TikTok developer API or login.
-- **Private review and deduplication.** Apps can show received batch counts by category before a separate daily job deduplicates and catalogs them. One iPhone pilot upload reached the private inbox with 11 Shop records; that does not mean 11 unique catalog additions. Series, qualifying manual blocks, and offline recovery still need iPhone verification.
+- **On by default, separate from diagnostics.** A confirmed automatic block can qualify. A manual block qualifies only if BlockTok can verify Shop or Short Drama evidence from the original item. A manual block alone, scrolling past a post, or tapping Not interested does not qualify. Deep Diagnostics does not control catalog uploads.
+- **What gets sent.** Qualifying records include the creator’s public username, category, discovery time, whether the block was automatic or manual, and a classification reason. They do not include the reporting user’s TikTok account, device ID, private content, or credentials. The app does not use a TikTok developer API for this feature.
+- **When it uploads.** Records survive app restarts. A fresh launch checks the queue at about 45 seconds and sends pending records to the private Apps receiver. Failed uploads stay queued until acknowledged. Raw submissions expire after seven days; the private, deduplicated catalog is retained separately.
+- **How the catalog is organized.** The private dashboard shows received records by category. The daily job deduplicates handles and retains the earliest qualifying discovery. A receipt means the upload arrived, not that every record is a new catalog entry.
 - **Sideloading reminder.** On iOS 16 and later, turn on **Settings → Privacy & Security → Developer Mode**, restart, and confirm before opening the Sideloadly-signed app. See the [installation guide](https://github.com/itschase/BlockTok#install-with-sideloadly).
 
-See the [creator catalog specification](https://github.com/itschase/BlockTok/blob/main/docs/blocktok-storing-known-accounts.md) for the rollout boundary and remaining checks.
+See the [creator catalog specification](https://github.com/itschase/BlockTok/blob/main/docs/blocktok-storing-known-accounts.md) for the exact rollout and storage behavior.
 
 ## 1.3.4 · First-tap Not interested in opened LIVE rooms
 

@@ -147,6 +147,12 @@ The gray **×** uses the recommendation-feedback path, not the account-block pat
 [![Diagnostics are opt-in and redacted](https://img.shields.io/badge/Diagnostics-Opt--in%20%2B%20redacted-176B70?style=for-the-badge&labelColor=24283B)](#when-blocktok-asks-for-logs)
 [![Diagnostic uploads are published to public GitHub Issues](https://img.shields.io/badge/Uploads-Public%20GitHub%20Issues-9A4C17?style=for-the-badge&logo=github&logoColor=white&labelColor=24283B)](#what-gets-shared)
 
+### Private creator catalog (1.3.5)
+
+BlockTok sends qualifying **public creator usernames** to the private Apps receiver by default after confirmed TikTok Shop or Short Drama blocks. A manual block only qualifies when BlockTok can match evidence on the original item. Records include the creator’s handle, category, discovery time, block source and reason code. They do not include the reporting user’s TikTok identity, a device ID, credentials or private content.
+
+The app checks the queue about 45 seconds after a fresh launch. Undelivered records stay queued. Raw uploads expire after seven days; the deduplicated catalog is retained separately. This is independent of the optional public diagnostics below, does not use a TikTok developer API, and does not block accounts from the catalog. See [catalog details](docs/blocktok-storing-known-accounts.md).
+
 ### When BlockTok asks for logs
 
 I only request automatic session diagnostics for specific builds when I’m investigating bugs. When TikTok opens and **For You** is ready, BlockTok checks whether your exact installed build is accepting reports. If it is and automatic diagnostics aren’t enabled, you’ll see **Enable automatic diagnostics?**
