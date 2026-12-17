@@ -244,6 +244,7 @@ static void QBRefreshLaunchPolicy(void) {
         BOOL matches=QBPolicyMatchesBuild(json,@BLOCKTOK_VERSION,BLOCKTOK_PREVIEW_BUILD);
         double now=CACurrentMediaTime();
         const QBSessionGrantResult grant=QBPolicyCollectionResult(json,@BLOCKTOK_VERSION,BLOCKTOK_PREVIEW_BUILD);
+        if(matches)QBManifestAcceptPolicy(json[@"manifestPolicy"]);
         const BOOL current=generation==QBPolicyGrantGeneration;
         if(current){
             QBPolicyGrantUntil=QBSessionGrantDeadline(QBPolicyGrantUntil,now,grant);
