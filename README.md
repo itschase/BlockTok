@@ -227,19 +227,13 @@ My For You feed was flooded with Shop posts and accounts posting movie and TV cl
 
 ## What's next
 
-### Index of blocked accounts
+### Private manifest of blocked creators
 
-My next ambitious goal for BlockTok is to develop a comprehensive, continuously expanding index of creator accounts that have been identified and verified as distributing TikTok Shop content, hosting TikTok Shop livestreams, or publishing Short Drama mini-series, including content often referred to as *AI slop*.
-
-BlockTok already establishes the foundation for this by identifying and categorizing qualifying content before initiating an automatic block. Much of this detection evidence is already captured within Deep diagnostics.
-
-The objective is to build upon this existing functionality and establish a centralized catalog of verified accounts that can grow over time through automated detection and optional community contributions.
-
-The first phase is defined in the [known-account manifest implementation plan](docs/blocktok-storing-known-accounts.md). It covers retrospective classification after manual blocks, built-in capture, private delivery, and monthly storage. It does not cover blocking accounts from the index. This work does not depend on TikTok developer APIs, Login Kit, OAuth, or a linked TikTok account. BlockTok observes supported content on-device and communicates directly with the private Apps receiver.
+As of **BlockTok 1.3.5**, BlockTok collects qualifying public usernames from confirmed automatic TikTok Shop and Short Drama blocks in a **private, deduplicated manifest**. Confirmed manual blocks can also contribute when BlockTok verifies the category from the original item. See the [known-account manifest spec](docs/blocktok-storing-known-accounts.md) for what gets collected and stored.
 
 ### Using the catalog later
 
-The first idea is to recognize verified creators when they appear in your feed and use BlockTok's existing in-app controls where appropriate. Processing catalog updates can happen in the background, but this roadmap does not include bulk blocking accounts you haven't encountered, connecting to TikTok APIs, or signing you into TikTok through BlockTok.
+We plan to use the manifest for **batch blocking** in a future release. Version 1.3.5 builds the list only; it does **not** block accounts from it. The first planned step is recognizing cataloged creators when they appear in your feed. Broader batch blocking is a future goal, not a shipped feature.
 
 ### The challenges
 
