@@ -6,6 +6,17 @@ The five most recent changelog entries are shown first. Older releases and devel
 
 <!-- consolidated-release-notes -->
 
+## 1.3.5 · Private creator catalog groundwork
+
+**Purpose:** Build a deduplicated catalog of public creator handles that BlockTok has already confirmed blocking for TikTok Shop or Short Drama. The catalog records qualifying accounts, not everyone you scroll past. It does not drive new blocks or change how BlockTok handles content in your feed.
+
+- **Private pilot only.** The public download does not collect or upload catalog records. In the pilot, a confirmed automatic block can qualify. A manual block can qualify only if BlockTok can verify Shop or Short Drama evidence from the original item. A manual block alone is not enough.
+- **Separate from diagnostics.** In the pilot, qualifying records survive app restarts. The next cold launch checks the queue after about 45 seconds, and a failed upload stays queued until the private receiver acknowledges it. This path is independent of Deep Diagnostics and does not require a TikTok developer API or login.
+- **Private review and deduplication.** Apps can show received batch counts by category before a separate daily job deduplicates and catalogs them. One iPhone pilot upload reached the private inbox with 11 Shop records; that does not mean 11 unique catalog additions. Series, qualifying manual blocks, and offline recovery still need iPhone verification.
+- **Sideloading reminder.** On iOS 16 and later, turn on **Settings → Privacy & Security → Developer Mode**, restart, and confirm before opening the Sideloadly-signed app. See the [installation guide](https://github.com/itschase/BlockTok#install-with-sideloadly).
+
+See the [creator catalog specification](https://github.com/itschase/BlockTok/blob/main/docs/blocktok-storing-known-accounts.md) for the rollout boundary and remaining checks.
+
 ## 1.3.4 · First-tap Not interested in opened LIVE rooms
 
 - Fixed a cold-start case where the gray **×** in an opened LIVE room did nothing until you first chose **Not interested** from TikTok's own menu. BlockTok can now find the feedback handler during normal LIVE setup, including in a nested player.
@@ -73,6 +84,11 @@ The first-tap behavior was confirmed on an iPhone in preview 265 (TikTok 48.1.0)
 - **Improved upload compatibility and recovery.** Layout flags are sent in the format the receiver expects. If the receiver identifies specific incompatible rows, only those rows are adjusted for a retry. An uncertain response does not count as success.
 - **LIVE feedback diagnostics distinguish a menu choice from a confirmed action.** This helps investigate TikTok's native Not interested choices; it does not add a universal one-tap LIVE shortcut or claim that every LIVE auction layout is recognized.
 
+<details>
+<summary>Older changelogs: 1.3.0 through 1.0.0</summary>
+
+These notes describe the behavior and verification reported at the time. The [source tags](https://github.com/itschase/BlockTok/tags) preserve earlier code versions.
+
 ## 1.3.0 · Search Shop, LIVE controls, and diagnostics
 
 - Restored the Block, Flag and Quick Send controls on opened LIVE streams. Flag and Quick Send still follow your diagnostics settings.
@@ -82,11 +98,6 @@ The first-tap behavior was confirmed on an iPhone in preview 265 (TikTok 48.1.0)
 - Diagnostics now distinguish why a decision was made, whether an action was sent, and whether TikTok confirmed it.
 
 Search Shop blocking and For You LIVE feedback were checked on an iPhone running TikTok 48.1.0. The stable arm64 build from main passed the build and packaging checks.
-
-<details>
-<summary>Older changelogs: 1.2.76 through 1.0.0</summary>
-
-These notes describe the behavior and verification reported at the time. The [source tags](https://github.com/itschase/BlockTok/tags) preserve earlier code versions.
 
 ### 1.2.76 · Keep opted-in session uploads running
 
