@@ -224,6 +224,8 @@ BlockTok already establishes the foundation for this by identifying and categori
 
 The objective is to build upon this existing functionality and establish a centralized catalog of verified accounts that can grow over time through automated detection and optional community contributions.
 
+The first phase is defined in the [known-account manifest implementation plan](docs/blocktok-storing-known-accounts.md). It covers retrospective classification after manual blocks, built-in capture, private delivery, and monthly storage. It does not cover blocking accounts from the index.
+
 ### Background auto-blocking from the index
 
 Having an established index of previously identified accounts introduces the opportunity to take automatic blocking a step further.
