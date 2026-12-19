@@ -83,7 +83,7 @@ BlockTok can’t install an update inside a sideloaded app. Sorry for the extra 
 3. Use the **same bundle ID and signing account** as the existing BlockTok install. If you set up side-by-side TikTok copies, keep **Use automatic bundle ID** off and reuse the exact ID ending in **.blocktok**. Don’t append the suffix twice or switch back to the original TikTok bundle ID.
 4. Sideload over your existing BlockTok copy without deleting it first. Your saved settings should carry over with the same app identity; deleting the app or installing under a different bundle ID can reset them.
 
-BlockTok separately checks whether I’m requesting diagnostics for **your installed build**. An update notice does not enable uploads. If the request for an older build is turned off, that build stops sending automatic reports once it no longer has a valid allowance. A newer eligible build can ask you to opt in if automatic diagnostics aren’t already enabled.
+BlockTok separately checks whether I’m requesting diagnostics for **your installed build**. An update notice does not enable uploads. If the request for an older build is turned off, that build stops sending automatic reports once it no longer has a valid allowance. A newer eligible build can ask you to enable automatic diagnostics or confirm a change in who can read future uploads.
 
 ## Compatibility and troubleshooting
 
@@ -143,10 +143,10 @@ The gray **×** uses the recommendation-feedback path, not the account-block pat
 ## Diagnostics and privacy
 
 > [!IMPORTANT]
-> BlockTok sends diagnostic reports to a private receiver. A short summary may appear in **public GitHub Issues**; the full log requires Apps administrator access. You can use BlockTok without sharing diagnostics, and turning uploads off does not remove summaries already posted.
+> Full redacted logs are posted in **public GitHub Issues** only when the sender authorizes that audience. Reports received as private stay admin-only. You can use BlockTok without sharing diagnostics, and turning uploads off does not remove summaries already posted.
 
 [![Diagnostics are opt-in and redacted](https://img.shields.io/badge/Diagnostics-Opt--in%20%2B%20redacted-176B70?style=for-the-badge&labelColor=24283B)](#when-blocktok-asks-for-logs)
-[![Private logs and public issue summaries](https://img.shields.io/badge/Uploads-Private%20logs-9A4C17?style=for-the-badge&logo=github&logoColor=white&labelColor=24283B)](#what-gets-shared)
+[![Redacted diagnostic logs](https://img.shields.io/badge/Uploads-Redacted%20logs-9A4C17?style=for-the-badge&logo=github&logoColor=white&labelColor=24283B)](#what-gets-shared)
 
 ### The Blacklist: private creator manifest
 
@@ -158,7 +158,7 @@ The app checks the queue about 45 seconds after a fresh launch. Undelivered reco
 
 I only request automatic session diagnostics for specific builds when I’m investigating bugs. When TikTok opens and **For You** is ready, BlockTok checks whether your exact installed build is accepting reports. If it is and automatic diagnostics aren’t enabled, you’ll see **Enable automatic diagnostics?**
 
-- **Enable automatic diagnostics** turns on **Deep diagnostics** and allows redacted session uploads while your build has an active request.
+- **Enable and post publicly** turns on **Deep diagnostics** and permits redacted logs from new sessions to be posted in public GitHub issues while your build has an active request. If automatic uploads are already enabled and private, **Keep private** leaves them enabled without changing who can read them.
 - **Not now** leaves automatic sharing off. If Deep diagnostics is on, you can still collect a local timeline and choose what to send manually.
 - To stop sending, hold **×** on For You for **five seconds** and go to **BlockTok Settings → Diagnostics and errors → Automatic uploads**. With no current request, or if BlockTok can’t confirm it, automatic sharing stays off even if your opt-in is saved.
 
@@ -195,7 +195,7 @@ Starting with **1.3.3**, the first eligible attempt is after about **15 seconds*
 
 Pending redacted batches are saved locally. When you relaunch the same build, previously saved events resume in their original issue, or open a separate issue for that earlier session if it had never uploaded. A fresh session gets its own issue; returning from the background isn’t a new session. A force-quit can interrupt the last local save, and opt-out prevents future replay.
 
-The first received batch starts a fixed 30-minute posting window. More eligible batches from the same session can join without resetting the timer. GitHub then gets a short [diagnostic issue](https://github.com/itschase/BlockTok/issues) or follow-up comment, with an administrator-only link to the full log. Green means the upload was saved, not that the issue is already visible. If a send is unconfirmed, leave **Automatic uploads** enabled and bring TikTok back to the foreground so the saved batch can retry. If automatic uploads are not active, use **Send diagnostics** to review a report and send it yourself.
+The first received batch starts a fixed 30-minute posting window. More eligible batches from the same session can join without resetting the timer. Public-authorized logs that fit are posted inline in a [GitHub diagnostic issue](https://github.com/itschase/BlockTok/issues) or follow-up comment. Existing private uploads stay private. If a log cannot fit or cannot be verified for public posting, GitHub gets only a link requiring Apps administrator sign-in. Green means the upload was saved, not that the issue is already visible. If a send is unconfirmed, leave **Automatic uploads** enabled and bring TikTok back to the foreground so the saved batch can retry. If automatic uploads are not active, use **Send diagnostics** to review a report and send it yourself.
 
 ### Which diagnostic action should I use?
 

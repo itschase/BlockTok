@@ -19,7 +19,7 @@ BlockTok has already cataloged about 2,000 qualifying accounts. The README badge
 ### Diagnostics: green means the receiver saved your upload
 
 - **Fixed the misleading red icon.** BlockTok now shows green when the receiver confirms it saved the exact batch. It doesn't wait for a GitHub issue, and it doesn't mark unconfirmed uploads as successful.
-- The first saved report starts a **30-minute** posting window. Later batches from the same session can join without resetting the timer. GitHub gets a short summary or follow-up comment; the full .log remains available only to authorized Apps admins.
+- The first saved report starts a **30-minute** posting window. Later batches from the same session can join without resetting the timer. In the refreshed build, newly public-authorized redacted logs that fit appear inline. Existing private reports and automatic upload timing are unchanged.
 - Automatic diagnostics still require opt-in and an active request for the installed build.
 
 ## 1.3.5 · Private catalog for blocked Shop and Short Drama creators

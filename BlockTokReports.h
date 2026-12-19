@@ -436,6 +436,8 @@ static NSMutableURLRequest *QBPublicationRequest(NSDictionary *batch, BOOL autom
     request.HTTPBody=batch[@"body"];
     [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
     [request setValue:@"stored-v1" forHTTPHeaderField:@"X-BlockTok-Diagnostic-Ack"];
+    if([batch[@"githubInlineV1"] isEqual:@YES])
+        [request setValue:@"github-inline-v1" forHTTPHeaderField:@"BlockTok-Publication"];
     [request setValue:automatic?@"public-session-v3":@"public-github-v3" forHTTPHeaderField:@"BlockTok-Report-Visibility"];
     [request setValue:batch[@"submission"] forHTTPHeaderField:@"BlockTok-Submission"];
     [request setValue:[batch[@"sequence"] stringValue] forHTTPHeaderField:@"BlockTok-Batch"];
@@ -489,6 +491,7 @@ static NSDictionary *QBRepairPublication(NSDictionary *batch,NSDictionary *rejec
     NSMutableDictionary *repair=[QBMakePublicationBatch(report,batch[@"sources"],batch[@"submission"],
         [batch[@"sequence"] unsignedIntegerValue]) mutableCopy];
     repair[@"repaired"]=@YES;
+    repair[@"githubInlineV1"]=batch[@"githubInlineV1"]?:@NO;
     return repair;
 }
 
@@ -542,7 +545,7 @@ static void QBRetireManualFlags(NSDictionary *batch) {
     self.view.backgroundColor=UIColor.systemBackgroundColor;
     self.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemCancel
         target:self action:@selector(cancel)];
-    self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:@"Send"
+    self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:@"Post to GitHub"
         style:UIBarButtonItemStyleDone target:self action:@selector(upload)];
     UITextView *preview=[UITextView new];
     preview.editable=NO;
@@ -551,7 +554,7 @@ static void QBRetireManualFlags(NSDictionary *batch) {
     preview.translatesAutoresizingMaskIntoConstraints=NO;
     NSDictionary *report=self.batch[@"report"];
     NSMutableString *content=[NSMutableString stringWithFormat:
-        @"Send uploads this report to the private BlockTok receiver. A short summary may be posted publicly on GitHub. The full log, including any flagged details shown below, is available only to Apps admins.\n\nBlockTok %@ · TikTok %@ · iOS %@\n\n",
+        @"Post to GitHub sends the full redacted log below, including any flagged public details, to the BlockTok receiver for publication in a public GitHub issue. Anyone can read it. If it cannot fit or cannot be verified for public posting, the full log remains admin-only.\n\nBlockTok %@ · TikTok %@ · iOS %@\n\n",
         report[@"blocktok"],report[@"tiktok"],report[@"ios"]];
     for(NSArray *entry in report[@"events"]){
         [content appendFormat:@"%@ ms · %@ · %@ · operation %@ · visit %@%@\n",entry[0],entry[1],entry[2],entry[3],entry[5],
@@ -611,6 +614,10 @@ static void QBRetireManualFlags(NSDictionary *batch) {
 @end
 
 static NSString *const QBAutoReportChoiceKey=@"com.itschase.blocktok.automatic-public-reporting.v1";
+static NSString *const QBGitHubInlineChoiceKey=@"com.itschase.blocktok.github-inline-choice.v1";
+static BOOL QBGitHubInlineEnabled(void) {
+    return [[NSUserDefaults.standardUserDefaults stringForKey:QBGitHubInlineChoiceKey] isEqualToString:@"public"];
+}
 static CFTimeInterval QBAutoReportShareFrom,QBAutoReportLastGrantUntil;
 static BOOL QBAutoReportEnabled(void) {
     return [[NSUserDefaults.standardUserDefaults stringForKey:QBAutoReportChoiceKey] isEqualToString:@"allow"];
@@ -681,7 +688,9 @@ static void QBPolicyDidChange(void) {
 }
 static void QBAskAutoReporting(UIWindow *window,BOOL fromSettings) {
     NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
-    if(QBConsentPromptInFlight||(QBDeepDiagnostics()&&QBAutoReportEnabled())||
+    BOOL existing=QBAutoReportEnabled();
+    NSString *inlineChoice=[defaults stringForKey:QBGitHubInlineChoiceKey];
+    if(QBConsentPromptInFlight||(!fromSettings&&existing&&inlineChoice.length)||
        QBPolicyGrantUntil<=CACurrentMediaTime()||(!fromSettings&&QBConsentAskedThisLaunch)||
        UIApplication.sharedApplication.applicationState!=UIApplicationStateActive||
        !window.isKeyWindow||window.windowScene.activationState!=UISceneActivationStateForegroundActive)return;
@@ -692,25 +701,31 @@ static void QBAskAutoReporting(UIWindow *window,BOOL fromSettings) {
        presenter.viewIfLoaded.window!=window||presenter.isBeingDismissed||presenter.transitionCoordinator)return;
     NSString *version=BLOCKTOK_PREVIEW_BUILD>0?[NSString stringWithFormat:@"%@ Preview %lu",
         @BLOCKTOK_VERSION,(unsigned long)BLOCKTOK_PREVIEW_BUILD]:@BLOCKTOK_VERSION;
-    NSString *message=[NSString stringWithFormat:@"BlockTok %@ is accepting diagnostics. Turning them on helps us investigate missed detections and fix bugs. BlockTok sends redacted reports to the private receiver. A short summary may be posted publicly on GitHub; full logs are available only to Apps admins. You can turn automatic uploads off in BlockTok Settings.",version];
-    UIAlertController *dialog=[UIAlertController alertControllerWithTitle:@"Enable automatic diagnostics?"
+    NSString *message=[NSString stringWithFormat:@"BlockTok %@ can post full redacted logs from future diagnostic sessions in public GitHub issues. Anyone can read those logs. Upload timing stays the same. Existing reports stay private, and you can change automatic uploads in BlockTok Settings.",version];
+    UIAlertController *dialog=[UIAlertController alertControllerWithTitle:existing?@"Post future diagnostic logs publicly?":@"Enable automatic diagnostics?"
         message:message preferredStyle:UIAlertControllerStyleAlert];
-    [dialog addAction:[UIAlertAction actionWithTitle:@"Not now" style:UIAlertActionStyleCancel handler:^(__unused UIAlertAction *action){
+    [dialog addAction:[UIAlertAction actionWithTitle:existing?@"Keep private":@"Not now" style:UIAlertActionStyleCancel handler:^(__unused UIAlertAction *action){
+        if(existing)[defaults setObject:@"private" forKey:QBGitHubInlineChoiceKey];
         QBConsentPromptInFlight=NO;
         QBUpdateSessionReporting();
         [NSNotificationCenter.defaultCenter postNotificationName:@"BlockTok.SettingsPolicyChanged" object:nil];
     }]];
-    [dialog addAction:[UIAlertAction actionWithTitle:@"Enable automatic diagnostics" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
+    [dialog addAction:[UIAlertAction actionWithTitle:existing?@"Post future logs publicly":@"Enable and post publicly" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){
         if(QBPolicyGrantUntil<=CACurrentMediaTime()){
             QBConsentPromptInFlight=NO;
             [NSNotificationCenter.defaultCenter postNotificationName:@"BlockTok.SettingsPolicyChanged" object:nil];
             return;
         }
+        const BOOL changeDestination=existing&&!QBGitHubInlineEnabled();
+        if(changeDestination)QBOutboxCheckpoint();
+        const CFTimeInterval next=QBSessionReportNextAt;
         QBAutoReportShareFrom=CACurrentMediaTime();
         [defaults setBool:YES forKey:QBDeepDiagnosticsKey];
         [defaults setObject:@"allow" forKey:QBAutoReportChoiceKey];
+        [defaults setObject:@"public" forKey:QBGitHubInlineChoiceKey];
+        if(changeDestination)QBOutboxStartPublicSession(next);
         QBUpdateInterruptionMonitor();
-        QBConsentPromptInFlight=NO;QBSessionReportNextAt=0;
+        QBConsentPromptInFlight=NO;
         QBUpdateSessionReporting();
         [NSNotificationCenter.defaultCenter postNotificationName:@"BlockTok.SettingsPolicyChanged" object:nil];
     }]];
@@ -725,7 +740,9 @@ static void QBPreviewReport(UIWindow *window,UIViewController *presenter,UIView 
     NSDictionary *inputs=pending?nil:QBReportInputs(YES);
     NSUInteger revision=QBReportRevision;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
-        NSDictionary *batch=pending?:QBPreparedPublication(inputs,NSUUID.UUID.UUIDString.lowercaseString,1);
+        NSMutableDictionary *fresh=pending?nil:[QBPreparedPublication(inputs,NSUUID.UUID.UUIDString.lowercaseString,1) mutableCopy];
+        fresh[@"githubInlineV1"]=@YES;
+        NSDictionary *batch=pending?:fresh;
         dispatch_async(dispatch_get_main_queue(),^{
             if(!batch||QBReportRevision!=revision||QBManualReportSending||!QBUpdateCanPresent(window,presenter,root))return;
             QBReportPreviewController *preview=[QBReportPreviewController new];

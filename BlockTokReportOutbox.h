@@ -82,6 +82,7 @@ static void QBOutboxNewSession(void) {
     if(QBOutboxCurrent)return;
     QBOutboxCurrent=[@{@"build":QBOutboxBuild(),@"token":NSUUID.UUID.UUIDString.lowercaseString,
         @"created":@(NSDate.date.timeIntervalSince1970),@"seq":@1,@"rows":[NSMutableArray array],
+        @"githubInlineV1":@(QBGitHubInlineEnabled()),
         @"tiktok":[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]?:@"",
         @"ios":UIDevice.currentDevice.systemVersion?:@""} mutableCopy];
     [QBOutbox addObject:QBOutboxCurrent];QBOutboxDirty=YES;
@@ -104,6 +105,13 @@ static void QBOutboxCheckpoint(void) {
     }
     [QBOutboxStaged removeAllObjects];
     if(!QBOutboxSave())QBSessionLastUploadStatus=@"Could not save the diagnostic queue on this device.";
+}
+static void QBOutboxStartPublicSession(CFTimeInterval next) {
+    if(!QBOutboxCurrent||[QBOutboxCurrent[@"githubInlineV1"] isEqual:@YES])return;
+    if(![QBOutboxCurrent[@"rows"] count])[QBOutbox removeObjectIdenticalTo:QBOutboxCurrent];
+    QBOutboxCurrent=nil;
+    QBOutboxNewSession();
+    if(next>0)QBSessionReportNextAt=next;
 }
 static void QBStageAutomaticDiagnosticRow(NSArray *row, CFTimeInterval now) {
     if(!QBOutboxCurrent||QBAutoReportShareFrom<=0||now<QBAutoReportShareFrom||
@@ -169,6 +177,7 @@ static NSDictionary *QBOutboxBatch(NSMutableDictionary *session) {
     NSMutableString *hex=[NSMutableString string];
     for(NSUInteger i=0;i<CC_SHA256_DIGEST_LENGTH;i++)[hex appendFormat:@"%02x",(unsigned int)digest[i]];
     batch[@"body"]=body;batch[@"digest"]=hex;batch[@"repaired"]=session[@"repaired"]?:@NO;
+    batch[@"githubInlineV1"]=session[@"githubInlineV1"]?:@NO;
     QBOutboxDirty=YES;
     return QBOutboxSave()?batch:nil;
 }

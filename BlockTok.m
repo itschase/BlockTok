@@ -2621,7 +2621,7 @@ static __weak QBController *QBActiveSearchPlayback;
         BOOL allowed=QBPolicyGrantUntil>CACurrentMediaTime();
         BOOL canSend=QBReportTrace.count||QBReportMarks.count||QBReportExternalOpens.count||
             QBReportContexts.count||QBReportNativeActions.count;
-        NSString *autoHint=allowed?(opted&&!deep?@"Paused while Deep Diagnostics is off.":@"Send redacted logs to the BlockTok receiver. GitHub summaries are queued separately."):
+        NSString *autoHint=allowed?(opted&&!deep?@"Paused while Deep Diagnostics is off.":(QBGitHubInlineEnabled()?@"Future redacted session logs are queued for public GitHub issues.":@"Full logs are admin-only until you choose public posting.")):
             @"Unavailable until the server enables automatic uploads for this build.";
         if(allowed&&opted&&deep&&QBSessionLastUploadStatus.length)
             autoHint=[autoHint stringByAppendingFormat:@" %@",QBSessionLastUploadStatus];
@@ -2725,6 +2725,7 @@ static __weak QBController *QBActiveSearchPlayback;
         }else if([key isEqual:@"auto"]){
             if(!on){
                 [defaults setObject:@"deny" forKey:QBAutoReportChoiceKey];
+                [defaults removeObjectForKey:QBGitHubInlineChoiceKey];
                 QBUpdateSessionReporting();
             }else QBAskAutoReporting(currentWindow,YES);
         }else if([key isEqual:@"clear"]){
