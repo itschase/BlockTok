@@ -1,4 +1,5 @@
 #import "../BlockTokUpdatePolicy.h"
+#import "../BlockTokDiagnosticReceipt.h"
 #import "../BlockTokSessionPolicy.h"
 #import "../BlockTokOverlayStyle.h"
 #include <assert.h>
@@ -14,6 +15,26 @@ static NSDictionary *item(NSString *tag, BOOL prerelease, NSString *host, BOOL v
               @"browser_download_url":[base stringByAppendingFormat:@"/download/%@/SHA256.txt",tag]}]};
 }
 int main(void){ @autoreleasepool {
+    NSDictionary *batch=@{@"sequence":@2,@"rows":@3,@"digest":@"example"};
+    NSDictionary *queued=@{@"accepted":@YES,@"sequence":@2,@"rows":@3,@"digest":@"example"};
+    NSData *(^data)(NSDictionary *)=^NSData *(NSDictionary *body){
+        return [NSJSONSerialization dataWithJSONObject:body options:0 error:NULL];
+    };
+    assert(QBDiagnosticReceipt(batch,202,data(queued))!=nil);
+    assert(QBDiagnosticReceipt(batch,202,data(queued))[@"issue"]==nil);
+    assert(QBDiagnosticReceipt(batch,503,data(queued))==nil);
+    assert(QBDiagnosticReceipt(batch,200,data(queued))==nil);
+    for(NSString *key in queued){
+        NSMutableDictionary *bad=[queued mutableCopy];
+        bad[key]=@NO;
+        assert(QBDiagnosticReceipt(batch,202,data(bad))==nil);
+    }
+    NSMutableDictionary *bad=[queued mutableCopy];bad[@"issue"]=@4;
+    assert(QBDiagnosticReceipt(batch,202,data(bad))==nil);
+    NSDictionary *published=@{@"published":@YES,@"sequence":@2,@"rows":@3,@"digest":@"example",@"issue":@4};
+    assert([QBDiagnosticReceipt(batch,200,data(published))[@"issue"] isEqual:@4]);
+    assert([QBDiagnosticReceipt(batch,201,data(published))[@"issue"] isEqual:@4]);
+    assert(QBDiagnosticReceipt(batch,202,data(published))==nil);
     // The same opt-in controls remain available on a verified LIVE surface.
     for (unsigned mask=0; mask<4; mask++) {
         assert(QBDiagnosticControlsVisible(NO,mask&1,mask&2)==0);

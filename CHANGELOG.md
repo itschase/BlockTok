@@ -2,9 +2,25 @@
 
 [Download the latest release](https://github.com/itschase/BlockTok/releases/latest) · [Installation and compatibility](README.md#install-with-sideloadly) · [Detection and diagnostics](README.md#how-detection-works)
 
-The five most recent changelog entries are shown first. Older releases and development milestones are folded below.
+The most recent changelog entries are shown first. Older releases and development milestones are folded below.
 
 <!-- consolidated-release-notes -->
+
+## 1.4.0 · Private BlockTok manifest and confirmed diagnostic intake
+
+### The Blacklist: about 2,000 accounts and growing
+
+BlockTok has already cataloged about 2,000 qualifying accounts. The README badge shows the latest published total.
+
+- **TikTok Shop and Short Drama mini-series.** When BlockTok confirms a qualifying automatic block, it queues the creator's public username and category for the private receiver. A manual block contributes only if BlockTok can verify the original item met the same criteria. The catalog retains the earliest qualifying discovery and deduplicates repeat reports.
+- **Separate from diagnostics.** Catalog collection works by default and doesn't require Deep Diagnostics, TikTok login, or a TikTok developer API. The README blacklist badge shows only the total, not the usernames.
+- **Coming later: an option to block all known unwanted accounts.** This release collects the manifest. It does **not** download the manifest or run bulk blocks from it. See [What's next](https://github.com/itschase/BlockTok#whats-next) and the [manifest specification](https://github.com/itschase/BlockTok/blob/main/docs/blocktok-storing-known-accounts.md).
+
+### Diagnostics: green means the receiver saved your upload
+
+- **Fixed the misleading red icon.** BlockTok now shows green when the receiver confirms it saved the exact batch. It doesn't wait for a GitHub issue, and it doesn't mark unconfirmed uploads as successful.
+- The first saved report starts a **30-minute** posting window. Later batches from the same session can join without resetting the timer. GitHub gets a short summary or follow-up comment; the full .log remains available only to authorized Apps admins.
+- Automatic diagnostics still require opt-in and an active request for the installed build.
 
 ## 1.3.5 · Private catalog for blocked Shop and Short Drama creators
 

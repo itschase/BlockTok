@@ -123,7 +123,7 @@ static void QBStageAutomaticDiagnosticRow(NSArray *row, CFTimeInterval now) {
 }
 static NSMutableDictionary *QBOutboxDue(CFTimeInterval now) {
     if(QBSessionReportBusy||now<QBSessionReportRetryAfterAt)return nil;
-    BOOL opened=[QBOutboxCurrent[@"issue"] integerValue]>0;
+    BOOL opened=[QBOutboxCurrent[@"seq"] unsignedIntegerValue]>1;
     if([QBOutboxCurrent[@"rows"] count]&&([QBOutboxCurrent[@"drain"] unsignedIntegerValue]||
        QBSessionStartFlush(now,QBSessionReportNextAt,QBSessionReportLastAttemptAt,opened,
            QBQuickAppendRequested,[QBOutboxCurrent[@"rows"] count])))return QBOutboxCurrent;
@@ -173,7 +173,7 @@ static NSDictionary *QBOutboxBatch(NSMutableDictionary *session) {
     return QBOutboxSave()?batch:nil;
 }
 static void QBOutboxAcknowledge(NSMutableDictionary *session, NSNumber *issue) {
-    session[@"issue"]=issue;
+    if(issue)session[@"issue"]=issue;
     NSUInteger n=[session[@"prefix"] unsignedIntegerValue];
     [session[@"rows"] removeObjectsInRange:NSMakeRange(0,n)];
     NSUInteger remaining=[session[@"drain"] unsignedIntegerValue];
@@ -212,14 +212,16 @@ static void QBFlushSessionReport(BOOL handoff) {
     QBSessionReportTask=QBMakePublicationTask(batch,YES,^(NSHTTPURLResponse *response,NSData *data){
         QBSessionReportTask=nil;QBSessionReportBusy=NO;QBSessionPendingBatch=nil;
         BOOL current=revision==QBReportRevision&&QBAutoReportEnabled()&&QBDeepDiagnostics()&&[QBOutbox containsObject:session];
-        NSNumber *issue=current?QBPublicationReceipt(batch,response,data):nil;
-        BOOL received=issue&&(!session[@"issue"]||[issue isEqual:session[@"issue"]]);
+        NSDictionary *receipt=current?QBDiagnosticReceipt(batch,response.statusCode,data):nil;
+        NSNumber *issue=receipt[@"issue"];
+        BOOL received=receipt&&(!issue||!session[@"issue"]||[issue isEqual:session[@"issue"]]);
         CFTimeInterval time=CACurrentMediaTime();
         if(current&&received){
             QBOutboxAcknowledge(session,issue);
             if(session!=QBOutboxCurrent&&![session[@"rows"] count])[QBOutbox removeObjectIdenticalTo:session];
             QBSessionReportRetryAfterAt=0;QBOutboxNextWake=time+1;
-            QBSessionLastUploadStatus=[NSString stringWithFormat:@"Last automatic upload confirmed in GitHub issue #%ld.",(long)issue.integerValue];
+            QBSessionLastUploadStatus=issue?[NSString stringWithFormat:@"Last upload posted in GitHub issue #%ld.",(long)issue.integerValue]:
+                @"Last automatic upload received. GitHub posting is queued separately.";
         }else if(current){
             NSDictionary *rejection=QBInvalidPublication(response,data);
             NSDictionary *repair=QBRepairPublication(batch,rejection);
@@ -275,8 +277,8 @@ static void QBUpdateSessionReporting(void) {
     for(NSDictionary *session in QBOutbox){
         if(session!=QBOutboxCurrent&&[session[@"rows"] count]){backlog=YES;break;}
     }
-    if(QBOutboxDue(now)||(backlog&&[QBOutboxCurrent[@"issue"] integerValue]>0))due=now;
-    else if([QBOutboxCurrent[@"issue"] integerValue]>0&&
+    if(QBOutboxDue(now)||(backlog&&[QBOutboxCurrent[@"seq"] unsignedIntegerValue]>1))due=now;
+    else if([QBOutboxCurrent[@"seq"] unsignedIntegerValue]>1&&
             (QBQuickAppendRequested||[QBOutboxCurrent[@"rows"] count]>=QBSessionEarlyUploadRows))
         due=MIN(due,QBSessionReportLastAttemptAt+QBSessionIncidentUploadSeconds);
     CFTimeInterval wait=MAX(QBSessionReportBusy?1.0:0.05,

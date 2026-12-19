@@ -1068,7 +1068,7 @@ static void QBApplyUploadIcon(UIButton *button,QBUploadPhase phase,BOOL visible)
         face.layer.shadowRadius=active?6:0;
         face.layer.shadowOpacity=active?0.54:0;
         button.accessibilityValue=phase==QBUploadSending?@"Uploading diagnostics":
-            phase==QBUploadReceived?@"Diagnostics published to GitHub":
+            phase==QBUploadReceived?@"Diagnostics received by BlockTok":
             phase==QBUploadFailed?@"Diagnostics upload failed":nil;
         button.accessibilityHint=active?nil:
             @"Opens the report preview. Hold and drag to move the diagnostics controls.";
@@ -2621,7 +2621,7 @@ static __weak QBController *QBActiveSearchPlayback;
         BOOL allowed=QBPolicyGrantUntil>CACurrentMediaTime();
         BOOL canSend=QBReportTrace.count||QBReportMarks.count||QBReportExternalOpens.count||
             QBReportContexts.count||QBReportNativeActions.count;
-        NSString *autoHint=allowed?(opted&&!deep?@"Paused while Deep Diagnostics is off.":@"Share redacted session logs about every two minutes in a public GitHub issue."):
+        NSString *autoHint=allowed?(opted&&!deep?@"Paused while Deep Diagnostics is off.":@"Send redacted logs to the BlockTok receiver. GitHub summaries are queued separately."):
             @"Unavailable until the server enables automatic uploads for this build.";
         if(allowed&&opted&&deep&&QBSessionLastUploadStatus.length)
             autoHint=[autoHint stringByAppendingFormat:@" %@",QBSessionLastUploadStatus];

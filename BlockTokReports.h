@@ -435,6 +435,7 @@ static NSMutableURLRequest *QBPublicationRequest(NSDictionary *batch, BOOL autom
     request.HTTPMethod=@"POST";
     request.HTTPBody=batch[@"body"];
     [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+    [request setValue:@"stored-v1" forHTTPHeaderField:@"X-BlockTok-Diagnostic-Ack"];
     [request setValue:automatic?@"public-session-v3":@"public-github-v3" forHTTPHeaderField:@"BlockTok-Report-Visibility"];
     [request setValue:batch[@"submission"] forHTTPHeaderField:@"BlockTok-Submission"];
     [request setValue:[batch[@"sequence"] stringValue] forHTTPHeaderField:@"BlockTok-Batch"];
@@ -445,22 +446,7 @@ static NSMutableURLRequest *QBPublicationRequest(NSDictionary *batch, BOOL autom
     return request;
 }
 
-static NSNumber *QBPublicationReceipt(NSDictionary *batch, NSHTTPURLResponse *response, NSData *data) {
-    if((response.statusCode!=200&&response.statusCode!=201)||!data.length)return nil;
-    id result=[NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
-    if(![result isKindOfClass:NSDictionary.class])return nil;
-    id published=result[@"published"],issue=result[@"issue"];
-    if(![published isKindOfClass:NSNumber.class]||CFGetTypeID((__bridge CFTypeRef)published)!=CFBooleanGetTypeID()||
-       ![published boolValue]||![issue isKindOfClass:NSNumber.class]||
-       CFGetTypeID((__bridge CFTypeRef)issue)==CFBooleanGetTypeID()||[issue integerValue]<1||
-       [issue doubleValue]!=(double)[issue integerValue])return nil;
-    id sequence=result[@"sequence"],rows=result[@"rows"];
-    if(![sequence isKindOfClass:NSNumber.class]||![rows isKindOfClass:NSNumber.class]||
-       CFGetTypeID((__bridge CFTypeRef)sequence)==CFBooleanGetTypeID()||
-       CFGetTypeID((__bridge CFTypeRef)rows)==CFBooleanGetTypeID())return nil;
-    return [sequence isEqual:batch[@"sequence"]]&&[rows isEqual:batch[@"rows"]]&&
-        [result[@"digest"] isEqual:batch[@"digest"]]?issue:nil;
-}
+#import "BlockTokDiagnosticReceipt.h"
 
 // Only a definitive schema rejection permits changing bytes for the same
 // submission and sequence. A timeout, 409, or GitHub 5xx may already have
@@ -552,7 +538,7 @@ static void QBRetireManualFlags(NSDictionary *batch) {
 @implementation QBReportPreviewController
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title=@"Public diagnostics";
+    self.title=@"Send diagnostics";
     self.view.backgroundColor=UIColor.systemBackgroundColor;
     self.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemCancel
         target:self action:@selector(cancel)];
@@ -565,7 +551,7 @@ static void QBRetireManualFlags(NSDictionary *batch) {
     preview.translatesAutoresizingMaskIntoConstraints=NO;
     NSDictionary *report=self.batch[@"report"];
     NSMutableString *content=[NSMutableString stringWithFormat:
-        @"Send publishes this report as a public GitHub issue. If you flagged a post, the issue may include the public creator handle, name, category and visible post text listed below.\n\nBlockTok %@ · TikTok %@ · iOS %@\n\n",
+        @"Send uploads this report to the private BlockTok receiver. A short summary may be posted publicly on GitHub. The full log, including any flagged details shown below, is available only to Apps admins.\n\nBlockTok %@ · TikTok %@ · iOS %@\n\n",
         report[@"blocktok"],report[@"tiktok"],report[@"ios"]];
     for(NSArray *entry in report[@"events"]){
         [content appendFormat:@"%@ ms · %@ · %@ · operation %@ · visit %@%@\n",entry[0],entry[1],entry[2],entry[3],entry[5],
@@ -607,9 +593,9 @@ static void QBRetireManualFlags(NSDictionary *batch) {
     QBManualReportSending=YES;
     QBStartDiagnosticUpload();
     NSURLSessionDataTask *task=QBMakePublicationTask(batch,NO,^(NSHTTPURLResponse *response,NSData *data){
-        NSNumber *issue=QBPublicationReceipt(batch,response,data);
+        BOOL received=QBDiagnosticReceipt(batch,response.statusCode,data)!=nil;
         if(QBManualPendingBatch==batch){
-            if(issue){
+            if(received){
                 QBRetireManualFlags(batch);
                 QBManualPendingBatch=nil;
             }else{
@@ -617,7 +603,7 @@ static void QBRetireManualFlags(NSDictionary *batch) {
             }
         }
         QBManualReportSending=NO;
-        QBFinishDiagnosticUpload(issue!=nil);
+        QBFinishDiagnosticUpload(received);
     });
     [task resume];
     [self dismissViewControllerAnimated:YES completion:nil];
@@ -706,7 +692,7 @@ static void QBAskAutoReporting(UIWindow *window,BOOL fromSettings) {
        presenter.viewIfLoaded.window!=window||presenter.isBeingDismissed||presenter.transitionCoordinator)return;
     NSString *version=BLOCKTOK_PREVIEW_BUILD>0?[NSString stringWithFormat:@"%@ Preview %lu",
         @BLOCKTOK_VERSION,(unsigned long)BLOCKTOK_PREVIEW_BUILD]:@BLOCKTOK_VERSION;
-    NSString *message=[NSString stringWithFormat:@"BlockTok %@ is accepting diagnostics. Turning them on helps us investigate missed detections and fix bugs. BlockTok redacts personal information before uploading reports to a public GitHub issue, where anyone can read them. You can turn automatic uploads off in BlockTok Settings.",version];
+    NSString *message=[NSString stringWithFormat:@"BlockTok %@ is accepting diagnostics. Turning them on helps us investigate missed detections and fix bugs. BlockTok sends redacted reports to the private receiver. A short summary may be posted publicly on GitHub; full logs are available only to Apps admins. You can turn automatic uploads off in BlockTok Settings.",version];
     UIAlertController *dialog=[UIAlertController alertControllerWithTitle:@"Enable automatic diagnostics?"
         message:message preferredStyle:UIAlertControllerStyleAlert];
     [dialog addAction:[UIAlertAction actionWithTitle:@"Not now" style:UIAlertActionStyleCancel handler:^(__unused UIAlertAction *action){

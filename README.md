@@ -143,16 +143,16 @@ The gray **×** uses the recommendation-feedback path, not the account-block pat
 ## Diagnostics and privacy
 
 > [!IMPORTANT]
-> Uploading a diagnostic report publishes it to the **public GitHub Issues tab**. Anyone can read it. You can use BlockTok without sharing reports, and turning uploads off does not remove issues already published.
+> BlockTok sends diagnostic reports to a private receiver. A short summary may appear in **public GitHub Issues**; the full log requires Apps administrator access. You can use BlockTok without sharing diagnostics, and turning uploads off does not remove summaries already posted.
 
 [![Diagnostics are opt-in and redacted](https://img.shields.io/badge/Diagnostics-Opt--in%20%2B%20redacted-176B70?style=for-the-badge&labelColor=24283B)](#when-blocktok-asks-for-logs)
-[![Diagnostic uploads are published to public GitHub Issues](https://img.shields.io/badge/Uploads-Public%20GitHub%20Issues-9A4C17?style=for-the-badge&logo=github&logoColor=white&labelColor=24283B)](#what-gets-shared)
+[![Private logs and public issue summaries](https://img.shields.io/badge/Uploads-Private%20logs-9A4C17?style=for-the-badge&logo=github&logoColor=white&labelColor=24283B)](#what-gets-shared)
 
-### Private creator catalog (1.3.5)
+### The Blacklist: private creator manifest
 
 BlockTok sends qualifying **public creator usernames** to the private Apps receiver by default after confirmed TikTok Shop or Short Drama blocks. A manual block only qualifies when BlockTok can match evidence on the original item. Records include the creator’s handle, category, discovery time, block source and reason code. They do not include the reporting user’s TikTok identity, a device ID, credentials or private content.
 
-The app checks the queue about 45 seconds after a fresh launch. Undelivered records stay queued. Raw uploads expire after seven days; the deduplicated catalog is retained separately. This is independent of the optional public diagnostics below, does not use a TikTok developer API, and does not block accounts from the catalog. See [catalog details](docs/blocktok-storing-known-accounts.md).
+The app checks the queue about 45 seconds after a fresh launch. Undelivered records stay queued. Raw uploads expire after seven days; the deduplicated catalog is retained separately. This is independent of the optional diagnostics below, does not use a TikTok developer API, and does not block accounts from the catalog. See [catalog details](docs/blocktok-storing-known-accounts.md).
 
 ### When BlockTok asks for logs
 
@@ -180,13 +180,13 @@ Automatic uploads don’t include screenshots, video or audio, raw screen text, 
 Both are hidden by default. Hold the gray **×** on For You for **five seconds**, then open **BlockTok Settings → Diagnostics and errors**. Turn on **Deep diagnostics**, then enable **Show Flag button**, **Show Quick Send button**, or both.
 
 - **Orange Flag** marks what’s on screen as a missed detection. It saves relevant evidence in the diagnostic timeline and then follows your normal manual Block confirmation setting if it can verify the target. It records the miss even when it can’t safely send a block.
-- **Quick Send** requests a batch of current, unsent events when your build is accepting reports and you’ve opted in. It may wait for a pending upload or retry delay. Otherwise, it opens the **Public diagnostics** preview sheet, where you can review and choose to send. It does not post just because you opened the sheet.
+- **Quick Send** requests a batch of current, unsent events when your build is accepting reports and you’ve opted in. It may wait for a pending upload or retry delay. Otherwise, it opens the **Send diagnostics** preview sheet, where you can review and choose to send. It does not post just because you opened the sheet.
 
 | Quick Send icon | Meaning |
 | --- | --- |
 | **Blue paper plane** | Idle and ready. Tap to request a batch if automatic uploads are active, or to open the manual preview if not. Blue does not mean a report was sent. |
 | **Yellow spinner** | Sending or waiting for confirmation. A successful send shows this state for at least five seconds. |
-| **Green checkmark** | The matching batch was acknowledged as published on GitHub. The check stays visible for about seven seconds. |
+| **Green checkmark** | The receiver confirmed it saved the matching batch. GitHub posting is separate. The check stays visible for about seven seconds. |
 | **Red ×** | The upload failed or could not be confirmed. It’s visible for about five seconds. Check the status in Settings before retrying. |
 
 ### When automatic batches go out
@@ -195,7 +195,7 @@ Starting with **1.3.3**, the first eligible attempt is after about **15 seconds*
 
 Pending redacted batches are saved locally. When you relaunch the same build, previously saved events resume in their original issue, or open a separate issue for that earlier session if it had never uploaded. A fresh session gets its own issue; returning from the background isn’t a new session. A force-quit can interrupt the last local save, and opt-out prevents future replay.
 
-The first published batch opens a public [diagnostic issue](https://github.com/itschase/BlockTok/issues); later batches for that session append to it. For a multipart batch, an issue or early comment can be visible before all parts arrive. BlockTok waits for a receipt confirming the whole batch before showing green. If a send is unconfirmed, leave **Automatic uploads** enabled and bring TikTok back to the foreground so any saved batch can retry. If automatic uploads aren’t active, use **Send diagnostics** in Settings to review a report and send it yourself.
+The first received batch starts a fixed 30-minute posting window. More eligible batches from the same session can join without resetting the timer. GitHub then gets a short [diagnostic issue](https://github.com/itschase/BlockTok/issues) or follow-up comment, with an administrator-only link to the full log. Green means the upload was saved, not that the issue is already visible. If a send is unconfirmed, leave **Automatic uploads** enabled and bring TikTok back to the foreground so the saved batch can retry. If automatic uploads are not active, use **Send diagnostics** to review a report and send it yourself.
 
 ### Which diagnostic action should I use?
 
@@ -215,9 +215,9 @@ Do not add account identifiers, private content, or screenshots with personal in
 
 1. Turn on **Deep diagnostics** and **Show Flag button** as [described above](#optional-flag-and-quick-send-buttons).
 2. Tap **Flag** while the affected video or LIVE is still visible, before swiping or opening the profile. For a playback interruption, keep the same app session open so the lead-up is retained.
-3. To share manually, choose **Send diagnostics**, review the public preview, and send. For additional feedback, [open your own GitHub issue](https://github.com/itschase/BlockTok/issues/new). Include your BlockTok, TikTok, and iOS versions, where it happened, what you did, and what you expected. Do not include private screenshots, usernames, links with tokens, verification codes, or other personal information.
+3. To share manually, choose **Send diagnostics**, review the report preview, and send. For additional feedback, [open your own GitHub issue](https://github.com/itschase/BlockTok/issues/new). Include your BlockTok, TikTok, and iOS versions, where it happened, what you did, and what you expected. Do not include private screenshots, usernames, links with tokens, verification codes, or other personal information.
 
-If you’re comfortable sharing, please enable automatic session diagnostics when BlockTok asks. Seeing what happened just before and after a miss helps me fix bugs I can’t reproduce on my own phone. I’ve kept automatic uploads opt-in and redacted because those issues are public. Thanks for using BlockTok and for helping make it better.
+If you’re comfortable sharing, please enable automatic session diagnostics when BlockTok asks. Seeing what happened just before and after a miss helps me fix bugs I can’t reproduce on my own phone. Automatic uploads remain opt-in and redacted. Only the issue summary is public. Thanks for using BlockTok and for helping make it better.
 
 ## Why I built it
 
@@ -230,13 +230,13 @@ My For You feed was flooded with Shop posts and accounts posting movie and TV cl
 
 ### Private manifest of blocked creators
 
-The blacklist badge shows only the total number of unique accounts in the manifest, not the usernames. The [count snapshot](docs/blacklist-count.json) and badge are updated together when that total changes.
+As of 1.4.0, BlockTok has cataloged about **2,000 qualifying accounts**. The Blacklist badge shows only the total number of unique accounts in the manifest, not the usernames. The [count snapshot](docs/blacklist-count.json) and badge are updated together when that total changes.
 
 As of **BlockTok 1.3.5**, BlockTok collects qualifying public usernames from confirmed automatic TikTok Shop and Short Drama blocks in a **private, deduplicated manifest**. Confirmed manual blocks can also contribute when BlockTok verifies the category from the original item. See the [known-account manifest spec](docs/blocktok-storing-known-accounts.md) for what gets collected and stored.
 
 ### Using the catalog later
 
-We plan to use the manifest for **batch blocking** in a future release. Version 1.3.5 builds the list only; it does **not** block accounts from it. The first planned step is recognizing cataloged creators when they appear in your feed. Broader batch blocking is a future goal, not a shipped feature.
+A future release is planned to offer an **option to block all known unwanted accounts** from the manifest. Version 1.4.0 builds the list only. It does **not** download the manifest or block accounts from it.
 
 ### The challenges
 

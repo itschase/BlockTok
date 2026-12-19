@@ -9,6 +9,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = (ROOT / "BlockTok.m").read_text(encoding="utf-8")
 REPORTS = (ROOT / "BlockTokReports.h").read_text(encoding="utf-8")
+RECEIPT = (ROOT / "BlockTokDiagnosticReceipt.h").read_text(encoding="utf-8")
 STRUCTURE = (ROOT / "BlockTokStructure.h").read_text(encoding="utf-8")
 OUTBOX = (ROOT / "BlockTokReportOutbox.h").read_text(encoding="utf-8")
 
@@ -38,7 +39,7 @@ FUNCTIONS = (
     + between("static NSString *QBDecimalID(", "static void QBSetLiveCheck(")
     + between("static NSNumber *QBStructureAttachmentFlag(", "static NSString *QBStructureClass(", STRUCTURE)
     + REPORTS.split("#import <CommonCrypto/CommonDigest.h>", 1)[0]
-    + between("static NSDictionary *QBMakePublicationBatch(", "static NSURLSessionDataTask *QBMakePublicationTask(", REPORTS)
+    + between("static NSDictionary *QBMakePublicationBatch(", "static NSURLSessionDataTask *QBMakePublicationTask(", REPORTS).replace('#import "BlockTokDiagnosticReceipt.h"', RECEIPT)
     + "static BOOL QBOutboxDirty; static BOOL QBOutboxSave(void) { return QBOutboxDirty; }\n"
     + between("static NSDictionary *QBOutboxBatch(", "static BOOL QBSessionUploadDenied(", OUTBOX)
     + between("static BOOL QBSeriesPlaybackMayMatch(", "static BOOL QBNativeDramaAnchor(")
@@ -103,6 +104,9 @@ static void checkOutboxReplay(void) {
     check([tail[@"rows"] isEqual:@401]&&[tail[@"sequence"] isEqual:@2]&&
           [tail[@"submission"] isEqual:originalToken]&&[restored[@"issue"] isEqual:@124],
           "receipt drains only the matching prefix and keeps its issue");
+    QBOutboxAcknowledge(restored,nil);
+    check([restored[@"rows"] count]==0&&[restored[@"seq"] isEqual:@3]&&[restored[@"issue"] isEqual:@124],
+          "stored-only acknowledgement drains the next prefix without inventing or clearing an issue");
     NSMutableDictionary *fresh=[@{@"seq":@1,@"token":@"e6a591e3-678b-4a75-83db-567f57ae6066",
       @"rows":[[rows subarrayWithRange:NSMakeRange(0,1)] mutableCopy],@"tiktok":@"48.1.0",@"ios":@"27.2.1"} mutableCopy];
     NSDictionary *newBatch=QBOutboxBatch(fresh);
@@ -247,22 +251,24 @@ static void checkPublicationReceipts(void) {
           [[first valueForHTTPHeaderField:@"BlockTok-Consent"] isEqual:@"granted"]&&
           [[first valueForHTTPHeaderField:@"BlockTok-Preview"] isEqual:@"0"]&&
           [[manual valueForHTTPHeaderField:@"BlockTok-Report-Visibility"] isEqual:@"public-github-v3"]&&
-          ![manual valueForHTTPHeaderField:@"BlockTok-Consent"],
+          ![manual valueForHTTPHeaderField:@"BlockTok-Consent"]&&
+          [[first valueForHTTPHeaderField:@"X-BlockTok-Diagnostic-Ack"] isEqual:@"stored-v1"]&&
+          [[manual valueForHTTPHeaderField:@"X-BlockTok-Diagnostic-Ack"] isEqual:@"stored-v1"],
           "automatic publication is identified by the exact stable build and explicit consent");
     NSMutableDictionary *receipt=[@{@"published":@YES,@"issue":@101,@"sequence":@2,
         @"rows":@1,@"digest":batch[@"digest"]} mutableCopy];
-    check([QBPublicationReceipt(batch,fixtureResponse(201,nil),fixtureJSON(receipt)) isEqual:@101]&&
-          [QBPublicationReceipt(batch,fixtureResponse(200,nil),fixtureJSON(receipt)) isEqual:@101],
+    check([QBDiagnosticReceipt(batch,201,fixtureJSON(receipt))[@"issue"] isEqual:@101]&&
+          [QBDiagnosticReceipt(batch,200,fixtureJSON(receipt))[@"issue"] isEqual:@101],
           "fresh publication and acknowledged replay both confirm the exact batch");
-    check(!QBPublicationReceipt(batch,fixtureResponse(200,nil),nil)&&
-          !QBPublicationReceipt(batch,fixtureResponse(503,nil),fixtureJSON(receipt))&&
-          !QBPublicationReceipt(batch,fixtureResponse(201,nil),fixtureJSON(@{@"issue":@101})),
+    check(!QBDiagnosticReceipt(batch,200,nil)&&
+          !QBDiagnosticReceipt(batch,503,fixtureJSON(receipt))&&
+          !QBDiagnosticReceipt(batch,201,fixtureJSON(@{@"issue":@101})),
           "lost, non-success and legacy storage receipts do not confirm GitHub publication");
     for(NSArray *invalid in @[@[@"published",@NO],@[@"published",@1],@[@"issue",@YES],@[@"issue",@1.25],
                              @[@"sequence",@3],@[@"rows",@0],@[@"rows",@YES],@[@"digest",@"nonmatching"]]){
         NSMutableDictionary *forged=[receipt mutableCopy];
         forged[invalid[0]]=invalid[1];
-        check(!QBPublicationReceipt(batch,fixtureResponse(200,nil),fixtureJSON(forged)),
+        check(!QBDiagnosticReceipt(batch,200,fixtureJSON(forged)),
               "false, partial or mismatched receipts never acknowledge rows");
     }
     NSDictionary *secondReport=QBRedactedReport(@[

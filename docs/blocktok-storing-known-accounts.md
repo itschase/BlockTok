@@ -1,6 +1,6 @@
 # BlockTok: Storing known accounts
 
-**Status:** The public 1.3.5 rollout uses the same ARM64 build 286 as the earlier owner-network pilot. Catalog capture and private upload are on by default. Apps issues short-lived, exact-build grants with rate limits and an operator off switch. The grant is not device attestation or proof of an individual classification. No TikTok login or developer API is used.
+**Status:** Catalog capture shipped publicly in 1.3.5 (ARM64 build 286) and remains on in 1.4.0. A user-selectable bulk block feature based on the manifest is planned, not shipped. Catalog capture and private upload are on by default. Apps issues short-lived, exact-build grants with rate limits and an operator off switch. The grant is not device attestation or proof of an individual classification. No TikTok login or developer API is used.
 
 Build a **private manifest of TikTok creator usernames** verified as TikTok Shop (including commerce LIVE) or Short Drama mini-series. The manifest is a built-in part of BlockTok, not a setting or a Deep diagnostics feature. This phase ends at capture, classification, delivery, and storage. **Consuming the manifest to auto-block accounts is out of scope**; existing automatic blocking based on encountered content is unchanged.
 
