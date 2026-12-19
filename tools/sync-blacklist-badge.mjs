@@ -5,7 +5,7 @@ export const countSource = 'https://apps.itschase.workers.dev/blocktok/blacklist
 const countFile = new URL('../docs/blacklist-count.json', import.meta.url)
 const badgeFile = new URL('../docs/blacklist-count.svg', import.meta.url)
 const height = 28
-const leftWidth = 86
+const leftWidth = 90.25
 
 export function validateCount(payload) {
   if (!payload || !Number.isSafeInteger(payload.count) || payload.count < 0) {
@@ -17,17 +17,22 @@ export function validateCount(payload) {
 export function renderBadge(count) {
   if (count !== null) validateCount({count})
   const label = count === null ? '—' : new Intl.NumberFormat('en-US').format(count)
-  const rightWidth = Math.max(38, 22 + 9 * label.length)
-  const width = leftWidth + rightWidth
+  // Use Shields’ 28px geometry and its 10x text coordinate system.
+  const units = value => Number(value.toFixed(2))
+  const countLength = [...label].reduce((n,char)=>n+(char===','?52.5:char==='-'?50:82.5),0)*19/15
+  const rightWidth = Math.max(38,units(24+countLength/10))
+  const width = units(leftWidth + rightWidth)
   const description = count === null ? 'Blacklist count unavailable' : 'Blacklist: '+label+' unique accounts'
   return [
     '<svg xmlns="http://www.w3.org/2000/svg" width="'+width+'" height="'+height+'" viewBox="0 0 '+width+' '+height+'" role="img" aria-label="'+description+'">',
     '  <title>'+description+'</title>',
-    '  <path fill="#afafaf" d="M0 0h'+leftWidth+'v'+height+'H0z"/>',
-    '  <path fill="#454545" d="M'+leftWidth+' 0h'+rightWidth+'v'+height+'H'+leftWidth+'z"/>',
-    '  <g text-anchor="middle" dominant-baseline="central" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-weight="700">',
-    '    <text x="'+leftWidth/2+'" y="14" fill="#242424" font-size="7.5pt" letter-spacing="1">BLACKLIST</text>',
-    '    <text x="'+(leftWidth + rightWidth/2)+'" y="14" fill="#fff" font-size="9.5pt">'+label+'</text>',
+    '  <g shape-rendering="crispEdges">',
+    '    <rect width="'+leftWidth+'" height="'+height+'" fill="#afafaf"/>',
+    '    <rect x="'+leftWidth+'" width="'+rightWidth+'" height="'+height+'" fill="#454545"/>',
+    '  </g>',
+    '  <g text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" text-rendering="geometricPrecision">',
+    '    <text transform="scale(.1)" x="'+units(leftWidth*5)+'" y="175" fill="#242424" font-size="100" textLength="662.5">BLACKLIST</text>',
+    '    <text transform="scale(.1)" x="'+units((leftWidth+rightWidth/2)*10)+'" y="185" fill="#fff" font-size="126.67" textLength="'+units(countLength)+'" font-weight="bold">'+label+'</text>',
     '  </g>',
     '</svg>',
     '',

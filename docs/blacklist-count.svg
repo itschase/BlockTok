@@ -1,9 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="153" height="28" viewBox="0 0 153 28" role="img" aria-label="Blacklist: 1,715 unique accounts">
+<svg xmlns="http://www.w3.org/2000/svg" width="162.7" height="28" viewBox="0 0 162.7 28" role="img" aria-label="Blacklist: 1,715 unique accounts">
   <title>Blacklist: 1,715 unique accounts</title>
-  <path fill="#afafaf" d="M0 0h86v28H0z"/>
-  <path fill="#454545" d="M86 0h67v28H86z"/>
-  <g text-anchor="middle" dominant-baseline="central" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-weight="700">
-    <text x="43" y="14" fill="#242424" font-size="7.5pt" letter-spacing="1">BLACKLIST</text>
-    <text x="119.5" y="14" fill="#fff" font-size="9.5pt">1,715</text>
+  <g shape-rendering="crispEdges">
+    <rect width="90.25" height="28" fill="#afafaf"/>
+    <rect x="90.25" width="72.45" height="28" fill="#454545"/>
+  </g>
+  <g text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" text-rendering="geometricPrecision">
+    <text transform="scale(.1)" x="451.25" y="175" fill="#242424" font-size="100" textLength="662.5">BLACKLIST</text>
+    <text transform="scale(.1)" x="1264.75" y="185" fill="#fff" font-size="126.67" textLength="484.5" font-weight="bold">1,715</text>
   </g>
 </svg>

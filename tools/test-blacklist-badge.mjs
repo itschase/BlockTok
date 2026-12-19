@@ -12,10 +12,17 @@ test('badge is 28px tall, uses the matching font family and a count two points l
   assert.match(initial,/Blacklist count unavailable/)
   assert.match(small,/height="28"/)
   assert.match(small,/font-family="Verdana,Geneva,DejaVu Sans,sans-serif"/)
-  assert.match(small,/font-size="7\.5pt"[^>]*>BLACKLIST</)
-  assert.match(small,/fill="#fff" font-size="9\.5pt">12</)
+  assert.match(small,/y="175"[^>]*font-size="100"[^>]*>BLACKLIST</)
+  assert.match(small,/y="185"[^>]*font-size="126\.67"[^>]*font-weight="bold">12</)
+  assert.match(small,/text-rendering="geometricPrecision"/)
   assert.match(large,/>1,234,567</)
-  assert.ok(Number(large.match(/width="(\d+)"/)[1])>Number(small.match(/width="(\d+)"/)[1]))
+  const span = svg => Number(svg.match(/width="([\d.]+)"/)[1])
+  assert.ok(span(large)>span(small))
+  for(const svg of [small,large]){
+    const centers=[...svg.matchAll(/transform="scale\(\.1\)" x="([\d.]+)"/g)].map(m=>Number(m[1])/10)
+    assert.ok(Math.abs(centers[0]-90.25/2)<0.002)
+    assert.ok(Math.abs(centers[1]-(90.25+span(svg))/2)<0.002)
+  }
 })
 
 test('snapshot parser accepts zero but does not coerce blanks, strings, large or fractional values',()=>{
