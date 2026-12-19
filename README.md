@@ -6,6 +6,7 @@
 [![Latest stable BlockTok release](https://img.shields.io/github/v/release/itschase/BlockTok?style=for-the-badge&label=Stable%20release&logo=github&logoColor=white&labelColor=24283B&color=315CA8)](https://github.com/itschase/BlockTok/releases/latest)
 [![Tested with TikTok Plus 48.1.0](https://img.shields.io/badge/Tested%20with-TikTok%20Plus%2048.1.0-176B70?style=for-the-badge&logo=tiktok&logoColor=white&labelColor=24283B)](#compatibility-and-troubleshooting)
 [![BSD Zero Clause license (0BSD)](https://img.shields.io/badge/License-0BSD-49566D?style=for-the-badge&labelColor=24283B)](LICENSE)
+[![Blacklist count](docs/blacklist-count.svg)](#private-manifest-of-blocked-creators)
 [![kofi: buy me a coffee](https://img.shields.io/badge/kofi-buy%20me%20a%20coffee-blue?style=for-the-badge)](https://ko-fi.com/itschase)
 
 [**Download for iPhone**](https://github.com/itschase/BlockTok/releases/latest) · [Install with Sideloadly](#install-with-sideloadly) · [Update](#how-to-update) · [Diagnostics and privacy](#diagnostics-and-privacy) · [Report a missed block](#report-a-missed-block)
@@ -228,6 +229,8 @@ My For You feed was flooded with Shop posts and accounts posting movie and TV cl
 ## What's next
 
 ### Private manifest of blocked creators
+
+The blacklist badge shows only the total number of unique accounts in the manifest, not the usernames. The [count snapshot](docs/blacklist-count.json) and badge are updated together when that total changes.
 
 As of **BlockTok 1.3.5**, BlockTok collects qualifying public usernames from confirmed automatic TikTok Shop and Short Drama blocks in a **private, deduplicated manifest**. Confirmed manual blocks can also contribute when BlockTok verifies the category from the original item. See the [known-account manifest spec](docs/blocktok-storing-known-accounts.md) for what gets collected and stored.
 

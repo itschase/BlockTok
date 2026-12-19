@@ -1,0 +1,40 @@
+name: Refresh BlockTok blacklist badge
+
+on:
+  schedule:
+    - cron: '13,43 * * * *'
+  workflow_dispatch:
+  repository_dispatch:
+    types: [blocktok-blacklist-count-updated]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blocktok-blacklist-badge
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    if: github.repository == 'itschase/BlockTok' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Test static badge generation
+        run: node --test tools/test-blacklist-badge.mjs
+      - name: Refresh count and badge only when the total changes
+        run: |
+          node tools/sync-blacklist-badge.mjs
+          if git diff --quiet -- docs/blacklist-count.json docs/blacklist-count.svg; then
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- docs/blacklist-count.json docs/blacklist-count.svg
+          git commit -m "Update BlockTok blacklist count badge"
+          git push origin HEAD:refs/heads/main
