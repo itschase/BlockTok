@@ -14,14 +14,16 @@ test('badge is 28px tall, uses the matching font family and a count two points l
   assert.match(small,/font-family="Verdana,Geneva,DejaVu Sans,sans-serif"/)
   assert.match(small,/y="175"[^>]*font-size="100"[^>]*>BLACKLIST</)
   assert.match(small,/y="185"[^>]*font-size="126\.67"[^>]*font-weight="bold">12</)
+  assert.match(small,/aria-hidden="true" fill="none" stroke="#242424"/)
+  assert.match(small,/<circle cx="19" cy="14" r="6"\/>/)
   assert.match(small,/text-rendering="geometricPrecision"/)
   assert.match(large,/>1,234,567</)
   const span = svg => Number(svg.match(/width="([\d.]+)"/)[1])
   assert.ok(span(large)>span(small))
   for(const svg of [small,large]){
     const centers=[...svg.matchAll(/transform="scale\(\.1\)" x="([\d.]+)"/g)].map(m=>Number(m[1])/10)
-    assert.ok(Math.abs(centers[0]-90.25/2)<0.002)
-    assert.ok(Math.abs(centers[1]-(90.25+span(svg))/2)<0.002)
+    assert.ok(Math.abs(centers[0]-(110.25+20)/2)<0.002)
+    assert.ok(Math.abs(centers[1]-(110.25+span(svg))/2)<0.002)
   }
 })
 

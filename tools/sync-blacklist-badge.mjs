@@ -5,7 +5,9 @@ export const countSource = 'https://apps.itschase.workers.dev/blocktok/blacklist
 const countFile = new URL('../docs/blacklist-count.json', import.meta.url)
 const badgeFile = new URL('../docs/blacklist-count.svg', import.meta.url)
 const height = 28
-const leftWidth = 90.25
+const iconSpan = 20
+const leftWidth = 90.25 + iconSpan
+const labelColor = "#242424"
 
 export function validateCount(payload) {
   if (!payload || !Number.isSafeInteger(payload.count) || payload.count < 0) {
@@ -30,8 +32,12 @@ export function renderBadge(count) {
     '    <rect width="'+leftWidth+'" height="'+height+'" fill="#afafaf"/>',
     '    <rect x="'+leftWidth+'" width="'+rightWidth+'" height="'+height+'" fill="#454545"/>',
     '  </g>',
+    '  <g aria-hidden="true" fill="none" stroke="'+labelColor+'" stroke-width="1.45" stroke-linecap="round">',
+    '    <circle cx="19" cy="14" r="6"/>',
+    '    <path d="m14.76 9.76 8.48 8.48"/>',
+    '  </g>',
     '  <g text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" text-rendering="geometricPrecision">',
-    '    <text transform="scale(.1)" x="'+units(leftWidth*5)+'" y="175" fill="#242424" font-size="100" textLength="662.5">BLACKLIST</text>',
+    '    <text transform="scale(.1)" x="'+units((leftWidth+iconSpan)*5)+'" y="175" fill="'+labelColor+'" font-size="100" textLength="662.5">BLACKLIST</text>',
     '    <text transform="scale(.1)" x="'+units((leftWidth+rightWidth/2)*10)+'" y="185" fill="#fff" font-size="126.67" textLength="'+units(countLength)+'" font-weight="bold">'+label+'</text>',
     '  </g>',
     '</svg>',
