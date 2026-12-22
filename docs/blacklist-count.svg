@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="182.7" height="28" viewBox="0 0 182.7 28" role="img" aria-label="Blacklist: 1,959 unique accounts">
-  <title>Blacklist: 1,959 unique accounts</title>
+<svg xmlns="http://www.w3.org/2000/svg" width="182.7" height="28" viewBox="0 0 182.7 28" role="img" aria-label="Blacklist: 2,332 unique accounts">
+  <title>Blacklist: 2,332 unique accounts</title>
   <g shape-rendering="crispEdges">
     <rect width="110.25" height="28" fill="#afafaf"/>
     <rect x="110.25" width="72.45" height="28" fill="#454545"/>
@@ -10,6 +10,6 @@
   </g>
   <g text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" text-rendering="geometricPrecision">
     <text transform="scale(.1)" x="651.25" y="175" fill="#242424" font-size="100" textLength="662.5">BLACKLIST</text>
-    <text transform="scale(.1)" x="1464.75" y="185" fill="#fff" font-size="126.67" textLength="484.5" font-weight="bold">1,959</text>
+    <text transform="scale(.1)" x="1464.75" y="185" fill="#fff" font-size="126.67" textLength="484.5" font-weight="bold">2,332</text>
   </g>
 </svg>
